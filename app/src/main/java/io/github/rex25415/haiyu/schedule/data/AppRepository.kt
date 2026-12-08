@@ -34,12 +34,16 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class AppRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val dataFile = File(appContext.filesDir, "haiyu_schedule_v1.json")
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val pendingPersistSnapshot = AtomicReference<AppDataSnapshot?>(null)
+    private val persistDrainScheduled = AtomicBoolean(false)
 
     private val storageJson = Json {
         prettyPrint = false
@@ -134,18 +138,33 @@ class AppRepository(context: Context) {
 
     @Synchronized
     private fun persist(snapshot: AppDataSnapshot) {
-        // Immediate 0ms state update on main thread; serialize & atomically flush on dedicated ordered IO thread
+        // Immediate 0ms state update on main thread; coalesce rapid bursts on dedicated ordered IO thread
         _state.value = snapshot
-        ioExecutor.execute {
-            try {
-                val encoded = storageJson.encodeToString(snapshot)
-                val tmpFile = File(appContext.filesDir, "haiyu_schedule_v1.json.tmp")
-                tmpFile.writeText(encoded, Charsets.UTF_8)
-                if (!tmpFile.renameTo(dataFile)) {
-                    if (dataFile.exists()) dataFile.delete()
-                    tmpFile.renameTo(dataFile)
+        pendingPersistSnapshot.set(snapshot)
+        if (persistDrainScheduled.compareAndSet(false, true)) {
+            ioExecutor.execute { drainPendingPersists() }
+        }
+    }
+
+    private fun drainPendingPersists() {
+        try {
+            while (true) {
+                val next = pendingPersistSnapshot.getAndSet(null) ?: break
+                try {
+                    val encoded = storageJson.encodeToString(next)
+                    val tmpFile = File(appContext.filesDir, "haiyu_schedule_v1.json.tmp")
+                    tmpFile.writeText(encoded, Charsets.UTF_8)
+                    if (!tmpFile.renameTo(dataFile)) {
+                        if (dataFile.exists()) dataFile.delete()
+                        tmpFile.renameTo(dataFile)
+                    }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
+            }
+        } finally {
+            persistDrainScheduled.set(false)
+            if (pendingPersistSnapshot.get() != null && persistDrainScheduled.compareAndSet(false, true)) {
+                ioExecutor.execute { drainPendingPersists() }
             }
         }
     }

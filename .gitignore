@@ -1,6 +1,7 @@
 # Local environment & signing secrets (NEVER commit!)
 local.properties
 keystore.properties
+LOCAL_MEMORY.md
 *.jks
 *.keystore
 

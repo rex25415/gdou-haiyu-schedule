@@ -103,6 +103,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedExamGridBlock
+import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
+import io.github.rex25415.haiyu.schedule.data.TermWeekInfo
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.CourseItem
@@ -167,31 +169,55 @@ fun ScheduleScreen(
     onOpenCampusServices: () -> Unit = {}
 ) {
     val settings = snapshot.settings
-    // Live 30s clock ticker + immediate ON_RESUME refresh so overnight transitions update instantly!
+    // Isolate day/section transitions at screen level so the 30s banner countdown never recomposes the 7-day grid!
     val lifecycleOwner = LocalLifecycleOwner.current
-    var nowDateTime by remember { mutableStateOf(LocalDateTime.now()) }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                nowDateTime = LocalDateTime.now()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            nowDateTime = LocalDateTime.now()
-        }
-    }
-    val today = nowDateTime.toLocalDate()
-    val nowTime = nowDateTime.toLocalTime()
+    var today by remember { mutableStateOf(LocalDate.now()) }
     val totalWeeks = settings.totalWeeks.coerceIn(1, 30)
     val termWeekInfo = remember(settings.semesterStartDate, totalWeeks, today) {
         GdouTimeRules.calculateTermWeekInfo(settings.semesterStartDate, totalWeeks, today)
     }
     val actualCurrentWeek = termWeekInfo.clampedWeek
+    val maxGridSection = remember(snapshot.courses) {
+        (snapshot.courses.maxOfOrNull { it.endSection } ?: 10).coerceIn(10, 12)
+    }
+    val gridTimeSlots = remember(settings.campus, maxGridSection) {
+        GdouTimeRules.slotsForCampus(settings.campus, maxGridSection)
+    }
+    fun computeActiveSection(now: LocalDateTime): Int? {
+        if (termWeekInfo.phase != TermWeekPhase.IN_TERM) return null
+        val t = now.toLocalTime()
+        return gridTimeSlots.firstOrNull { slot ->
+            val st = GdouTimeRules.parseLocalTime(slot.startTime)
+            val et = GdouTimeRules.parseLocalTime(slot.endTime)
+            !t.isBefore(st) && !t.isAfter(et)
+        }?.number
+    }
+    var currentInSessionSection by remember(gridTimeSlots, termWeekInfo.phase) {
+        mutableStateOf(computeActiveSection(LocalDateTime.now()))
+    }
+    DisposableEffect(lifecycleOwner, gridTimeSlots, termWeekInfo.phase) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val now = LocalDateTime.now()
+                val newDay = now.toLocalDate()
+                if (newDay != today) today = newDay
+                val nextSec = computeActiveSection(now)
+                if (nextSec != currentInSessionSection) currentInSessionSection = nextSec
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(gridTimeSlots, termWeekInfo.phase) {
+        while (true) {
+            delay(30_000L)
+            val now = LocalDateTime.now()
+            val newDay = now.toLocalDate()
+            if (newDay != today) today = newDay
+            val nextSec = computeActiveSection(now)
+            if (nextSec != currentInSessionSection) currentInSessionSection = nextSec
+        }
+    }
 
     val pagerState = rememberPagerState(
         initialPage = (actualCurrentWeek - 1).coerceIn(0, totalWeeks - 1),
@@ -238,9 +264,6 @@ fun ScheduleScreen(
     val resolvedTimeMap = remember(snapshot.courses, settings.campus) {
         snapshot.courses.associate { it.id to GdouTimeRules.resolveCourseTime(it, settings.campus) }
     }
-    val maxGridSection = remember(snapshot.courses) {
-        (snapshot.courses.maxOfOrNull { it.endSection } ?: 10).coerceIn(10, 12)
-    }
     val selectedWeekExams = remember(snapshot.exams, settings.semesterStartDate, selectedWeek, settings.campus, settings.showExamsOnTimetable, maxGridSection) {
         if (!settings.showExamsOnTimetable) emptyList()
         else GdouTimeRules.resolveExamsForWeek(snapshot.exams, settings.semesterStartDate, selectedWeek, settings.campus, maxGridSection)
@@ -248,17 +271,6 @@ fun ScheduleScreen(
 
     val weekConflictClusters = remember(snapshot.courses, selectedWeek, pinnedKeys) {
         GdouTimeRules.findConflictClustersForWeek(snapshot.courses, selectedWeek, pinnedKeys)
-    }
-
-    val todayStatuses = remember(snapshot.courses, settings.semesterStartDate, totalWeeks, settings.campus, nowDateTime, pinnedKeys) {
-        GdouTimeRules.getTodayCoursesWithStatus(
-            courses = snapshot.courses,
-            startDateStr = settings.semesterStartDate,
-            totalWeeks = totalWeeks,
-            campus = settings.campus,
-            now = nowDateTime,
-            pinnedKeys = pinnedKeys
-        )
     }
 
     val tomorrowCourses = remember(snapshot.courses, settings.semesterStartDate, totalWeeks, settings.campus, today, pinnedKeys) {
@@ -465,12 +477,15 @@ fun ScheduleScreen(
                 cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
                 settings.gridRowDensity == GridRowDensity.COMPACT
             val isCompactBannerActive = isViewportShort || settings.compactScheduleBanner
-            NextClassHeroBanner(
+            LiveNextClassBannerHost(
+                courses = snapshot.courses,
+                semesterStartDate = settings.semesterStartDate,
+                totalWeeks = totalWeeks,
+                campus = settings.campus,
+                pinnedKeys = pinnedKeys,
                 termWeekInfo = termWeekInfo,
-                todayStatuses = todayStatuses,
                 tomorrowCourses = tomorrowCourses,
-                todayDayOfWeek = today.dayOfWeek.value,
-                tomorrowDayOfWeek = today.plusDays(1).dayOfWeek.value,
+                today = today,
                 isCompactHeight = isCompactBannerActive,
                 isBannerCollapsed = settings.compactScheduleBanner,
                 onToggleBannerCollapse = if (!isViewportShort) onToggleCompactBanner else null,
@@ -512,9 +527,13 @@ fun ScheduleScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (weekPracticeCourses.size == 1) {
-                                        "实践课：${weekPracticeCourses.first().name.take(8)}"
+                                        val hasPeerPills = selectedWeekExams.isNotEmpty() || weekConflictClusters.isNotEmpty() || urgentTasks.isNotEmpty()
+                                        val rawName = weekPracticeCourses.first().name
+                                        val maxChars = if (hasPeerPills) 5 else 8
+                                        val shortName = if (rawName.length > maxChars) rawName.take(maxChars) + "…" else rawName
+                                        "实践：$shortName"
                                     } else {
-                                        "本周 ${weekPracticeCourses.size} 门整周实践课"
+                                        "实践课 ${weekPracticeCourses.size} 门"
                                     },
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -673,17 +692,6 @@ fun ScheduleScreen(
                 }
                 val hasAnyWeekendCourse = remember(snapshot.courses) {
                     snapshot.courses.any { it.dayOfWeek >= 6 }
-                }
-                val gridTimeSlots = remember(settings.campus, maxGridSection) {
-                    GdouTimeRules.slotsForCampus(settings.campus, maxGridSection)
-                }
-                val currentInSessionSection: Int? = remember(gridTimeSlots, nowTime, termWeekInfo.phase) {
-                    if (termWeekInfo.phase != TermWeekPhase.IN_TERM) null
-                    else gridTimeSlots.firstOrNull { slot ->
-                        val st = GdouTimeRules.parseLocalTime(slot.startTime)
-                        val et = GdouTimeRules.parseLocalTime(slot.endTime)
-                        !nowTime.isBefore(st) && !nowTime.isAfter(et)
-                    }?.number
                 }
                 HorizontalPager(
                     state = pagerState,
@@ -1859,4 +1867,68 @@ fun ScheduleScreen(
         )
     }
 }
+
+/**
+ * 独立托管 30 秒倒计时刷新作用域的今日/下一节课横幅容器：
+ * 将分钟级倒计时状态完全隔离在横幅自身内部，避免每 30 秒触发整个 7 天周课表网格与 HorizontalPager 重组。
+ */
+@Composable
+private fun LiveNextClassBannerHost(
+    courses: List<CourseItem>,
+    semesterStartDate: String,
+    totalWeeks: Int,
+    campus: GdouCampus,
+    pinnedKeys: Set<String>,
+    termWeekInfo: TermWeekInfo,
+    tomorrowCourses: List<ResolvedScheduledCourse>,
+    today: LocalDate,
+    isCompactHeight: Boolean,
+    isBannerCollapsed: Boolean,
+    onToggleBannerCollapse: (() -> Unit)?,
+    isDark: Boolean,
+    onCourseClick: (CourseItem) -> Unit,
+    onConflictClick: (Int, List<CourseItem>) -> Unit
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var nowDateTime by remember { mutableStateOf(LocalDateTime.now()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                nowDateTime = LocalDateTime.now()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowDateTime = LocalDateTime.now()
+        }
+    }
+    val todayStatuses = remember(courses, semesterStartDate, totalWeeks, campus, nowDateTime, pinnedKeys) {
+        GdouTimeRules.getTodayCoursesWithStatus(
+            courses = courses,
+            startDateStr = semesterStartDate,
+            totalWeeks = totalWeeks,
+            campus = campus,
+            now = nowDateTime,
+            pinnedKeys = pinnedKeys
+        )
+    }
+    NextClassHeroBanner(
+        termWeekInfo = termWeekInfo,
+        todayStatuses = todayStatuses,
+        tomorrowCourses = tomorrowCourses,
+        todayDayOfWeek = today.dayOfWeek.value,
+        tomorrowDayOfWeek = today.plusDays(1).dayOfWeek.value,
+        isCompactHeight = isCompactHeight,
+        isBannerCollapsed = isBannerCollapsed,
+        onToggleBannerCollapse = onToggleBannerCollapse,
+        isDark = isDark,
+        onCourseClick = onCourseClick,
+        onConflictClick = onConflictClick
+    )
+}
+
 

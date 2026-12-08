@@ -183,7 +183,7 @@ object NetworkChannelProbe {
         val wfwRetryDeferred = if (wfwFirst.latencyMs == null) {
             async {
                 probeReachability(GdouSyncScript.URL_OFF_CAMPUS, 1800, 2000).latencyMs
-                    ?: probeReachability(GdouSyncScript.URL_WFW_OFF_CAMPUS, 1800, 2000).latencyMs
+                    ?: probeReachability(GdouSyncScript.URL_WEBVPN_CAS_LOGIN, 1800, 2000).latencyMs
             }
         } else {
             null

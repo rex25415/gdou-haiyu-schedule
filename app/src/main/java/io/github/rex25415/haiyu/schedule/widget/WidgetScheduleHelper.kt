@@ -62,7 +62,7 @@ object WidgetScheduleHelper {
         requestCode: Int
     ): PinWidgetOutcome {
         val manager = AppWidgetManager.getInstance(context)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !manager.isRequestPinAppWidgetSupported) {
+        if (!manager.isRequestPinAppWidgetSupported) {
             return PinWidgetOutcome.UNSUPPORTED_LAUNCHER
         }
         return try {

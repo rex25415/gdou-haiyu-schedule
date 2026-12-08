@@ -75,18 +75,16 @@ object ClassReminderScheduler {
     }
 
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "上课、考试与作业 DDL 提醒",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "海屿空间按广海三校区精准错峰作息发送上课提醒、考前 1 小时提醒与临近作业 DDL 通知"
-                enableVibration(true)
-            }
-            nm.createNotificationChannel(channel)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "上课、考试与作业 DDL 提醒",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "海屿空间按广海三校区精准错峰作息发送上课提醒、考前 1 小时提醒与临近作业 DDL 通知"
+            enableVibration(true)
         }
+        nm.createNotificationChannel(channel)
     }
 
     fun rescheduleNextReminder(context: Context) {

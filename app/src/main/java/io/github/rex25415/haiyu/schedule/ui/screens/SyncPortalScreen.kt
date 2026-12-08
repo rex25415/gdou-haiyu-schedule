@@ -1796,21 +1796,26 @@ fun SyncPortalScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val maxRelevantYear = java.time.LocalDate.now().year
                         termOpts.yearOptions.forEachIndexed { idx, opt ->
-                            val selected = yearIdx == idx
-                            FilterChip(
-                                selected = selected,
-                                onClick = { yearIdx = idx },
-                                leadingIcon = if (selected) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                                } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                label = { Text(opt.text, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) }
-                            )
+                            val startYear = opt.value.toIntOrNull()
+                            val isFarFuture = startYear != null && startYear > maxRelevantYear && idx != yearIdx
+                            if (!isFarFuture) {
+                                val selected = yearIdx == idx
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { yearIdx = idx },
+                                    leadingIcon = if (selected) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                    } else null,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    label = { Text(opt.text, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) }
+                                )
+                            }
                         }
                     }
                     Text("选择学期", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)

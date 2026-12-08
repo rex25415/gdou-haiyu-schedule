@@ -320,6 +320,7 @@ internal fun WeekGridScheduleView(
 
                 for (dayIdx in 0 until dayCount) {
                     val day = dayIdx + 1
+                    val isTodayCol = weekDates[dayIdx] == today
                     val dayData = weekColumnsData[dayIdx]
                     val outWeekCourses = dayData.outWeekCourses
                     val activeClusters = dayData.activeClusters
@@ -328,6 +329,15 @@ internal fun WeekGridScheduleView(
                         modifier = Modifier
                             .weight(1f)
                             .height(totalGridHeight)
+                            .then(
+                                if (isTodayCol && backgroundBitmap == null) {
+                                    Modifier.background(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.065f else 0.038f)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         val colWidth = maxWidth
                         val canSideBySide = colWidth >= 96.dp

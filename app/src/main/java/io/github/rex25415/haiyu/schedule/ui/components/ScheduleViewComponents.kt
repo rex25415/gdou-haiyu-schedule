@@ -837,184 +837,212 @@ fun DayTimelineScheduleView(
                 )
             }
         } else {
+            val timelineEntries = remember(dayExams, dayCourses) {
+                buildList<Pair<Int, Any>> {
+                    dayExams.forEach { ex ->
+                        val t = GdouTimeRules.parseLocalTime(ex.startTime)
+                        add((t.hour * 60 + t.minute) * 2 to ex)
+                    }
+                    dayCourses.forEach { pair ->
+                        val t = GdouTimeRules.parseLocalTime(pair.second.startTime)
+                        add(((t.hour * 60 + t.minute) * 2 + 1) to pair)
+                    }
+                }.sortedBy { it.first }
+            }
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(dayExams, key = { "exam_${it.exam.id}_${it.startTime}" }) { exBlock ->
-                    val ex = exBlock.exam
-                    val examBg = if (isDark) Color(0xFF472C10) else Color(0xFFFFF0DB)
-                    val examFg = if (isDark) Color(0xFFFFE4BE) else Color(0xFF78350F)
-                    val examAccent = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = examBg),
-                        border = BorderStroke(1.dp, examAccent.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onExamClick(exBlock) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.width(64.dp)
-                            ) {
-                                Text(
-                                    text = exBlock.startTime,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = examAccent
-                                )
-                                Text(
-                                    text = exBlock.endTime,
-                                    fontSize = 12.sp,
-                                    color = examFg.copy(alpha = 0.8f)
-                                )
-                                Surface(
-                                    color = examAccent,
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = "考试",
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(examAccent)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = ex.courseName,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = examFg,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = buildString {
-                                        append(ex.location.ifBlank { "考场待定" })
-                                        if (ex.seatNumber.isNotBlank()) append(" · ${ex.seatNumber}号座")
-                                    },
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = examFg.copy(alpha = 0.85f)
-                                )
-                            }
+                items(
+                    items = timelineEntries,
+                    key = { (_, entry) ->
+                        when (entry) {
+                            is ResolvedExamGridBlock -> "exam_${entry.exam.id}_${entry.startTime}"
+                            is Pair<*, *> -> "course_${(entry.first as CourseItem).id}"
+                            else -> entry.hashCode()
                         }
                     }
-                }
-                items(dayCourses, key = { it.first.id }) { (course, resolved) ->
-                    val palette = coursePaletteFor(course.colorIndex, isDark)
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = palette.container),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onCourseClick(course) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.width(64.dp)
-                            ) {
-                                Text(
-                                    text = resolved.startTime,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = palette.accent
-                                )
-                                Text(
-                                    text = resolved.endTime,
-                                    fontSize = 12.sp,
-                                    color = palette.onContainer.copy(alpha = 0.75f)
-                                )
-                                Text(
-                                    text = "${course.startSection}-${course.endSection}节",
-                                    fontSize = 10.sp,
-                                    color = palette.onContainer.copy(alpha = 0.65f)
-                                )
-                            }
-                            Box(
+                ) { (_, entry) ->
+                    when (entry) {
+                        is ResolvedExamGridBlock -> {
+                            val exBlock = entry
+                            val ex = exBlock.exam
+                            val examBg = if (isDark) Color(0xFF472C10) else Color(0xFFFFF0DB)
+                            val examFg = if (isDark) Color(0xFFFFE4BE) else Color(0xFF78350F)
+                            val examAccent = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = examBg),
+                                border = BorderStroke(1.dp, examAccent.copy(alpha = 0.7f)),
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(palette.accent)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = course.name,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        color = palette.onContainer,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (course.id in conflictingIds) {
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                    .fillMaxWidth()
+                                    .clickable { onExamClick(exBlock) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.width(64.dp)
+                                    ) {
+                                        Text(
+                                            text = exBlock.startTime,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = examAccent
+                                        )
+                                        Text(
+                                            text = exBlock.endTime,
+                                            fontSize = 12.sp,
+                                            color = examFg.copy(alpha = 0.8f)
+                                        )
                                         Surface(
-                                            color = Color(0xFFD94A1E),
-                                            shape = RoundedCornerShape(6.dp)
+                                            color = examAccent,
+                                            shape = RoundedCornerShape(4.dp)
                                         ) {
                                             Text(
-                                                text = "时段冲突",
-                                                color = Color.White,
-                                                fontSize = 10.sp,
+                                                text = "考试",
+                                                fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.Bold,
+                                                color = Color.White,
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
                                         }
                                     }
-                                    if (resolved.isSpecialStaggered) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            color = palette.accent,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "错峰",
-                                                color = if (isDark) Color(0xFF0A1614) else Color.White,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(examAccent)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ex.courseName,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = examFg,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = buildString {
+                                                append(ex.location.ifBlank { "考场待定" })
+                                                if (ex.seatNumber.isNotBlank()) append(" · ${ex.seatNumber}号座")
+                                            },
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = examFg.copy(alpha = 0.85f)
+                                        )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = buildString {
-                                        append(course.location.ifBlank { "地点待定" })
-                                        if (course.teacher.isNotBlank()) append(" · ${course.teacher}")
-                                    },
-                                    fontSize = 12.sp,
-                                    color = palette.onContainer.copy(alpha = 0.82f)
-                                )
+                            }
+                        }
+                        is Pair<*, *> -> {
+                            val course = entry.first as CourseItem
+                            val resolved = entry.second as ResolvedCourseTime
+                            val palette = coursePaletteFor(course.colorIndex, isDark)
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = palette.container),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onCourseClick(course) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.width(64.dp)
+                                    ) {
+                                        Text(
+                                            text = resolved.startTime,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = palette.accent
+                                        )
+                                        Text(
+                                            text = resolved.endTime,
+                                            fontSize = 12.sp,
+                                            color = palette.onContainer.copy(alpha = 0.75f)
+                                        )
+                                        Text(
+                                            text = "${course.startSection}-${course.endSection}节",
+                                            fontSize = 10.sp,
+                                            color = palette.onContainer.copy(alpha = 0.65f)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.accent)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = course.name,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = palette.onContainer,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (course.id in conflictingIds) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    color = Color(0xFFD94A1E),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "时段冲突",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (resolved.isSpecialStaggered) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    color = palette.accent,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "错峰",
+                                                        color = if (isDark) Color(0xFF0A1614) else Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = buildString {
+                                                append(course.location.ifBlank { "地点待定" })
+                                                if (course.teacher.isNotBlank()) append(" · ${course.teacher}")
+                                            },
+                                            fontSize = 12.sp,
+                                            color = palette.onContainer.copy(alpha = 0.82f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

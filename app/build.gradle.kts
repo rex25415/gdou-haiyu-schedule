@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.rex25415.haiyu.schedule"
         minSdk = 26
         targetSdk = 36
-        versionCode = 358
-        versionName = "3.5.3"
+        versionCode = 360
+        versionName = "3.6.0"
 
         vectorDrawables {
             useSupportLibrary = true

@@ -2,6 +2,17 @@
 
 本文件记录「海屿空间（原名海屿课表）」各个公开版本的主要功能与维护变更；包名自 `v2.8.0` 起统一为 `io.github.rex25415.haiyu.schedule`。
 
+## [v3.6.0] - 2026-12-08（查课表视觉精修 · 渲染重组隔离与底层读写提速）
+- **围绕「查课表」高频体验与真实教务数据实测打磨**：
+  - **周课表今日整列轻底纹高亮**：默认清新背景下为 7 天周课表中的「今天」整列增加轻柔主题色底纹，打开课表第一眼瞬间锁住今日课程（[ScheduleWeekGrid.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleWeekGrid.kt)）；
+  - **修复日视图时间轴「晚间考试倒挂早八」排序问题**：将当天课程与考试合并按真实开课时间严格排序，呈现自然时间顺序（[ScheduleViewComponents.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleViewComponents.kt)）；
+  - **顶部多状态胶囊防裁切 & 选学年去远期干扰**：实践课、考试与重课冲突三颗胶囊同屏完整展示不再右边缘截断（[ScheduleScreen.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/screens/ScheduleScreen.kt)）；同步学年选择弹窗自动过滤远期未来空学年，当前学年一眼居首（[SyncPortalScreen.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt)）；
+  - **方形桌面小组件字号清晰度提升**：修复小组件 `11` 处 `10.5sp` 过小字号告警（统一升级为 `11sp`），小屏扫视更清晰。
+- **前端渲染性能、存储防抖与网络探活加固**：
+  - **30 秒实时时钟重组隔离**：将分钟级倒计时从 1,900 行主课表页剥离至独立 `LiveNextClassBannerHost` 局部作用域，彻底消除每 30 秒触发 7 天网格与 `HorizontalPager` 重绘；
+  - **本地持久化突发写盘合并防抖**：[AppRepository.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/data/AppRepository.kt) 引入原子合并队列，全量同步连续更新课表/成绩/考场时自动合并为单次原子落盘；
+  - **网络探活去 `wfw` 假阳性 & 过时 SDK 清理**：[NetworkChannelProbe.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/sync/NetworkChannelProbe.kt) 移除对已失效旧 `wfw` 网关的探测回退，补齐多网络切换/坏节点单测（84/84 通过），清理 5 处过时 SDK 告警并将 `mipmap-anydpi-v26` 合并至 `mipmap-anydpi`。
+
 ## [v3.5.3] - 2026-11-28（WebVPN 权限说明澄清 · 校园网直连与免登录分享码直达兜底）
 - **针对未订阅校园网的同学走校外 WebVPN 提示「未在本地用户库注册」的专项体验优化**：
   - **更透明的前置引导**：将登录页与欢迎卡的校外通道文案统一明确为 **「校外 WebVPN（需有校园网权限）」**，直接说明学校官方 WebVPN 通常仅收录已开通校园网套餐的学号，避免未开校园网的同学输完两遍验证码后撞红屏误以为软件故障（[SyncPortalScreen.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt)、[ScheduleViewComponents.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleViewComponents.kt)）；

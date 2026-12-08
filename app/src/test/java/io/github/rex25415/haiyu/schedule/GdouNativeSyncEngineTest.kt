@@ -922,4 +922,63 @@ class GdouNativeSyncEngineTest {
             }
         }
     }
+
+    @Test
+    fun networkChannelProbeDistinguishesCampusOffCampusVpnAndDeadAdcNodes() {
+        // 1. Off-campus SYN blackhole with fast WebVPN (<600ms) skips pointless JW retry
+        assertFalse(
+            io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.shouldRetryJw(
+                jwTimedOut = true,
+                wfwLatencyMs = 220L,
+                jwTcpConnectTimedOut = true
+            )
+        )
+        // 2. Campus Wi-Fi TCP handshake succeeded but read timed out (dead Zhengfang ADC node) MUST retry
+        assertTrue(
+            io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.shouldRetryJw(
+                jwTimedOut = true,
+                wfwLatencyMs = 180L,
+                jwTcpConnectTimedOut = false
+            )
+        )
+        // 3. Network signature change (e.g. toggling VPN or switching Wi-Fi -> 5G) invalidates probe cache immediately
+        val sigWifi = io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.formatNetworkSignature("101", true, false, false)
+        val sigWifiVpn = io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.formatNetworkSignature("101", true, false, true)
+        val cached = io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult(
+            state = io.github.rex25415.haiyu.schedule.sync.CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            isOnWifi = true,
+            jwLatencyMs = 45L
+        )
+        assertTrue(
+            io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.isCacheValidForNetwork(
+                cachedResult = cached,
+                cachedAtMs = 1_000L,
+                cachedSignature = sigWifi,
+                currentSignature = sigWifi,
+                nowMs = 10_000L
+            )
+        )
+        assertFalse(
+            io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.isCacheValidForNetwork(
+                cachedResult = cached,
+                cachedAtMs = 1_000L,
+                cachedSignature = sigWifi,
+                currentSignature = sigWifiVpn,
+                nowMs = 10_000L
+            )
+        )
+        // 4. Classification covers campus, off-campus WebVPN, and offline/captive states
+        assertEquals(
+            io.github.rex25415.haiyu.schedule.sync.CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.classifyState(jwReachable = true, wfwReachable = false, authReachable = true)
+        )
+        assertEquals(
+            io.github.rex25415.haiyu.schedule.sync.CampusNetworkState.OFF_CAMPUS_ONLY,
+            io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.classifyState(jwReachable = false, wfwReachable = true, authReachable = true)
+        )
+        assertEquals(
+            io.github.rex25415.haiyu.schedule.sync.CampusNetworkState.OFFLINE_OR_BLOCKED,
+            io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.classifyState(jwReachable = false, wfwReachable = false, authReachable = false)
+        )
+    }
 }
