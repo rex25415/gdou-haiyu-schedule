@@ -1,16 +1,16 @@
 {
-  "tagName": "v3.5.3",
-  "versionName": "3.5.3",
-  "title": "海屿空间 v3.5.3",
-  "apkFileName": "HaiyuSchedule-GDOU-v3.5.3.apk",
-  "apkSizeBytes": 2147693,
-  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.5.3/HaiyuSchedule-GDOU-v3.5.3.apk",
-  "expectedSha256": "0503a12e80410e7773178bc6328e4df6711270d2b54c0c03b3de5c09973952f2",
-  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.5.3",
+  "tagName": "v3.6.0",
+  "versionName": "3.6.0",
+  "title": "海屿空间 v3.6.0",
+  "apkFileName": "HaiyuSchedule-GDOU-v3.6.0.apk",
+  "apkSizeBytes": 2147681,
+  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.6.0/HaiyuSchedule-GDOU-v3.6.0.apk",
+  "expectedSha256": "b8643854c8ead03c61aa85dd24b3820a1f4a5e350ef8cf480bba4038e4203f14",
+  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.6.0",
   "mirrorPrefixes": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://ghproxy.net/"
   ],
-  "releaseNotes": "💬 致各位海大同学：海屿空间坚持完全免费、零广告、不上传学号密码。针对近期部分未办理校园网套餐的同学反馈校外 WebVPN 提示「未在本地用户库注册」，本版带来更清晰的指引与两条直接可用兜底：\n\n- 🔑 更透明的校外 WebVPN 前置说明：登录页与欢迎卡统一明确「校外 WebVPN（需有校园网权限）」，提前讲清学校网关仅收录已开校园网套餐的学号，避免白输两遍验证码再撞红屏\n- 🏫 同学实测解法直达：在学校任意连一次校园网并点「校园网直连」刷新课表，整学期课程即永久离线保存在手机，后续校外也能直接查看；拒登弹窗与教务报错卡直接提供一键切「校园网直连」引导\n- 🤝 免登录「同班分享码导入」直达现场：无需校园网、不经教务登录！WebVPN 拒登弹窗、教务横幅与零课表欢迎卡全部直接提供「导入同班分享码」入口，导入成功后自动切回课表页展示，并保留企微扫码与海大网管咨询热线 0759-8203599 指引"
+  "releaseNotes": "💬 致各位海大同学：海屿空间坚持完全免费、零广告、不上传学号密码，本版围绕「查课表」日常视觉与底层流畅度做了多处真机实测精修，覆盖安装自动保留全部本地课表、成绩与设置：\n\n- ✨ 周课表今日列高亮 & 日视图真时间序：默认背景下为「今天」整列增加轻主题底纹，打开第一眼直接锁住今日课程；修复日视图晚间考试排在早八前的排序问题，课程与考试严格按开课时间先后排列\n- 🧩 顶部状态胶囊防裁切 & 选学年更清爽：实践课、考试与重课冲突三颗提示同屏完整排布不再右边缘截断；同步学年选择弹窗自动隐藏远期未来空学年，方形桌面小组件字号同步加清\n- ⚡ 30 秒时钟重组隔离 & 本地写盘防抖：将分钟级倒计时重绘完全隔离在顶部横幅内，7 天周课表翻周更跟手省电；全量同步连续更新自动合并为单次原子落盘\n- 🛡️ 网络探活去误报 & 代码体检：移除失效旧网关（wfw）探活假阳性回退，补齐多网络切换/坏节点单测（84/84 全绿），清理 16 条过时 SDK 与小字号告警"
 }
