@@ -33,9 +33,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +61,7 @@ import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -91,7 +89,8 @@ fun AcademicScreen(
     onAddExam: (ExamItem) -> Unit,
     onDeleteExam: (String) -> Unit,
     onToggleExamPin: (String) -> Unit = {},
-    onCopyExamsText: () -> Unit = {}
+    onCopyExamsText: () -> Unit = {},
+    onJumpToExamWeek: (Int) -> Unit = {}
 ) {
     val smartDefaultTab = remember(snapshot.tasks, snapshot.grades.size, snapshot.exams.size) {
         val pending = snapshot.tasks.count { !it.isDone }
@@ -203,47 +202,18 @@ fun AcademicScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = tabIndex == 0,
-                            onClick = { tabIndex = 0; onSubTabChanged(0) },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)
-                        ) {
-                            Text(
-                                text = if (pendingTaskCount > 0) "作业($pendingTaskCount)" else "作业 DDL",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    HaiyuSoftSegmentedTabRow(
+                        options = listOf(
+                            if (pendingTaskCount > 0) "作业($pendingTaskCount)" else "作业 DDL",
+                            "成绩(${snapshot.grades.size})",
+                            "考试(${snapshot.exams.size})"
+                        ),
+                        selectedIndex = tabIndex,
+                        onSelect = { idx ->
+                            tabIndex = idx
+                            onSubTabChanged(idx)
                         }
-                        SegmentedButton(
-                            selected = tabIndex == 1,
-                            onClick = { tabIndex = 1; onSubTabChanged(1) },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3)
-                        ) {
-                            Text(
-                                text = "成绩(${snapshot.grades.size})",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        SegmentedButton(
-                            selected = tabIndex == 2,
-                            onClick = { tabIndex = 2; onSubTabChanged(2) },
-                            shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)
-                        ) {
-                            Text(
-                                text = "考试(${snapshot.exams.size})",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    )
                 }
             }
 
@@ -280,6 +250,8 @@ fun AcademicScreen(
                 else -> io.github.rex25415.haiyu.schedule.ui.components.AcademicExamsPane(
                     exams = snapshot.exams,
                     now = nowDateTime.withSecond(0).withNano(0),
+                    semesterStartDate = snapshot.settings.semesterStartDate,
+                    totalWeeks = snapshot.settings.totalWeeks,
                     onJumpToSync = onJumpToSync,
                     onEditExam = { exam ->
                         editingExam = exam
@@ -287,7 +259,8 @@ fun AcademicScreen(
                     },
                     onDeleteExam = onDeleteExam,
                     onToggleExamPin = onToggleExamPin,
-                    onCopyExamsText = onCopyExamsText
+                    onCopyExamsText = onCopyExamsText,
+                    onJumpToExamWeek = onJumpToExamWeek
                 )
             }
         }

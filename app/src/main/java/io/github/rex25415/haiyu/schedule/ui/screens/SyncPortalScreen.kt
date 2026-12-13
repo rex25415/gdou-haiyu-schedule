@@ -103,6 +103,7 @@ import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.sync.TermOptionsPayload
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
+import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
 import kotlinx.coroutines.launch
@@ -161,6 +162,7 @@ fun SyncPortalScreen(
     onShowMessage: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenCampusServices: () -> Unit = {},
     onOpenShareCode: () -> Unit = {},
+    onOpenFeedback: (String?) -> Unit = {},
     onSyncFinishedJumpSchedule: () -> Unit,
     onSyncFinishedJumpAcademic: (Int) -> Unit = {}
 ) {
@@ -183,15 +185,25 @@ fun SyncPortalScreen(
         if (modeRequestNonce > 0) activePortalMode = requestedMode.coerceIn(0, 1)
     }
 
-    var sessionState by remember { mutableStateOf(PortalSessionUiState.CHECKING) }
+    val initialSessionWarm = remember(activeChannel) { nativeEngine.isSessionWarm(activeChannel) }
+    var sessionState by remember {
+        mutableStateOf(if (initialSessionWarm) PortalSessionUiState.READY else PortalSessionUiState.CHECKING)
+    }
     var isPostAuthConnecting by remember { mutableStateOf(false) }
-    var sessionLatencyMs by remember { mutableStateOf<Long?>(null) }
-    var sessionStatusHint by remember { mutableStateOf("正在连接广海教务...") }
+    var sessionLatencyMs by remember {
+        mutableStateOf<Long?>(if (initialSessionWarm) nativeEngine.getWarmSessionLatencyMs(activeChannel) ?: 0L else null)
+    }
+    var sessionStatusHint by remember {
+        mutableStateOf(if (initialSessionWarm) "连接正常" else "正在连接广海教务...")
+    }
     var lastAuthResumeUrl by remember { mutableStateOf(activeChannel.authStartUrl()) }
     var lastWebVpnDenied by remember { mutableStateOf(false) }
 
     var networkProbe by remember {
-        mutableStateOf(NetworkProbeResult(state = CampusNetworkState.PROBING, isOnWifi = false))
+        mutableStateOf(
+            NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+                ?: NetworkProbeResult(state = CampusNetworkState.PROBING, isOnWifi = false)
+        )
     }
     var probeTrigger by remember { mutableIntStateOf(0) }
 
@@ -237,6 +249,9 @@ fun SyncPortalScreen(
             )
             appendLine("当前学期：${settings.academicYearLabel} (${settings.lastSyncYearCode}/${settings.lastSyncSemesterCode})")
             appendLine("已缓存菜单数：${nativeEngine.getCachedMenuEndpoints(activeChannel)?.dynamicLinks?.size ?: 0}")
+            nativeEngine.formatLastDiagnosticBrief()?.let { brief ->
+                appendLine("最近同步：$brief")
+            }
         }
     }
 
@@ -473,8 +488,11 @@ fun SyncPortalScreen(
 
     verifySessionNow = { channel, forceReverify, autoTriggerAction, openAuthIfNeeded, checkingHint ->
         scope.launch {
-            sessionState = PortalSessionUiState.CHECKING
-            sessionStatusHint = checkingHint
+            val warmHit = !forceReverify && nativeEngine.isSessionWarm(channel)
+            if (!warmHit) {
+                sessionState = PortalSessionUiState.CHECKING
+                sessionStatusHint = checkingHint
+            }
             val result = nativeEngine.establishOrVerifySession(channel, forceReverify = forceReverify)
             isPostAuthConnecting = false
             when (result) {
@@ -809,34 +827,11 @@ fun SyncPortalScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = activePortalMode == 0,
-                            onClick = { activePortalMode = 0 },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-                        ) {
-                            Text(
-                                text = "教务同步",
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        SegmentedButton(
-                            selected = activePortalMode == 1,
-                            onClick = { activePortalMode = 1 },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-                        ) {
-                            Text(
-                                text = "查空教室",
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    HaiyuSoftSegmentedTabRow(
+                        options = listOf("教务同步", "查空教室"),
+                        selectedIndex = activePortalMode,
+                        onSelect = { activePortalMode = it }
+                    )
                 }
             }
 
@@ -1291,12 +1286,28 @@ fun SyncPortalScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text(
-                                                text = sessionStatusHint,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.padding(12.dp)
-                                            )
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = sessionStatusHint,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        onOpenFeedback("${activeChannel.label}：${sessionStatusHint.take(80)}")
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.height(34.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text("反馈此异常（自动带脱敏诊断）", fontSize = 11.5.sp, maxLines = 1)
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1352,15 +1363,35 @@ fun SyncPortalScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                                     )
                                 }
-                                TextButton(
-                                    onClick = { openDiagnosticDialog() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    TextButton(
+                                        onClick = { openDiagnosticDialog() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            text = "连不上？查看网络诊断",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Text(
-                                        text = "连不上？查看网络诊断",
+                                        text = "·",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                     )
+                                    TextButton(
+                                        onClick = { onOpenFeedback(nativeEngine.formatLastDiagnosticBrief()) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            text = "反馈同步问题",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1717,8 +1748,8 @@ fun SyncPortalScreen(
             }
         }
 
-        // Floating Sync Progress Pill
-        if (isSyncing && syncStatusText != null) {
+        // Floating Sync Progress Pill (sync mode only — EmptyClassroomPane renders its own inline spinner!)
+        if (isSyncing && syncStatusText != null && activePortalMode == 0) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.inverseSurface,
@@ -1753,15 +1784,25 @@ fun SyncPortalScreen(
             onDismissRequest = { diagnosticDialogText = null },
             title = { Text("教务引擎诊断信息") },
             text = { Text(info, style = MaterialTheme.typography.bodySmall) },
-            confirmButton = { Button(onClick = { diagnosticDialogText = null }) { Text("知道了") } },
-            dismissButton = {
-                TextButton(
+            confirmButton = {
+                Button(
                     onClick = {
-                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("haiyu_jw_diag", info))
-                        onShowMessage("已复制脱敏诊断信息")
+                        diagnosticDialogText = null
+                        onOpenFeedback(nativeEngine.formatLastDiagnosticBrief() ?: "${activeChannel.label} / $sessionState")
                     }
-                ) { Text("复制文本") }
+                ) { Text("去反馈问题") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("haiyu_jw_diag", info))
+                            onShowMessage("已复制脱敏诊断信息")
+                        }
+                    ) { Text("复制文本") }
+                    TextButton(onClick = { diagnosticDialogText = null }) { Text("关闭") }
+                }
             }
         )
     }

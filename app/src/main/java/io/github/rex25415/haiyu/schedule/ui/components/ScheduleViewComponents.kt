@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -734,6 +737,8 @@ fun DayTimelineScheduleView(
     courses: List<CourseItem>,
     weekExams: List<ResolvedExamGridBlock>,
     today: LocalDate,
+    nowMinuteOfDay: Int = -1,
+    tomorrowCourses: List<ResolvedScheduledCourse> = emptyList(),
     selectedWeek: Int,
     selectedDay: Int,
     onSelectDay: (Int) -> Unit,
@@ -741,11 +746,15 @@ fun DayTimelineScheduleView(
     campus: GdouCampus,
     isDark: Boolean,
     onCourseClick: (CourseItem) -> Unit,
-    onExamClick: (ResolvedExamGridBlock) -> Unit
+    onExamClick: (ResolvedExamGridBlock) -> Unit,
+    onJumpToTomorrow: (() -> Unit)? = null,
+    onQuickAddCourse: ((Int) -> Unit)? = null
 ) {
     val weekDates = remember(startDateStr, selectedWeek) {
         GdouTimeRules.getWeekDates(startDateStr, selectedWeek)
     }
+    val selectedDate = weekDates[(selectedDay - 1).coerceIn(0, 6)]
+    val isViewingToday = selectedDate == today && nowMinuteOfDay >= 0
     val dayExams = remember(weekExams, selectedDay) {
         weekExams.filter { it.dayOfWeek == selectedDay }.sortedBy { it.startTime }
     }
@@ -763,6 +772,20 @@ fun DayTimelineScheduleView(
     val conflictingIds = remember(courses, selectedWeek) {
         GdouTimeRules.findConflictingCourseIds(courses, selectedWeek)
     }
+    val firstUpcomingCourseId = remember(dayCourses, isViewingToday, nowMinuteOfDay) {
+        if (!isViewingToday) null
+        else dayCourses.firstOrNull { (_, r) ->
+            val st = GdouTimeRules.parseLocalTime(r.startTime)
+            nowMinuteOfDay < st.hour * 60 + st.minute
+        }?.first?.id
+    }
+    val allTodayClassesFinished = remember(dayCourses, isViewingToday, nowMinuteOfDay) {
+        isViewingToday && dayCourses.all { (_, r) ->
+            val et = GdouTimeRules.parseLocalTime(r.endTime)
+            nowMinuteOfDay > et.hour * 60 + et.minute
+        }
+    }
+    val showTomorrowPreview = isViewingToday && allTodayClassesFinished && tomorrowCourses.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -829,12 +852,59 @@ fun DayTimelineScheduleView(
         }
 
         if (dayCourses.isEmpty() && dayExams.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "${GdouTimeRules.dayOfWeekLabel(selectedDay)}没有排课与考试，好好充电或休息吧 ~",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item(key = "empty_day_card") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 26.dp)
+                        ) {
+                            Text(
+                                text = "${GdouTimeRules.dayOfWeekLabel(selectedDay)}没有排课与考试",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "好好充电、泡图书馆或放松一下吧 ~",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (onQuickAddCourse != null) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                FilledTonalButton(
+                                    onClick = { onQuickAddCourse(selectedDay) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("添加临时课程 / 日程", fontSize = 12.5.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (showTomorrowPreview) {
+                    item(key = "tomorrow_preview_empty") {
+                        DayViewTomorrowPreviewCard(
+                            tomorrowCourses = tomorrowCourses,
+                            tomorrowDayOfWeek = today.plusDays(1).dayOfWeek.value,
+                            onJumpToTomorrow = onJumpToTomorrow
+                        )
+                    }
+                }
             }
         } else {
             val timelineEntries = remember(dayExams, dayCourses) {
@@ -948,11 +1018,29 @@ fun DayTimelineScheduleView(
                             val course = entry.first as CourseItem
                             val resolved = entry.second as ResolvedCourseTime
                             val palette = coursePaletteFor(course.colorIndex, isDark)
+                            val startMin = remember(resolved.startTime) {
+                                GdouTimeRules.parseLocalTime(resolved.startTime).let { it.hour * 60 + it.minute }
+                            }
+                            val endMin = remember(resolved.endTime) {
+                                GdouTimeRules.parseLocalTime(resolved.endTime).let { it.hour * 60 + it.minute }
+                            }
+                            val livePhase = when {
+                                !isViewingToday -> null
+                                nowMinuteOfDay in startMin..endMin -> OccurrenceState.ONGOING
+                                nowMinuteOfDay > endMin -> OccurrenceState.FINISHED
+                                else -> OccurrenceState.UPCOMING
+                            }
+                            val isNextUpcoming = livePhase == OccurrenceState.UPCOMING && course.id == firstUpcomingCourseId
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = palette.container),
+                                border = when (livePhase) {
+                                    OccurrenceState.ONGOING -> BorderStroke(1.5.dp, palette.accent)
+                                    else -> null
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .alpha(if (livePhase == OccurrenceState.FINISHED) 0.62f else 1f)
                                     .clickable { onCourseClick(course) }
                             ) {
                                 Row(
@@ -1001,6 +1089,49 @@ fun DayTimelineScheduleView(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            if (livePhase == OccurrenceState.ONGOING) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    color = palette.accent,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "上课中",
+                                                        color = if (isDark) Color(0xFF0A1614) else Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            } else if (livePhase == OccurrenceState.FINISHED) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    color = palette.onContainer.copy(alpha = 0.12f),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "已结课",
+                                                        color = palette.onContainer.copy(alpha = 0.78f),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            } else if (isNextUpcoming) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    color = palette.accent.copy(alpha = 0.16f),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "下一节",
+                                                        color = palette.accent,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
                                             if (course.id in conflictingIds) {
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Surface(
@@ -1047,6 +1178,149 @@ fun DayTimelineScheduleView(
                         }
                     }
                 }
+
+                if (showTomorrowPreview) {
+                    item(key = "tomorrow_preview_done") {
+                        DayViewTomorrowPreviewCard(
+                            tomorrowCourses = tomorrowCourses,
+                            tomorrowDayOfWeek = today.plusDays(1).dayOfWeek.value,
+                            onJumpToTomorrow = onJumpToTomorrow
+                        )
+                    }
+                }
+
+                if (onQuickAddCourse != null) {
+                    item(key = "day_quick_add_btn") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            OutlinedButton(
+                                onClick = { onQuickAddCourse(selectedDay) },
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "给${GdouTimeRules.dayOfWeekLabel(selectedDay)}加一节临时课",
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayViewTomorrowPreviewCard(
+    tomorrowCourses: List<ResolvedScheduledCourse>,
+    tomorrowDayOfWeek: Int,
+    onJumpToTomorrow: (() -> Unit)?
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onJumpToTomorrow != null) Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onJumpToTomorrow)
+                else Modifier
+            )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "明日预告 · ${GdouTimeRules.dayOfWeekLabel(tomorrowDayOfWeek)}（共 ${tomorrowCourses.size} 节）",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (onJumpToTomorrow != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "查看明日",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            tomorrowCourses.take(3).forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = item.time.startTime,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.width(42.dp)
+                    )
+                    Text(
+                        text = item.course.name,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = item.course.location.ifBlank { "地点待定" },
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (tomorrowCourses.size > 3) {
+                Text(
+                    text = "还有 ${tomorrowCourses.size - 3} 节课，点卡片查看明日完整日程",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

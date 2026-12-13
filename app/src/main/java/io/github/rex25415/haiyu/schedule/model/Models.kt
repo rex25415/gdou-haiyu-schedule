@@ -206,7 +206,8 @@ data class AppSettings(
     val creditTargets: GraduationCreditTargets = GraduationCreditTargets(),
     val favoriteBuildings: List<String> = emptyList(),
     val favoriteClassrooms: List<String> = emptyList(),
-    val receiveBetaUpdates: Boolean = false
+    val receiveBetaUpdates: Boolean = false,
+    val dismissedScheduleTips: Boolean = false
 )
 
 @Serializable

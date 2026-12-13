@@ -35,6 +35,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -48,12 +49,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import java.time.Instant
 import java.time.LocalDate
@@ -86,11 +89,14 @@ internal fun sortAcademicExams(exams: List<ExamItem>, now: LocalDateTime): List<
 internal fun AcademicExamsPane(
     exams: List<ExamItem>,
     now: LocalDateTime,
+    semesterStartDate: String = "",
+    totalWeeks: Int = 20,
     onJumpToSync: () -> Unit,
     onEditExam: (ExamItem) -> Unit,
     onDeleteExam: (String) -> Unit,
     onToggleExamPin: (String) -> Unit,
-    onCopyExamsText: () -> Unit
+    onCopyExamsText: () -> Unit,
+    onJumpToExamWeek: ((Int) -> Unit)? = null
 ) {
     if (exams.isEmpty()) {
         EmptyAcademicHint(
@@ -103,6 +109,17 @@ internal fun AcademicExamsPane(
 
     val today = now.toLocalDate()
     val sortedExams = remember(exams, now) { sortAcademicExams(exams, now) }
+    val pastCount = remember(sortedExams, now) {
+        sortedExams.count { it.startDateTime != null && it.startDateTime.isBefore(now) }
+    }
+    val upcomingExams = remember(sortedExams, now) {
+        sortedExams.filter { it.startDateTime == null || !it.startDateTime.isBefore(now) }
+    }
+    val nearestDaysLeft = remember(upcomingExams, today) {
+        upcomingExams.mapNotNull { it.startDateTime?.toLocalDate() }
+            .minOrNull()
+            ?.let { ChronoUnit.DAYS.between(today, it) }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 84.dp),
@@ -110,24 +127,59 @@ internal fun AcademicExamsPane(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "共 ${sortedExams.size} 项 · 点图钉可置顶到桌面倒计时组件首行",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = onCopyExamsText,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("复制清单", fontSize = 12.sp)
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    upcomingExams.isEmpty() -> "本学期 ${sortedExams.size} 项考试已全部结束"
+                                    nearestDaysLeft == 0L -> "待考 ${upcomingExams.size} 场 · 今天有考试，加油！"
+                                    nearestDaysLeft != null -> "待考 ${upcomingExams.size} 场 · 最近 $nearestDaysLeft 天后开考"
+                                    else -> "待考 ${upcomingExams.size} 场 · 共 ${sortedExams.size} 项"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (pastCount > 0) {
+                                    "已完成 $pastCount/${sortedExams.size} · 点图钉可置顶到桌面组件"
+                                } else {
+                                    "点图钉可置顶到桌面倒计时首行 · 点周次可直达课表"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onCopyExamsText,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("复制清单", fontSize = 12.sp)
+                        }
+                    }
+                    if (sortedExams.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { (pastCount.toFloat() / sortedExams.size.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                        )
+                    }
                 }
             }
         }
@@ -138,6 +190,13 @@ internal fun AcademicExamsPane(
                 dt?.let { ChronoUnit.DAYS.between(today, it.toLocalDate()) }
             }
             val isPast = dt != null && dt.isBefore(now)
+            val examWeekNumber = remember(dt, semesterStartDate, totalWeeks) {
+                if (dt == null || semesterStartDate.isBlank()) null
+                else {
+                    val info = GdouTimeRules.calculateTermWeekInfo(semesterStartDate, totalWeeks, dt.toLocalDate())
+                    if (info.phase == TermWeekPhase.IN_TERM) info.clampedWeek else null
+                }
+            }
 
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -145,7 +204,9 @@ internal fun AcademicExamsPane(
                     containerColor = if (isPast) MaterialTheme.colorScheme.surfaceContainerLow
                     else MaterialTheme.colorScheme.surfaceContainerLowest
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isPast) 0.68f else 1f)
             ) {
                 Row(
                     modifier = Modifier
@@ -231,16 +292,18 @@ internal fun AcademicExamsPane(
                                 }
                             }
                             Spacer(modifier = Modifier.width(4.dp))
-                            IconButton(
-                                onClick = { onToggleExamPin(exam.id) },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.PushPin,
-                                    contentDescription = if (exam.isPinned) "取消置顶" else "置顶到小组件首行",
-                                    tint = if (exam.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            if (!isPast) {
+                                IconButton(
+                                    onClick = { onToggleExamPin(exam.id) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PushPin,
+                                        contentDescription = if (exam.isPinned) "取消置顶" else "置顶到小组件首行",
+                                        tint = if (exam.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onEditExam(exam) },
@@ -285,20 +348,53 @@ internal fun AcademicExamsPane(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (exam.location.isNotBlank() || exam.seatNumber.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = buildString {
-                                        append(exam.location.ifBlank { "考场待定" })
-                                        if (exam.seatNumber.isNotBlank()) append(" · ${exam.seatNumber}号座")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                        if (exam.location.isNotBlank() || exam.seatNumber.isNotBlank() || (examWeekNumber != null && onJumpToExamWeek != null)) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    if (exam.location.isNotBlank() || exam.seatNumber.isNotBlank()) {
+                                        Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = buildString {
+                                                append(exam.location.ifBlank { "考场待定" })
+                                                if (exam.seatNumber.isNotBlank()) append(" · ${exam.seatNumber}号座")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (examWeekNumber != null && onJumpToExamWeek != null && !isPast) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { onJumpToExamWeek(examWeekNumber) }
+                                    ) {
+                                        Text(
+                                            text = "第${examWeekNumber}周 →",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

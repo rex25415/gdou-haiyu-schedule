@@ -55,6 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -632,6 +635,14 @@ internal fun AcademicGradesPane(
                         supersededInfo?.isBestPassed == true -> MaterialTheme.colorScheme.onSurfaceVariant
                         else -> MaterialTheme.colorScheme.error
                     }
+                    val accentBarColor = when {
+                        supersededInfo != null && calcMode != GpaCalcMode.RAW_ALL -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        numeric == null -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                        numeric >= 90 -> (if (isDark) Color(0xFF4ADE80) else Color(0xFF0E8A5F)).copy(alpha = 0.82f)
+                        numeric >= 80 -> (if (isDark) Color(0xFF60A5FA) else Color(0xFF1A6FD4)).copy(alpha = 0.78f)
+                        numeric >= 60 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                        else -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -642,7 +653,15 @@ internal fun AcademicGradesPane(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .drawBehind {
+                                    val barW = 3.2.dp.toPx()
+                                    drawRect(
+                                        color = accentBarColor,
+                                        topLeft = Offset.Zero,
+                                        size = Size(barW, size.height)
+                                    )
+                                }
+                                .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {

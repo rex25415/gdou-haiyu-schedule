@@ -191,6 +191,18 @@ sealed class QuickRefreshNativeOutcome {
 }
 
 /**
+ * 最近一次同步引擎执行的纯脱敏诊断快照（仅记录动作名、通道、耗时与错误分类，严禁含学号/姓名/Cookie）。
+ */
+data class SyncDiagnosticSnapshot(
+    val action: String = "",
+    val channelLabel: String = "",
+    val durationMs: Long = 0L,
+    val ok: Boolean = true,
+    val detail: String = "",
+    val recordedAtMs: Long = 0L
+)
+
+/**
  * 广东海洋大学纯 Kotlin 原生 HTTPS 同步引擎：
  * - 零常驻 WebView、零 374KB WebVPN main.js、零 65KB JS 字符串注入、零 Prototype.js 兼容坑。
  * - 直接共享 Android CookieManager（含 WebVPN 的 HttpOnly wengine_vpn_ticket、正方 JSESSIONID 与 CAS CASTGC），
@@ -216,11 +228,52 @@ class GdouNativeSyncEngine(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val menuCache = ConcurrentHashMap<SyncChannel, DiscoveredMenuEndpoints>()
     private val termOptionsCache = ConcurrentHashMap<SyncChannel, Pair<Long, TermOptionsPayload>>()
+    private val semesterInfoCache = ConcurrentHashMap<String, Pair<Long, Pair<String?, Int>>>()
+    private val workingGradeEpCache = ConcurrentHashMap<SyncChannel, String>()
+    private val workingExamEpCache = ConcurrentHashMap<SyncChannel, String>()
     private val emptyRoomCtxCache = ConcurrentHashMap<String, Pair<Long, EmptyRoomCtx>>()
+    private val emptyRoomQueryCache = ConcurrentHashMap<String, Pair<Long, Map<String, EmptyClassroomItem>>>()
     private val lastVerifiedAt = ConcurrentHashMap<SyncChannel, Long>()
+    private val lastVerifiedLatencyMs = ConcurrentHashMap<SyncChannel, Long>()
     @Volatile
     var lastReadyChannel: SyncChannel? = null
         private set
+
+    /**
+     * 判断指定通道的登录会话在内存缓存期内（90 秒）是否已校验就绪（0ms 同步查询，避免切页首帧闪烁）。
+     */
+    fun isSessionWarm(channel: SyncChannel, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (menuCache[channel] == null) return false
+        val verifiedTs = lastVerifiedAt[channel] ?: return false
+        return nowMs - verifiedTs < 90_000L
+    }
+
+    fun getWarmSessionLatencyMs(channel: SyncChannel): Long? = lastVerifiedLatencyMs[channel]
+    @Volatile
+    var lastDiagnostic: SyncDiagnosticSnapshot? = null
+        private set
+
+    private fun recordDiagnostic(action: String, channel: SyncChannel, startMs: Long, ok: Boolean, detail: String) {
+        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        lastDiagnostic = SyncDiagnosticSnapshot(
+            action = action,
+            channelLabel = channel.label,
+            durationMs = elapsed,
+            ok = ok,
+            detail = detail.trim().take(120),
+            recordedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    fun formatLastDiagnosticBrief(): String? {
+        val snap = lastDiagnostic ?: return null
+        if (snap.action.isBlank()) return null
+        val statusTag = if (snap.ok) "正常" else "异常"
+        return buildString {
+            append("${snap.action}（${snap.channelLabel} · ${snap.durationMs}ms · $statusTag）")
+            if (snap.detail.isNotBlank()) append("：${snap.detail}")
+        }
+    }
 
     private data class HttpOutcome(
         val statusCode: Int,
@@ -255,15 +308,25 @@ class GdouNativeSyncEngine(
         if (channel == null) {
             menuCache.clear()
             termOptionsCache.clear()
+            semesterInfoCache.clear()
+            workingGradeEpCache.clear()
+            workingExamEpCache.clear()
             emptyRoomCtxCache.clear()
+            emptyRoomQueryCache.clear()
             lastVerifiedAt.clear()
+            lastVerifiedLatencyMs.clear()
             lastReadyChannel = null
         } else {
             menuCache.remove(channel)
             termOptionsCache.remove(channel)
+            workingGradeEpCache.remove(channel)
+            workingExamEpCache.remove(channel)
             val prefix = "${channel.name}|"
+            semesterInfoCache.keys.removeIf { it.startsWith(prefix) }
             emptyRoomCtxCache.keys.removeIf { it.startsWith(prefix) }
+            emptyRoomQueryCache.keys.removeIf { it.startsWith(prefix) }
             lastVerifiedAt.remove(channel)
+            lastVerifiedLatencyMs.remove(channel)
             if (lastReadyChannel == channel) lastReadyChannel = null
         }
     }
@@ -692,10 +755,12 @@ class GdouNativeSyncEngine(
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
 
         if (resp.networkError) {
+            val errMsg = resp.errorDetail.ifBlank { "暂未连通学校教务服务器，请检查网络或切换通道" }
+            recordDiagnostic("校验连接", channel, startMs, false, errMsg)
             engineLog(warn = true, msg = "verifyEnd ch=${channel.name} NetworkError(${elapsed}ms): ${resp.errorDetail}")
             return@withContext SessionCheckResult.NetworkError(
                 channel = channel,
-                message = resp.errorDetail.ifBlank { "暂未连通学校教务服务器，请检查网络或切换通道" }
+                message = errMsg
             )
         }
         if (resp.isWebVpnDenied) {
@@ -711,6 +776,7 @@ class GdouNativeSyncEngine(
                     return@withContext fallback
                 }
             }
+            recordDiagnostic("校验连接", channel, startMs, false, "WebVPN 提示未在本地用户库注册")
             engineLog(warn = true, msg = "verifyEnd ch=${channel.name} NeedsAuth(WebVPN denied, ${elapsed}ms)")
             return@withContext SessionCheckResult.NeedsAuth(
                 channel = channel,
@@ -778,11 +844,14 @@ class GdouNativeSyncEngine(
             }
             menuCache[channel] = discovered
             lastVerifiedAt[channel] = System.currentTimeMillis()
+            lastVerifiedLatencyMs[channel] = elapsed
             lastReadyChannel = channel
             cookieStore.flushAsync()
+            recordDiagnostic("校验连接", channel, startMs, true, "菜单 ${discovered.dynamicLinks.size} 项")
             engineLog(msg = "verifyEnd ch=${channel.name} Ready(${elapsed}ms) links=${discovered.dynamicLinks.size} ${cookieFlagsSummary()}")
             return@withContext SessionCheckResult.Ready(channel, discovered, elapsed)
         }
+        recordDiagnostic("校验连接", channel, startMs, false, "HTTP ${resp.statusCode}")
         engineLog(warn = true, msg = "verifyEnd ch=${channel.name} HTTP_${resp.statusCode}(${elapsed}ms) bodyLen=${resp.body.length}")
         SessionCheckResult.NetworkError(
             channel = channel,
@@ -1404,8 +1473,45 @@ class GdouNativeSyncEngine(
     suspend fun syncGradesAndLevelExams(channel: SyncChannel): NativeCallResult<SyncedGradesNativeResult> =
         withContext(Dispatchers.IO) {
             coroutineScope {
+                suspend fun queryGradesOnce(ep: String, xnmVal: String, xqmVal: String): PaginatedOutcome {
+                    return fetchPaginatedJwItems(
+                        channel = channel,
+                        ep = ep,
+                        buildFormForPage = { pageNo ->
+                            "xnm=${urlEncode(xnmVal)}&xqm=${urlEncode(xqmVal)}&kcbj=&_search=false&nd=${System.currentTimeMillis()}" +
+                                "&queryModel.showCount=200&queryModel.currentPage=$pageNo&queryModel.sortName=&queryModel.sortOrder=asc&time=0"
+                        },
+                        maxPages = 10,
+                        fallbackHint = "需先在教务页确认通知或完成评教"
+                    )
+                }
+
                 // Start level-exam query in parallel so it NEVER blocks starting the main grade query!
                 val lvDef = async { syncLevelExamsGentle(channel) }
+
+                // Fast path: reuse last proven grade endpoint to skip heavy HTML warmup & sequential probing!
+                val cachedEp = workingGradeEpCache[channel]
+                if (!cachedEp.isNullOrBlank()) {
+                    val fastRes = queryGradesOnce(cachedEp, "", "")
+                    if (fastRes.ok) {
+                        val mapped = mapGradeItems(fastRes.items)
+                        if (mapped.isNotEmpty()) {
+                            return@coroutineScope NativeCallResult.Success(SyncedGradesNativeResult(mapped, lvDef.await()))
+                        }
+                    } else if (fastRes.authExpired || fastRes.isMfa || fastRes.isWebVpnDenied) {
+                        lvDef.cancel()
+                        invalidateSessionCache(channel)
+                        return@coroutineScope NativeCallResult.AuthExpired(
+                            resumeUrl = resolveInteractiveResumeUrl(channel, fastRes.resumeUrl),
+                            message = if (fastRes.isMfa) "需要完成二次验证" else "登录状态已过期，请重新登录",
+                            isMfa = fastRes.isMfa,
+                            isWebVpnDenied = fastRes.isWebVpnDenied
+                        )
+                    } else {
+                        workingGradeEpCache.remove(channel)
+                    }
+                }
+
                 val wDef = async {
                     executeHttp(buildJwUrl(channel, "/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"), "GET", channel)
                 }
@@ -1434,19 +1540,6 @@ class GdouNativeSyncEngine(
                     add("/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305007")
                     add("/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305007")
                     add("/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305007")
-                }
-
-                suspend fun queryGradesOnce(ep: String, xnmVal: String, xqmVal: String): PaginatedOutcome {
-                    return fetchPaginatedJwItems(
-                        channel = channel,
-                        ep = ep,
-                        buildFormForPage = { pageNo ->
-                            "xnm=${urlEncode(xnmVal)}&xqm=${urlEncode(xqmVal)}&kcbj=&_search=false&nd=${System.currentTimeMillis()}" +
-                                "&queryModel.showCount=200&queryModel.currentPage=$pageNo&queryModel.sortName=&queryModel.sortOrder=asc&time=0"
-                        },
-                        maxPages = 10,
-                        fallbackHint = "需先在教务页确认通知或完成评教"
-                    )
                 }
 
                 val workingEps = mutableListOf<String>()
@@ -1479,6 +1572,7 @@ class GdouNativeSyncEngine(
                     }
                     val mapped = mapGradeItems(res.items)
                     if (mapped.isNotEmpty()) {
+                        workingGradeEpCache[channel] = ep
                         return@coroutineScope NativeCallResult.Success(SyncedGradesNativeResult(mapped, lvDef.await()))
                     }
                 }
@@ -1525,20 +1619,6 @@ class GdouNativeSyncEngine(
         academicYear: String,
         semesterCode: String
     ): NativeCallResult<List<ExamItem>> = withContext(Dispatchers.IO) {
-        val (_, discovered) = coroutineScope {
-            val wDef = async {
-                executeHttp(buildJwUrl(channel, "/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"), "GET", channel)
-            }
-            val mDef = async { ensureMenuEndpoints(channel) }
-            wDef.await() to mDef.await()
-        }
-
-        val endpoints = LinkedHashSet<String>().apply {
-            addAll(discovered.examEps)
-            add("/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105")
-            add("/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358110")
-        }
-
         suspend fun queryExamsOnce(ep: String, qXnm: String, qXqm: String): Pair<PaginatedOutcome, List<ExamItem>> {
             val res = fetchPaginatedJwItems(
                 channel = channel,
@@ -1587,6 +1667,39 @@ class GdouNativeSyncEngine(
             return res to mapped
         }
 
+        // Fast path: reuse last proven exam endpoint to skip heavy HTML warmup GET
+        val cachedExamEp = workingExamEpCache[channel]
+        if (!cachedExamEp.isNullOrBlank()) {
+            val (fastRes, fastExams) = queryExamsOnce(cachedExamEp, academicYear, semesterCode)
+            if (fastRes.ok && fastExams.isNotEmpty()) {
+                return@withContext NativeCallResult.Success(fastExams)
+            } else if (fastRes.authExpired || fastRes.isMfa || fastRes.isWebVpnDenied) {
+                invalidateSessionCache(channel)
+                return@withContext NativeCallResult.AuthExpired(
+                    resumeUrl = resolveInteractiveResumeUrl(channel, fastRes.resumeUrl),
+                    message = if (fastRes.isMfa) "需要完成二次验证" else "登录状态已过期，请重新登录",
+                    isMfa = fastRes.isMfa,
+                    isWebVpnDenied = fastRes.isWebVpnDenied
+                )
+            } else if (!fastRes.ok) {
+                workingExamEpCache.remove(channel)
+            }
+        }
+
+        val (_, discovered) = coroutineScope {
+            val wDef = async {
+                executeHttp(buildJwUrl(channel, "/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"), "GET", channel)
+            }
+            val mDef = async { ensureMenuEndpoints(channel) }
+            wDef.await() to mDef.await()
+        }
+
+        val endpoints = LinkedHashSet<String>().apply {
+            addAll(discovered.examEps)
+            add("/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105")
+            add("/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358110")
+        }
+
         var workingEp: String? = null
         var lastHttpError = 0
         var htmlHint = ""
@@ -1611,7 +1724,10 @@ class GdouNativeSyncEngine(
                 continue
             }
             if (workingEp == null) workingEp = ep
-            if (exams.isNotEmpty()) return@withContext NativeCallResult.Success(exams)
+            if (exams.isNotEmpty()) {
+                workingExamEpCache[channel] = ep
+                return@withContext NativeCallResult.Success(exams)
+            }
         }
 
         if (authOutcome != null) {
@@ -1656,17 +1772,55 @@ class GdouNativeSyncEngine(
         }
     ) {
         withContext(Dispatchers.IO) {
+        val queryStartMs = System.currentTimeMillis()
         val w = weekNumber.coerceIn(1, 25)
         val d = dayOfWeek.coerceIn(1, 7)
         val s1 = startSection.coerceIn(1, 12)
         val s2 = endSection.coerceIn(s1, 12)
+        val bKw = buildingKeyword.trim()
+        val queryCacheKey = "${channel.name}|${campusKeyword.trim()}|$w|$d|$s1|$s2"
+
+        fun formatRoomResult(allMatchedMap: Map<String, EmptyClassroomItem>, fromCache: Boolean): NativeCallResult.Success<EmptyClassroomQueryNativeResult> {
+            val rooms = if (bKw.isEmpty()) {
+                allMatchedMap.values.toList()
+            } else {
+                allMatchedMap.values.filter { it.roomName.contains(bKw) || it.building.contains(bKw) }
+            }
+            val primeCount = rooms.count { r ->
+                !NON_PRIME_ROOM_RE.containsMatchIn(r.roomName) &&
+                    !NON_PRIME_TYPE_RE.containsMatchIn(r.roomType) &&
+                    !NON_PRIME_BLD_RE.containsMatchIn(r.building)
+            }
+            val buildingCount = rooms.map { it.building }.toSet().size
+            recordDiagnostic(
+                action = "查空教室",
+                channel = channel,
+                startMs = queryStartMs,
+                ok = true,
+                detail = if (fromCache) "命中缓存 · ${rooms.size} 间" else "直取 ${rooms.size} 间"
+            )
+            return NativeCallResult.Success(
+                EmptyClassroomQueryNativeResult(
+                    rooms = rooms,
+                    summary = "${campusKeyword}校区 · 共 $primeCount 间自习教室（全校区共 ${rooms.size} 间 · 覆盖 $buildingCount 栋教学楼）"
+                )
+            )
+        }
+
+        val cachedRooms = emptyRoomQueryCache[queryCacheKey]
+        if (cachedRooms != null && System.currentTimeMillis() - cachedRooms.first < 3 * 60_000L) {
+            return@withContext formatRoomResult(cachedRooms.second, fromCache = true)
+        }
 
         val ctxRes = resolveEmptyRoomQueryContext(channel, campusKeyword, fallbackAcademicYear, fallbackSemesterCode)
         val ctx = when (ctxRes) {
             is NativeCallResult.Success -> ctxRes.data
             is NativeCallResult.AuthExpired -> return@withContext ctxRes
             is NativeCallResult.EvalIntercept -> return@withContext ctxRes
-            is NativeCallResult.Failure -> return@withContext ctxRes
+            is NativeCallResult.Failure -> {
+                recordDiagnostic("查空教室", channel, queryStartMs, false, ctxRes.message)
+                return@withContext ctxRes
+            }
         }
 
         val zcdMask = 1L shl (w - 1)
@@ -1695,8 +1849,10 @@ class GdouNativeSyncEngine(
                         isWebVpnDenied = res.isWebVpnDenied
                     )
                 }
+                val errHint = res.htmlHint.ifBlank { "空教室接口暂未返回数据，请稍后重试" }
+                recordDiagnostic("查空教室", channel, queryStartMs, false, errHint)
                 return@withContext NativeCallResult.Failure(
-                    res.htmlHint.ifBlank { "空教室接口暂未返回数据，请稍后重试" },
+                    errHint,
                     isNetworkError = res.networkError
                 )
             }
@@ -1705,26 +1861,16 @@ class GdouNativeSyncEngine(
 
         val firstMap = normalizeEmptyRooms(blockResults.first(), campusKeyword)
         val otherMaps = blockResults.drop(1).map { normalizeEmptyRooms(it, campusKeyword) }
-        val bKw = buildingKeyword.trim()
-        val rooms = mutableListOf<EmptyClassroomItem>()
+        val intersected = LinkedHashMap<String, EmptyClassroomItem>()
         for ((key, item) in firstMap) {
             if (otherMaps.any { !it.containsKey(key) }) continue
-            if (bKw.isNotEmpty() && !item.roomName.contains(bKw) && !item.building.contains(bKw)) continue
-            rooms.add(item)
+            intersected[key] = item
         }
-
-        val primeCount = rooms.count { r ->
-            !NON_PRIME_ROOM_RE.containsMatchIn(r.roomName) &&
-                !NON_PRIME_TYPE_RE.containsMatchIn(r.roomType) &&
-                !NON_PRIME_BLD_RE.containsMatchIn(r.building)
+        if (emptyRoomQueryCache.size >= 16) {
+            emptyRoomQueryCache.clear()
         }
-        val buildingCount = rooms.map { it.building }.toSet().size
-        NativeCallResult.Success(
-            EmptyClassroomQueryNativeResult(
-                rooms = rooms,
-                summary = "${campusKeyword}校区 · 共 $primeCount 间自习教室（全校区共 ${rooms.size} 间 · 覆盖 $buildingCount 栋教学楼）"
-            )
-        )
+        emptyRoomQueryCache[queryCacheKey] = System.currentTimeMillis() to intersected
+        formatRoomResult(intersected, fromCache = false)
         }
     }
 
@@ -1980,6 +2126,11 @@ class GdouNativeSyncEngine(
     }
 
     private suspend fun fetchSemesterInfo(channel: SyncChannel, xnm: String, xqm: String): Pair<String?, Int>? {
+        val cacheKey = "${channel.name}|$xnm|$xqm"
+        val cached = semesterInfoCache[cacheKey]
+        if (cached != null && System.currentTimeMillis() - cached.first < 30 * 60_000L) {
+            return cached.second
+        }
         val resp = executeHttp(
             urlStr = buildJwUrl(channel, "/kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154"),
             method = "POST",
@@ -1997,7 +2148,9 @@ class GdouNativeSyncEngine(
             val n = (el as? JsonObject)?.get("zs")?.let { (it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() }
             if (n != null && n in 1..30 && n > maxWeekNo) maxWeekNo = n
         }
-        return findSemesterStartDate(arr) to (if (maxWeekNo > 0) maxWeekNo else arr.size)
+        val result = findSemesterStartDate(arr) to (if (maxWeekNo > 0) maxWeekNo else arr.size)
+        semesterInfoCache[cacheKey] = System.currentTimeMillis() to result
+        return result
     }
 
     private suspend fun ensureMenuEndpoints(channel: SyncChannel): DiscoveredMenuEndpoints {

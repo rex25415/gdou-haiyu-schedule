@@ -2,6 +2,18 @@
 
 本文件记录「海屿空间（原名海屿课表）」各个公开版本的主要功能与维护变更；包名自 `v2.8.0` 起统一为 `io.github.rex25415.haiyu.schedule`。
 
+## [v3.7.0] - 2026-12-14（全站审美焕新 · 同步缓存提速与 QQ 交流反馈闭环）
+- **课表、学业与查空教室全站视觉精修**：
+  - **非本周「轻虚线幽灵卡」与本周彩色色条**：周课表网格改用单次 `Canvas` 绘制减少约 250+ 节点，本周课程增加柔和左侧主题色条与今日实时进度线，「非本周」改用极轻透明底与细虚线描边，深浅双色下本周课程一眼跳出（[ScheduleWeekGrid.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleWeekGrid.kt)）；
+  - **课表顶栏轻胶囊 & 日视图去重留白**：课表右上角四枚快捷图标整合进柔和圆角胶囊并带激活底圆；日视图自动隐藏重复顶部横幅，新增「上课中 / 下一节 / 已结课」状态标签与晚间/空课日「明日预告」卡片，并修复日视图跨周切换与周日跨周冲突跳转（[ScheduleScreen.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/screens/ScheduleScreen.kt)、[ScheduleViewComponents.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleViewComponents.kt)）；
+  - **全站统一无框柔底分段器 & 查空教室瘦身**：教务中心、学业中心统一升级为无框柔底胶囊分段器（`HaiyuSoftSegmentedTabRow`）；查空教室将低频校区/周次/星期筛选收进顶部一键折叠胶囊并去除重复加载提示，打开一屏直见推荐楼栋与空闲教室（[EmptyClassroomPane.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/EmptyClassroomPane.kt)、[SettingsWorkbenches.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/SettingsWorkbenches.kt)）；
+  - **课程详情、成绩与考试精修**：课程详情弹层去重整合为双列信息卡并支持标签自动换行与一键复制；成绩卡左侧新增 3dp 语义状态色条；考试页新增进度卡、已考弱化与一键跳至对应教学周；底部四大主 Tab 切换加入 150ms 轻柔过渡（[AcademicGradesPane.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/AcademicGradesPane.kt)、[AcademicExamsPane.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/AcademicExamsPane.kt)、[HaiyuApp.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt)）。
+- **后端同步缓存提速 & 切页零闪烁**：
+  - **四层同步缓存 + 0ms 温热会话直出**：新增学期校历 30 分钟缓存、成绩/考场工作接口免 HTML 预热缓存、空教室 3 分钟全楼栋缓存及 `isSessionWarm` / `getFreshCachedProbe` 同步直读，校内复刷同步大幅提速、90 秒内切回教务页首帧零白屏闪烁（[GdouNativeSyncEngine.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/sync/GdouNativeSyncEngine.kt)、[NetworkChannelProbe.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/sync/NetworkChannelProbe.kt)）；
+  - **错峰时间解析缓存与后台线程治理**：`GdouTimeRules.resolveCourseTime` 引入 256 槽有界缓存消除重复正则计算；`GdouCookieStore` 改用单一守护线程池有序落盘，旧包检测移至 `Dispatchers.IO`（[GdouTimeRules.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/data/GdouTimeRules.kt)、[GdouCookieStore.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/sync/GdouCookieStore.kt)）。
+- **全新交流反馈工作台（内置 QQ 交流群 `1137896636`）**：
+  - 设置页一级入口与教务报错/诊断页均支持直达全新反馈工作台，内置 **海屿空间 QQ 交流群 `1137896636`**（一键拉起加群 + 一键复制群号）、**一键复制纯脱敏反馈模板**（附带无隐私同步耗时与状态摘要）及 GitHub 自动预填环境报异常/提建议双入口，下载主页同步接入群号一键复制（[ShareAndFeedbackDialogs.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/ShareAndFeedbackDialogs.kt)、[AppUpdateManager.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/update/AppUpdateManager.kt)、[docs/index.html](docs/index.html)）。
+
 ## [v3.6.0] - 2026-12-08（查课表视觉精修 · 渲染重组隔离与底层读写提速）
 - **围绕「查课表」高频体验与真实教务数据实测打磨**：
   - **周课表今日整列轻底纹高亮**：默认清新背景下为 7 天周课表中的「今天」整列增加轻柔主题色底纹，打开课表第一眼瞬间锁住今日课程（[ScheduleWeekGrid.kt](app/src/main/java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleWeekGrid.kt)）；

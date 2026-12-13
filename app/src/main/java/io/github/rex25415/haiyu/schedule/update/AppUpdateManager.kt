@@ -22,6 +22,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -77,6 +78,13 @@ object AppUpdateManager {
     const val REPO_WEB_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
     const val ISSUES_URL = "$REPO_WEB_URL/issues"
     const val ISSUES_NEW_URL = "$REPO_WEB_URL/issues/new/choose"
+    const val BUG_REPORT_BASE_URL = "$REPO_WEB_URL/issues/new?template=bug_report.yml"
+    const val FEATURE_REQUEST_URL = "$REPO_WEB_URL/issues/new?template=feature_request.yml"
+    // 面向非 GitHub 普通同学的国内低门槛反馈槽位（填入真实链接/群号/邮箱后自动在弹窗展示；留空则自动隐藏，绝不展示无效链接）
+    const val FEEDBACK_SURVEY_URL = ""
+    const val FEEDBACK_QQ_GROUP_NUMBER = "1137896636"
+    const val FEEDBACK_QQ_GROUP_JOIN_URL = ""
+    const val FEEDBACK_EMAIL = ""
     const val DOWNLOAD_PAGE_URL = "https://$REPO_OWNER.github.io/$REPO_NAME/"
     const val LATEST_RELEASE_WEB_URL = "$REPO_WEB_URL/releases/latest"
     const val PRIMARY_MIRROR_PREFIX = "https://gh-proxy.com/"
@@ -888,7 +896,8 @@ object AppUpdateManager {
         densityLabel: String,
         darkModeLabel: String,
         deviceModel: String = "",
-        channelLabel: String = ""
+        channelLabel: String = "",
+        recentSyncBrief: String? = null
     ): String {
         return buildString {
             append("海屿空间 v$versionName (build $versionCode) | Android $androidRelease (API $sdkInt)")
@@ -896,6 +905,78 @@ object AppUpdateManager {
             append(" | 校区：$campusLabel")
             if (channelLabel.isNotBlank()) append(" | 通道：${channelLabel.trim()}")
             append(" | 课表密度：$densityLabel | 外观：$darkModeLabel")
+            val cleanSync = recentSyncBrief?.trim().orEmpty()
+            if (cleanSync.isNotEmpty()) append(" | 最近同步：$cleanSync")
+        }
+    }
+
+    /**
+     * 构造带自动预填参数的 GitHub Bug 反馈直达链接（精确对应 .github/ISSUE_TEMPLATE/bug_report.yml 的 env/campus 字段）。
+     */
+    fun buildBugReportUrl(diagnosticInfo: String, campusLabel: String): String {
+        val mappedCampus = when {
+            campusLabel.contains("湖光") -> "湖光主校区"
+            campusLabel.contains("海滨") -> "海滨校区"
+            campusLabel.contains("阳江") -> "阳江校区"
+            else -> "其他 / 不涉及校区"
+        }
+        val encEnv = URLEncoder.encode(diagnosticInfo.trim().take(360), Charsets.UTF_8.name())
+        val encCampus = URLEncoder.encode(mappedCampus, Charsets.UTF_8.name())
+        return "$BUG_REPORT_BASE_URL&env=$encEnv&campus=$encCampus"
+    }
+
+    /**
+     * 生成标准化纯脱敏反馈模板（一键复制到 QQ 群 / 微信 / 腾讯问卷 / 邮件均清晰规范）。
+     */
+    fun buildFeedbackTemplate(diagnosticInfo: String): String {
+        return buildString {
+            appendLine("【海屿空间问题反馈 / 建议】")
+            appendLine("环境信息：${diagnosticInfo.trim()}")
+            appendLine("问题现象 / 建议描述：（请简述在哪一页、点了什么，可附打码截图）")
+        }
+    }
+
+    /**
+     * 尝试唤起系统邮件 App 并预填收件人、主题与脱敏环境模板。
+     */
+    fun openEmailFeedback(context: Context, email: String, versionName: String, templateBody: String): Boolean {
+        val target = email.trim()
+        if (target.isEmpty()) return false
+        return try {
+            val subject = URLEncoder.encode("海屿空间反馈 v${normalizeVersion(versionName)}", Charsets.UTF_8.name())
+            val body = URLEncoder.encode(templateBody, Charsets.UTF_8.name())
+            val uri = Uri.parse("mailto:$target?subject=$subject&body=$body")
+            val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 优先通过加群链接或手机 QQ 协议打开交流群，失败返回 false 以便自动回退为复制群号。
+     */
+    fun openQqGroup(context: Context, groupNumber: String, joinUrl: String = ""): Boolean {
+        val cleanUrl = joinUrl.trim()
+        if (cleanUrl.startsWith("https://", ignoreCase = true) || cleanUrl.startsWith("http://", ignoreCase = true)) {
+            if (openUrlInBrowser(context, cleanUrl)) return true
+        }
+        val cleanNum = groupNumber.trim().filter(Char::isDigit)
+        if (cleanNum.isEmpty()) return false
+        return try {
+            val qqUri = Uri.parse(
+                "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=$cleanNum&card_type=group&source=qrcode"
+            )
+            val intent = Intent(Intent.ACTION_VIEW, qqUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

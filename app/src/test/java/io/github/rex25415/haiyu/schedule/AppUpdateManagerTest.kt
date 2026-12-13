@@ -761,4 +761,39 @@ class AppUpdateManagerTest {
         val plain = AppUpdateManager.wrapShareCodeForClassmate(sampleJson, includeDownloadHint = false)
         assertEquals(sampleJson, plain)
     }
+
+    @Test
+    fun prefilledBugReportUrlAndFeedbackTemplateWorkSafely() {
+        val diag = AppUpdateManager.buildDiagnosticInfo(
+            versionName = "3.6.1",
+            versionCode = 361,
+            androidRelease = "15",
+            sdkInt = 35,
+            campusLabel = "海滨校区",
+            densityLabel = "标准舒适",
+            darkModeLabel = "跟随系统",
+            deviceModel = "Xiaomi 14",
+            channelLabel = "校园网直连",
+            recentSyncBrief = "校验连接（校园网直连 · 42ms · 正常）"
+        )
+        assertTrue(diag.contains("v3.6.1"))
+        assertTrue(diag.contains("Xiaomi 14"))
+        assertTrue(diag.contains("最近同步：校验连接"))
+
+        val haibinUrl = AppUpdateManager.buildBugReportUrl(diag, "海滨校区")
+        assertTrue(haibinUrl.startsWith(AppUpdateManager.BUG_REPORT_BASE_URL))
+        assertTrue(haibinUrl.contains("env="))
+        assertTrue(haibinUrl.contains("campus=" + java.net.URLEncoder.encode("海滨校区", "UTF-8")))
+
+        val huguangUrl = AppUpdateManager.buildBugReportUrl(diag, "湖光校区")
+        assertTrue(huguangUrl.contains("campus=" + java.net.URLEncoder.encode("湖光主校区", "UTF-8")))
+
+        val yangjiangUrl = AppUpdateManager.buildBugReportUrl(diag, "阳江校区")
+        assertTrue(yangjiangUrl.contains("campus=" + java.net.URLEncoder.encode("阳江校区", "UTF-8")))
+
+        val tpl = AppUpdateManager.buildFeedbackTemplate(diag)
+        assertTrue(tpl.contains("【海屿空间问题反馈 / 建议】"))
+        assertTrue(tpl.contains(diag))
+        assertTrue(tpl.contains("问题现象 / 建议描述"))
+    }
 }

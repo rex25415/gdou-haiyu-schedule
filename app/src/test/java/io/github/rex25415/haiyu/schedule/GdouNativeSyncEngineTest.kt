@@ -981,4 +981,136 @@ class GdouNativeSyncEngineTest {
             io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe.classifyState(jwReachable = false, wfwReachable = false, authReachable = false)
         )
     }
+
+    @Test
+    fun syncCachesSkipRedundantCalendarWarmupAndEmptyRoomHttpCalls() = runBlocking {
+        val semesterHits = AtomicInteger(0)
+        val gradeWarmupHits = AtomicInteger(0)
+        val examWarmupHits = AtomicInteger(0)
+        val emptyRoomPostHits = AtomicInteger(0)
+
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(
+                    200,
+                    body = """<html><title>教学管理信息服务平台</title><body><div id="cdNav"></div><a onclick="clickMenu('N2151','/kbcx/xskbcx_cxXskbcxIndex.html','课表查询')">课表</a></body></html>"""
+                )
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                    200,
+                    headers = listOf("Content-Type" to "application/json"),
+                    body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"实验楼405","xqj":"1","jcs":"3-4","zcd":"1-16周","xf":"3.0"}],"sjkList":[]}"""
+                )
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> {
+                    semesterHits.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = listOf("Content-Type" to "application/json"),
+                        body = """[{"zs":"1","qsrq":"2026-08-31"},{"zs":"19","qsrq":"2027-01-04"}]"""
+                    )
+                }
+                req.path == "/cjcx/cjcx_cxDgXscj.html" && req.method == "GET" -> {
+                    gradeWarmupHits.incrementAndGet()
+                    MockHttpResp(200, body = "<html><title>成绩查询</title><body><div id='cdNav'></div></body></html>")
+                }
+                req.path == "/cjcx/cjcx_cxDcListByXs.html" && req.method == "POST" -> MockHttpResp(
+                    200,
+                    headers = listOf("Content-Type" to "application/json"),
+                    body = """{"totalPage":1,"totalResult":1,"items":[{"kcmc":"线性代数","xnm":"2026","xnmmc":"2026-2027","xqmmc":"1","cj":"92","jd":"4.2","xf":"2.5","ksxz":"正常考试"}]}"""
+                )
+                req.path == "/kwgl/kscx_cxXsksxxIndex.html" && req.method == "GET" -> {
+                    examWarmupHits.incrementAndGet()
+                    MockHttpResp(200, body = "<html><title>考试信息</title><body><div id='cdNav'></div></body></html>")
+                }
+                req.path == "/kwgl/kscx_cxXsksxxIndex.html" && req.method == "POST" -> MockHttpResp(
+                    200,
+                    headers = listOf("Content-Type" to "application/json"),
+                    body = """{"totalPage":1,"totalResult":1,"items":[{"kcmc":"大学物理","xnmc":"2026-2027","xqmmc":"1","kssj":"2026-12-29(19:10-21:10)","cdmc":"实验楼306","zwh":"12"}]}"""
+                )
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.method == "GET" -> MockHttpResp(
+                    200,
+                    body = """
+                        <html><title>空教室查询</title><body><div id="cdNav"></div>
+                        <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+                        <select id="xqm"><option value="3" selected>1</option></select>
+                        <select id="xqh_id"><option value="HB" selected>海滨校区</option></select>
+                        </body></html>
+                    """.trimIndent()
+                )
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.method == "POST" -> {
+                    emptyRoomPostHits.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = listOf("Content-Type" to "application/json"),
+                        body = """{"totalPage":1,"totalResult":2,"items":[{"cdmc":"实验楼306","jxlmc":"实验楼","zws":"60","cdlbmc":"多媒体教室"},{"cdmc":"教学楼505","jxlmc":"教学楼","zws":"90","cdlbmc":"多媒体教室"}]}"""
+                    )
+                }
+                else -> MockHttpResp(200, headers = listOf("Content-Type" to "application/json"), body = """{"items":[]}""")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            // 1. Semester calendar cached across repeat course refreshes
+            val c1 = engine.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            val c2 = engine.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue(c1 is NativeCallResult.Success && c2 is NativeCallResult.Success)
+            assertEquals("Semester calendar should only be fetched once per session", 1, semesterHits.get())
+
+            // 2. Proven grade & exam JSON endpoints skip heavy HTML warmup on 2nd sync
+            val g1 = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            val g2 = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue(g1 is NativeCallResult.Success && g2 is NativeCallResult.Success)
+            assertEquals("Grades HTML warmup should be skipped once working endpoint is cached", 1, gradeWarmupHits.get())
+
+            val e1 = engine.syncExams(SyncChannel.ON_CAMPUS, "2026", "3")
+            val e2 = engine.syncExams(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue(e1 is NativeCallResult.Success && e2 is NativeCallResult.Success)
+            assertEquals("Exams HTML warmup should be skipped once working endpoint is cached", 1, examWarmupHits.get())
+
+            // 3. Empty classroom building filter reuses 3-min slot cache with 0 extra HTTP calls
+            val rAll = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "海滨", 15, 1, 1, 2, "")
+            val rLab = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "海滨", 15, 1, 1, 2, "实验楼")
+            assertTrue(rAll is NativeCallResult.Success && rLab is NativeCallResult.Success)
+            assertEquals(2, (rAll as NativeCallResult.Success).data.rooms.size)
+            assertEquals(1, (rLab as NativeCallResult.Success).data.rooms.size)
+            assertEquals("Building filter switch should hit 0 extra HTTP requests", 1, emptyRoomPostHits.get())
+            assertTrue(engine.formatLastDiagnosticBrief().orEmpty().contains("命中缓存"))
+
+            // 4. invalidateSessionCache cleanly resets all performance caches
+            engine.invalidateSessionCache(SyncChannel.ON_CAMPUS)
+            engine.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertEquals("After cache invalidation semester calendar should be re-fetched", 2, semesterHits.get())
+        }
+    }
+
+    @Test
+    fun sessionWarmCheckTracksVerifiedSessionAndClearsOnInvalidation() = runBlocking {
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/xtgl/index_initMenu.html" -> MockHttpResp(
+                    200,
+                    body = """<html><body><div id="cdNav"><a onclick="clickMenu('N2151','/kbcx/xskbcx_cxXskbcxIndex.html','学生课表查询')">课表</a></div></body></html>"""
+                )
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            assertFalse(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+            val res = engine.establishOrVerifySession(SyncChannel.ON_CAMPUS, forceReverify = true)
+            assertTrue(res is SessionCheckResult.Ready)
+            assertTrue(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+            assertNotNull(engine.getWarmSessionLatencyMs(SyncChannel.ON_CAMPUS))
+            // Expired beyond 90s TTL
+            assertFalse(engine.isSessionWarm(SyncChannel.ON_CAMPUS, nowMs = System.currentTimeMillis() + 95_000L))
+            // Invalidating session clears warm flag immediately
+            engine.invalidateSessionCache(SyncChannel.ON_CAMPUS)
+            assertFalse(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+        }
+    }
 }

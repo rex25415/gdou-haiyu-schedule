@@ -131,6 +131,7 @@ object GdouTimeRules {
     private val HUGUANG_SPECIAL_VENUES = listOf("广学楼", "明德楼")
     private val TIME_HH_MM_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val PARSED_TIME_CACHE = ConcurrentHashMap<String, LocalTime>()
+    private val RESOLVED_TIME_CACHE = ConcurrentHashMap<String, ResolvedCourseTime>()
 
     fun courseConflictKey(course: CourseItem): String {
         return "${course.name.trim()}|${course.dayOfWeek}|${course.startSection}"
@@ -162,7 +163,23 @@ object GdouTimeRules {
         val loc = course.location.trim()
         val s = course.startSection
         val e = course.endSection
+        val cacheKey = "${campus.name}|$loc|$s|$e"
+        RESOLVED_TIME_CACHE[cacheKey]?.let { return it }
 
+        val computed = computeStandardOrStaggeredTime(campus, loc, s, e)
+        if (RESOLVED_TIME_CACHE.size >= 256) {
+            RESOLVED_TIME_CACHE.clear()
+        }
+        RESOLVED_TIME_CACHE[cacheKey] = computed
+        return computed
+    }
+
+    private fun computeStandardOrStaggeredTime(
+        campus: GdouCampus,
+        loc: String,
+        s: Int,
+        e: Int
+    ): ResolvedCourseTime {
         when (campus) {
             GdouCampus.HAIBIN -> {
                 val hitReason = when {

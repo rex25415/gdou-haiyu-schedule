@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +38,11 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -134,13 +140,15 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ScheduleScreen(
     snapshot: AppDataSnapshot,
     isDark: Boolean,
     backgroundBitmap: ImageBitmap? = null,
     isRefreshingSchedule: Boolean,
+    requestedWeek: Int = -1,
+    weekRequestNonce: Int = 0,
     onQuickRefreshSchedule: () -> Unit,
     onJumpToSync: () -> Unit,
     onJumpToTasks: () -> Unit,
@@ -157,6 +165,8 @@ fun ScheduleScreen(
     onToggleTaskDone: (String) -> Unit,
     onExportWeekImage: (weekNumber: Int) -> Unit,
     onCopyWeekScheduleText: (weekNumber: Int) -> Unit,
+    onCopyCourseInfo: (String) -> Unit = {},
+    onDismissScheduleTips: () -> Unit = {},
     onGetShareCode: () -> String?,
     onCopyShareCode: (String) -> Unit,
     onImportShareCode: (String) -> Unit,
@@ -192,8 +202,13 @@ fun ScheduleScreen(
             !t.isBefore(st) && !t.isAfter(et)
         }?.number
     }
+    fun computeMinuteBucket(now: LocalDateTime): Int = ((now.hour * 60 + now.minute) / 2) * 2
+
     var currentInSessionSection by remember(gridTimeSlots, termWeekInfo.phase) {
         mutableStateOf(computeActiveSection(LocalDateTime.now()))
+    }
+    var currentMinuteOfDay by remember {
+        mutableIntStateOf(computeMinuteBucket(LocalDateTime.now()))
     }
     DisposableEffect(lifecycleOwner, gridTimeSlots, termWeekInfo.phase) {
         val observer = LifecycleEventObserver { _, event ->
@@ -203,6 +218,8 @@ fun ScheduleScreen(
                 if (newDay != today) today = newDay
                 val nextSec = computeActiveSection(now)
                 if (nextSec != currentInSessionSection) currentInSessionSection = nextSec
+                val nextMin = computeMinuteBucket(now)
+                if (nextMin != currentMinuteOfDay) currentMinuteOfDay = nextMin
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -216,6 +233,8 @@ fun ScheduleScreen(
             if (newDay != today) today = newDay
             val nextSec = computeActiveSection(now)
             if (nextSec != currentInSessionSection) currentInSessionSection = nextSec
+            val nextMin = computeMinuteBucket(now)
+            if (nextMin != currentMinuteOfDay) currentMinuteOfDay = nextMin
         }
     }
 
@@ -224,26 +243,59 @@ fun ScheduleScreen(
         pageCount = { totalWeeks }
     )
     val scope = rememberCoroutineScope()
+    var isDayViewMode by remember { mutableStateOf(false) }
+    var selectedWeekState by remember(totalWeeks) {
+        mutableIntStateOf(actualCurrentWeek.coerceIn(1, totalWeeks))
+    }
 
-    // Keep pager aligned if semesterStartDate changes externally
-    LaunchedEffect(actualCurrentWeek) {
-        val target = (actualCurrentWeek - 1).coerceIn(0, totalWeeks - 1)
-        if (pagerState.currentPage != target) {
-            pagerState.scrollToPage(target)
+    fun jumpToWeek(targetWeek: Int) {
+        val clamped = targetWeek.coerceIn(1, totalWeeks)
+        selectedWeekState = clamped
+        val targetPage = clamped - 1
+        if (pagerState.currentPage != targetPage) {
+            if (isDayViewMode) {
+                pagerState.requestScrollToPage(targetPage)
+            } else {
+                scope.launch { pagerState.animateScrollToPage(targetPage) }
+            }
         }
     }
 
-    val selectedWeek = (pagerState.currentPage + 1).coerceIn(1, totalWeeks)
-    var isDayViewMode by remember { mutableStateOf(false) }
+    // Keep selectedWeekState & pagerState cleanly synchronized across Week Grid <-> Day View switches
+    LaunchedEffect(pagerState.currentPage, isDayViewMode) {
+        if (!isDayViewMode) {
+            selectedWeekState = (pagerState.currentPage + 1).coerceIn(1, totalWeeks)
+        }
+    }
+    LaunchedEffect(isDayViewMode) {
+        if (!isDayViewMode) {
+            val targetPage = (selectedWeekState - 1).coerceIn(0, totalWeeks - 1)
+            if (pagerState.currentPage != targetPage) {
+                pagerState.scrollToPage(targetPage)
+            }
+        }
+    }
+
+    // Keep pager aligned if semesterStartDate changes externally
+    LaunchedEffect(actualCurrentWeek) {
+        jumpToWeek(actualCurrentWeek)
+    }
+    LaunchedEffect(weekRequestNonce) {
+        if (weekRequestNonce > 0 && requestedWeek in 1..totalWeeks) {
+            jumpToWeek(requestedWeek)
+        }
+    }
+
+    val selectedWeek = selectedWeekState.coerceIn(1, totalWeeks)
     var selectedDayOfWeek by remember { mutableIntStateOf(today.dayOfWeek.value) }
     var showWeekPicker by remember { mutableStateOf(false) }
     var showToolsMenu by remember { mutableStateOf(false) }
     var showBellRefDialog by remember { mutableStateOf(false) }
     var showShareCodeDialog by remember { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseItem?>(null) }
-    var conflictSheetData by remember { mutableStateOf<Pair<Int, List<CourseItem>>?>(null) }
+    var conflictSheetData by remember { mutableStateOf<Triple<Int, Int, List<CourseItem>>?>(null) }
     var showAllWeekConflictsSheet by remember { mutableStateOf(false) }
-    var singleWeekShiftCourse by remember { mutableStateOf<CourseItem?>(null) }
+    var singleWeekShiftTarget by remember { mutableStateOf<Pair<CourseItem, Int>?>(null) }
     var quickTaskPrefillCourse by remember { mutableStateOf<String?>(null) }
     var editingCourse by remember { mutableStateOf<CourseItem?>(null) }
     var showAddCourseSheet by remember { mutableStateOf(false) }
@@ -378,9 +430,7 @@ fun ScheduleScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .clickable {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage((actualCurrentWeek - 1).coerceIn(0, totalWeeks - 1))
-                                        }
+                                        jumpToWeek(actualCurrentWeek)
                                     }
                             ) {
                                 Text(
@@ -398,61 +448,92 @@ fun ScheduleScreen(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(999.dp)
                 ) {
-                    // Uniform 20.dp action icons with harmonious visual weight (never collides with week/campus badges!)
-                    IconButton(
-                        onClick = { if (!isRefreshingSchedule) onQuickRefreshSchedule() },
-                        modifier = Modifier.size(34.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
                     ) {
-                        if (isRefreshingSchedule) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(17.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable { if (!isRefreshingSchedule) onQuickRefreshSchedule() }
+                        ) {
+                            if (isRefreshingSchedule) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "一键刷新课表",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (settings.showNonCurrentWeekCourses) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .clickable(onClick = onToggleShowNonCurrentWeek)
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "一键刷新课表",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = if (settings.showNonCurrentWeekCourses) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = "显示/隐藏非本周课程",
+                                tint = if (settings.showNonCurrentWeekCourses) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = onToggleShowNonCurrentWeek,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (settings.showNonCurrentWeekCourses) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = "显示/隐藏非本周课程",
-                            tint = if (settings.showNonCurrentWeekCourses) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { isDayViewMode = !isDayViewMode },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isDayViewMode) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
-                            contentDescription = "切换周/日视图",
-                            tint = if (isDayViewMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { showToolsMenu = true },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DashboardCustomize,
-                            contentDescription = "课表百宝箱",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isDayViewMode) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .clickable { isDayViewMode = !isDayViewMode }
+                        ) {
+                            Icon(
+                                imageVector = if (isDayViewMode) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+                                contentDescription = "切换周/日视图",
+                                tint = if (isDayViewMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable { showToolsMenu = true }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DashboardCustomize,
+                                contentDescription = "课表百宝箱",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -477,24 +558,77 @@ fun ScheduleScreen(
                 cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
                 settings.gridRowDensity == GridRowDensity.COMPACT
             val isCompactBannerActive = isViewportShort || settings.compactScheduleBanner
-            LiveNextClassBannerHost(
-                courses = snapshot.courses,
-                semesterStartDate = settings.semesterStartDate,
-                totalWeeks = totalWeeks,
-                campus = settings.campus,
-                pinnedKeys = pinnedKeys,
-                termWeekInfo = termWeekInfo,
-                tomorrowCourses = tomorrowCourses,
-                today = today,
-                isCompactHeight = isCompactBannerActive,
-                isBannerCollapsed = settings.compactScheduleBanner,
-                onToggleBannerCollapse = if (!isViewportShort) onToggleCompactBanner else null,
-                isDark = isDark,
-                onCourseClick = { detailCourse = it },
-                onConflictClick = { dayOfWeek, overlapped ->
-                    conflictSheetData = dayOfWeek to overlapped
+            if (!isDayViewMode) {
+                LiveNextClassBannerHost(
+                    courses = snapshot.courses,
+                    semesterStartDate = settings.semesterStartDate,
+                    totalWeeks = totalWeeks,
+                    campus = settings.campus,
+                    pinnedKeys = pinnedKeys,
+                    termWeekInfo = termWeekInfo,
+                    tomorrowCourses = tomorrowCourses,
+                    today = today,
+                    isCompactHeight = isCompactBannerActive,
+                    isBannerCollapsed = settings.compactScheduleBanner,
+                    onToggleBannerCollapse = if (!isViewportShort) onToggleCompactBanner else null,
+                    isDark = isDark,
+                    onCourseClick = { detailCourse = it },
+                    onConflictClick = { dayOfWeek, overlapped ->
+                        val targetWeek = if (dayOfWeek == today.plusDays(1).dayOfWeek.value && dayOfWeek == 1 && today.dayOfWeek.value == 7) {
+                            (actualCurrentWeek + 1).coerceAtMost(totalWeeks)
+                        } else {
+                            actualCurrentWeek
+                        }
+                        conflictSheetData = Triple(targetWeek, dayOfWeek, overlapped)
+                    }
+                )
+            }
+
+            // Subtle, dismissible 1-line discovery tip strip so first-time students immediately spot gestures & Toolbox!
+            if (!settings.dismissedScheduleTips && !isCompactBannerActive && !isDayViewMode) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showToolsMenu = true }
+                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "左右滑翻周 · 点空格加课 · 点此打开百宝箱",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismissScheduleTips,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "关闭小技巧提示",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
-            )
+            }
 
             // Unified Smart Status Pill Row (compact side-by-side Exam + Practice + Conflict + DDL chips, zero vertical bloat!)
             if (selectedWeekExams.isNotEmpty() || urgentTasks.isNotEmpty() || weekConflictClusters.isNotEmpty() || weekPracticeCourses.isNotEmpty()) {
@@ -677,6 +811,8 @@ fun ScheduleScreen(
                     courses = snapshot.courses,
                     weekExams = selectedWeekExams,
                     today = today,
+                    nowMinuteOfDay = currentMinuteOfDay,
+                    tomorrowCourses = tomorrowCourses,
                     selectedWeek = selectedWeek,
                     selectedDay = selectedDayOfWeek,
                     onSelectDay = { selectedDayOfWeek = it },
@@ -684,7 +820,24 @@ fun ScheduleScreen(
                     campus = settings.campus,
                     isDark = isDark,
                     onCourseClick = { detailCourse = it },
-                    onExamClick = { selectedExamDetail = it }
+                    onExamClick = { selectedExamDetail = it },
+                    onJumpToTomorrow = {
+                        val tomorrow = today.plusDays(1)
+                        val tomorrowDay = tomorrow.dayOfWeek.value
+                        val tomorrowWeekInfo = GdouTimeRules.calculateTermWeekInfo(
+                            settings.semesterStartDate,
+                            totalWeeks,
+                            tomorrow
+                        )
+                        selectedDayOfWeek = tomorrowDay
+                        jumpToWeek(tomorrowWeekInfo.clampedWeek)
+                    },
+                    onQuickAddCourse = { day ->
+                        addPrefillDay = day
+                        addPrefillSection = 1
+                        editingCourse = null
+                        showAddCourseSheet = true
+                    }
                 )
             } else {
                 val coursesByDay = remember(snapshot.courses) {
@@ -714,6 +867,7 @@ fun ScheduleScreen(
                         selectedWeek = pageWeek,
                         today = today,
                         activeSectionNumber = if (isPageCurrentWeek) currentInSessionSection else null,
+                        nowMinuteOfDay = if (isPageCurrentWeek) currentMinuteOfDay else -1,
                         startDateStr = settings.semesterStartDate,
                         campus = settings.campus,
                         rowDensity = settings.gridRowDensity,
@@ -725,7 +879,7 @@ fun ScheduleScreen(
                         onCourseClick = { detailCourse = it },
                         onExamClick = { selectedExamDetail = it },
                         onConflictClusterClick = { day, overlapped ->
-                            conflictSheetData = day to overlapped
+                            conflictSheetData = Triple(pageWeek, day, overlapped)
                         },
                         onEmptyCellClick = { day, section ->
                             addPrefillDay = day
@@ -831,7 +985,7 @@ fun ScheduleScreen(
                                 .height(50.dp)
                                 .clickable {
                                     showWeekPicker = false
-                                    scope.launch { pagerState.animateScrollToPage(w - 1) }
+                                    jumpToWeek(w)
                                 }
                         ) {
                             Column(
@@ -876,7 +1030,7 @@ fun ScheduleScreen(
                     Button(
                         onClick = {
                             showWeekPicker = false
-                            scope.launch { pagerState.animateScrollToPage(actualCurrentWeek - 1) }
+                            jumpToWeek(actualCurrentWeek)
                         }
                     ) { Text("回到本周") }
                 } else {
@@ -925,7 +1079,7 @@ fun ScheduleScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             if (resolved.isSpecialStaggered) {
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     color = detailPalette.accent,
                                     shape = RoundedCornerShape(999.dp)
@@ -936,6 +1090,52 @@ fun ScheduleScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            var copiedInline by remember(currentDetail.id) { mutableStateOf(false) }
+                            LaunchedEffect(copiedInline) {
+                                if (copiedInline) {
+                                    kotlinx.coroutines.delay(1600L)
+                                    copiedInline = false
+                                }
+                            }
+                            Surface(
+                                color = if (copiedInline) detailPalette.accent else detailPalette.onContainer.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        val summary = buildString {
+                                            append("《${currentDetail.name}》\n")
+                                            append("${GdouTimeRules.dayOfWeekLabel(currentDetail.dayOfWeek)} 第${currentDetail.startSection}-${currentDetail.endSection}节（${resolved.startTime}-${resolved.endTime}")
+                                            if (resolved.isSpecialStaggered) append(" · 错峰")
+                                            append("）\n")
+                                            append("地点：${currentDetail.location.ifBlank { "地点待定" }}")
+                                            if (currentDetail.teacher.isNotBlank()) append(" · 教师：${currentDetail.teacher}")
+                                            append("\n周次：${GdouTimeRules.formatWeeksCompact(currentDetail.weeks)}")
+                                        }
+                                        onCopyCourseInfo(summary)
+                                        copiedInline = true
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedInline) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = "复制本课信息",
+                                        tint = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = if (copiedInline) "已复制" else "复制",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f)
                                     )
                                 }
                             }
@@ -992,55 +1192,149 @@ fun ScheduleScreen(
                     }
                 }
 
-                DetailInfoRow(
-                    icon = Icons.Rounded.AccessTime,
-                    label = "上课时间",
-                    value = "${GdouTimeRules.dayOfWeekLabel(currentDetail.dayOfWeek)} 第${currentDetail.startSection}-${currentDetail.endSection}节  (${resolved.startTime} - ${resolved.endTime})"
-                )
                 if (resolved.isSpecialStaggered && resolved.reason != null) {
-                    Text(
-                        text = "已自动命中：${resolved.reason}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 32.dp, bottom = 8.dp)
-                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccessTime,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "已自动命中错峰作息：${resolved.reason}（${resolved.startTime} - ${resolved.endTime}）",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
                 }
-                DetailInfoRow(
-                    icon = Icons.Rounded.LocationOn,
-                    label = "上课地点",
-                    value = currentDetail.location.ifBlank { "未标注地点" }
-                )
-                DetailInfoRow(
-                    icon = Icons.Rounded.Person,
-                    label = "任课教师",
-                    value = currentDetail.teacher.ifBlank { "未标注教师" }
-                )
-                DetailInfoRow(
-                    icon = Icons.Rounded.CalendarMonth,
-                    label = "上课周次",
-                    value = GdouTimeRules.formatWeeksCompact(currentDetail.weeks)
-                )
-                if (currentDetail.credit.isNotBlank()) {
-                    DetailInfoRow(
-                        icon = Icons.Rounded.School,
-                        label = "课程学分",
-                        value = "${currentDetail.credit} 学分"
-                    )
+                // Compact structured info grid (eliminates duplicated time/credit rows already shown in header card!)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1.15f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "上课地点",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = currentDetail.location.ifBlank { "未标注地点" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(0.85f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "任课教师",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = currentDetail.teacher.ifBlank { "未标注教师" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "上课周次",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = GdouTimeRules.formatWeeksCompact(currentDetail.weeks),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
                 val officialTags = remember(currentDetail) {
                     buildList {
                         if (currentDetail.courseType.isNotBlank()) add(currentDetail.courseType)
                         if (currentDetail.examMethod.isNotBlank()) add("考核：${currentDetail.examMethod}")
                         if (currentDetail.totalHours.isNotBlank()) add("${currentDetail.totalHours}学时")
-                        if (currentDetail.classGroup.isNotBlank()) add("教学班：${currentDetail.classGroup}")
+                        if (currentDetail.classGroup.isNotBlank()) {
+                            val compactGroup = currentDetail.classGroup
+                                .replace(Regex("""^[（(]\d{4}-\d{4}-\d[)）]-?"""), "")
+                                .trim()
+                                .ifBlank { currentDetail.classGroup }
+                            add("教学班：$compactGroup")
+                        }
                     }
                 }
                 if (officialTags.isNotEmpty()) {
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(top = 2.dp, bottom = 4.dp)
                     ) {
                         officialTags.forEach { tag ->
@@ -1053,6 +1347,8 @@ fun ScheduleScreen(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
                                 )
                             }
@@ -1256,7 +1552,7 @@ fun ScheduleScreen(
                     if (selectedWeek in currentDetail.weeks) {
                         FilledTonalButton(
                             onClick = {
-                                singleWeekShiftCourse = currentDetail
+                                singleWeekShiftTarget = currentDetail to selectedWeek
                                 detailCourse = null
                             },
                             modifier = Modifier.weight(1f),
@@ -1317,8 +1613,8 @@ fun ScheduleScreen(
         }
     }
 
-    // Conflict Picker BottomSheet (when tapping an overlapping course stack in Week Grid)
-    conflictSheetData?.let { (conflictDay, overlappedCourses) ->
+    // Conflict Picker BottomSheet (when tapping an overlapping course stack in Week Grid or tomorrow banner)
+    conflictSheetData?.let { (conflictWeek, conflictDay, overlappedCourses) ->
         ModalBottomSheet(
             onDismissRequest = { conflictSheetData = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1346,7 +1642,7 @@ fun ScheduleScreen(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "第 $selectedWeek 周该时间段存在多门重课，点击任意一门可查看详情、编辑或「仅调本周」错开：",
+                    text = "第 $conflictWeek 周该时间段存在多门重课，点击任意一门可查看详情、编辑或「仅调第${conflictWeek}周」错开：",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1432,11 +1728,11 @@ fun ScheduleScreen(
                                 FilledTonalButton(
                                     onClick = {
                                         conflictSheetData = null
-                                        singleWeekShiftCourse = c
+                                        singleWeekShiftTarget = c to conflictWeek
                                     },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.height(34.dp)
-                                ) { Text("仅调第${selectedWeek}周", fontSize = 11.5.sp) }
+                                ) { Text("仅调第${conflictWeek}周", fontSize = 11.5.sp) }
                             }
                         }
                     }
@@ -1494,7 +1790,7 @@ fun ScheduleScreen(
                                 TextButton(
                                     onClick = {
                                         showAllWeekConflictsSheet = false
-                                        conflictSheetData = day to cluster.courses
+                                        conflictSheetData = Triple(selectedWeek, day, cluster.courses)
                                     },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                                 ) {
@@ -1601,22 +1897,20 @@ fun ScheduleScreen(
             },
             onJumpToWeek = { targetWeek ->
                 showCourseSearchSheet = false
-                scope.launch {
-                    pagerState.animateScrollToPage((targetWeek - 1).coerceIn(0, totalWeeks - 1))
-                }
+                jumpToWeek(targetWeek)
             }
         )
     }
 
     // Single-Week Temporary Reschedule Dialog ("老师临时把这周这节课调走了")
-    singleWeekShiftCourse?.let { target ->
+    singleWeekShiftTarget?.let { (target, targetWeek) ->
         SingleWeekRescheduleDialog(
             course = target,
-            weekNumber = selectedWeek,
-            onDismiss = { singleWeekShiftCourse = null },
+            weekNumber = targetWeek,
+            onDismiss = { singleWeekShiftTarget = null },
             onConfirm = { newDay, newStart, newEnd, newLoc ->
-                onRescheduleSingleWeek(target.id, selectedWeek, newDay, newStart, newEnd, newLoc)
-                singleWeekShiftCourse = null
+                onRescheduleSingleWeek(target.id, targetWeek, newDay, newStart, newEnd, newLoc)
+                singleWeekShiftTarget = null
             }
         )
     }

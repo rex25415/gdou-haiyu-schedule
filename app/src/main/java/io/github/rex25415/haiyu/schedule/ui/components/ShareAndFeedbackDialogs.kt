@@ -20,10 +20,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -35,7 +40,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -227,20 +236,49 @@ fun ShareAppDialog(
 }
 
 /**
- * 克制的开源作者说明与问题反馈指引弹窗（严格仅展示公开 GitHub 账号 @rex25415，绝不暴露个人真实信息）
+ * 面向不同学生群体的分层反馈与诊断弹窗：
+ * - 自动适配已配置的国内免登录问卷 / QQ 交流群 / 项目专用邮箱，并升级 GitHub Issues 为自动预填环境参数的双入口；
+ * - 严格仅展示公开 GitHub 账号与纯脱敏环境摘要，绝不暴露个人真实信息或学号密码。
  */
 @Composable
 fun FeedbackGuideDialog(
     diagnosticInfo: String,
-    onOpenGitHubIssues: () -> Unit,
-    onCopyDiagnosticInfo: () -> Unit,
+    surveyUrl: String = AppUpdateManager.FEEDBACK_SURVEY_URL,
+    qqGroupNumber: String = AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER,
+    feedbackEmail: String = AppUpdateManager.FEEDBACK_EMAIL,
+    onOpenSurvey: () -> Unit = {},
+    onJoinQqGroup: () -> Unit = {},
+    onCopyQqGroup: () -> Unit = {},
+    onOpenEmailFeedback: () -> Unit = {},
+    onOpenBugReport: () -> Unit,
+    onOpenFeatureRequest: () -> Unit = onOpenBugReport,
+    onCopyFeedbackTemplate: () -> Unit,
     onCopyIssuesUrl: () -> Unit,
     onOpenGitHubRepo: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var copiedTemplate by remember { mutableStateOf(false) }
+    LaunchedEffect(copiedTemplate) {
+        if (copiedTemplate) {
+            kotlinx.coroutines.delay(1800L)
+            copiedTemplate = false
+        }
+    }
+    var copiedQq by remember { mutableStateOf(false) }
+    LaunchedEffect(copiedQq) {
+        if (copiedQq) {
+            kotlinx.coroutines.delay(1800L)
+            copiedQq = false
+        }
+    }
+
+    val hasSurvey = surveyUrl.isNotBlank()
+    val hasQqGroup = qqGroupNumber.isNotBlank()
+    val hasEmail = feedbackEmail.isNotBlank()
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("反馈问题与开源指引") },
+        title = { Text("问题反馈、诊断与建议") },
         text = {
             Column(
                 modifier = Modifier
@@ -270,31 +308,167 @@ fun FeedbackGuideDialog(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "海屿空间是个人业余维护的免费非商业开源项目。遇到显示异常、某校区作息偏差或有好点子，欢迎通过 GitHub Issues 留言，我会抽空认真逐条查看并修复。",
+                            text = "遇到同步报错、错峰作息偏差、界面小瑕疵或有顺手的新想法，欢迎选择最方便你的方式留言，我会逐条认真查看并跟进修复。",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 17.sp
                         )
                     }
                 }
 
-                Button(
-                    onClick = onOpenGitHubIssues,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("前往 GitHub Issues 提交反馈", fontSize = 13.sp)
+                // 1. 国内免登录快速反馈表（配置真实问卷链接后自动置顶展示）
+                if (hasSurvey) {
+                    Button(
+                        onClick = onOpenSurvey,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.RateReview, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("30 秒免登录匿名反馈（微信/浏览器直达）", fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
 
+                // 2. 交流 / 反馈 QQ 群（配置真实群号后自动展示主操作卡片：一键加群 + 复制群号）
+                if (hasQqGroup) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Forum,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "海屿空间 QQ 交流群：$qqGroupNumber",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Text(
+                                text = "聊校园日常、吐槽教务、提建议或甩截图反馈问题都欢迎",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                                lineHeight = 15.sp
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = onJoinQqGroup,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1.08f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("打开 QQ 加群", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onCopyQqGroup()
+                                        copiedQq = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(0.96f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    if (copiedQq) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("已复制群号", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                    } else {
+                                        Text("复制群号", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. GitHub Issues 双入口（报告异常自动预填环境与校区，省去来回粘贴！）
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (hasSurvey || hasQqGroup) {
+                        FilledTonalButton(
+                            onClick = onOpenBugReport,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1.08f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("报异常(自动填)", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        Button(
+                            onClick = onOpenBugReport,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1.15f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("报告异常(自动填)", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenFeatureRequest,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(0.95f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("提功能建议", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+
+                // 4. 项目专用公开邮箱（配置后自动展示）
+                if (hasEmail) {
+                    OutlinedButton(
+                        onClick = onOpenEmailFeedback,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("发邮件反馈（自动填好模板）", fontSize = 12.5.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+
+                // 5. 通用一键复制标准化脱敏反馈模板（发 QQ / 微信 / 问卷 / 邮件都适用）
                 FilledTonalButton(
-                    onClick = onCopyDiagnosticInfo,
+                    onClick = {
+                        onCopyFeedbackTemplate()
+                        copiedTemplate = true
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        imageVector = if (copiedTemplate) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("复制纯脱敏环境信息（便于排查）", fontSize = 12.5.sp)
+                    Text(
+                        text = if (copiedTemplate) "已复制反馈模板，可直接粘贴发送" else "复制脱敏反馈模板（群聊/填表通用）",
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Surface(
@@ -306,11 +480,12 @@ fun FeedbackGuideDialog(
                         Text(
                             text = diagnosticInfo,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 15.5.sp
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "以上仅含版本号与显示偏好，严格不含学号、姓名、课表或成绩。",
+                            text = "以上仅含版本号、机型、校区与脱敏连接摘要，严禁含学号、姓名、课表或成绩。",
                             fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -333,7 +508,7 @@ fun FeedbackGuideDialog(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("查看项目主页", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        Text("查看开源主页", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }

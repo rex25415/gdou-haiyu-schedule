@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -274,6 +275,7 @@ fun EmptyClassroomPane(
     var collapsedPinnedBuildings by remember(results) { mutableStateOf(setOf<String>()) }
     var showAllBuildings by remember(results, queryCampus) { mutableStateOf(false) }
     var hasAutoQueriedOnEntry by remember { mutableStateOf(false) }
+    var showDateCampusPicker by remember { mutableStateOf(false) }
 
     val slotPresets = remember {
         listOf(
@@ -608,129 +610,160 @@ fun EmptyClassroomPane(
                                 }
                             }
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(9.dp),
-                                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant)
+                                color = if (showDateCampusPicker) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { showDateCampusPicker = !showDateCampusPicker }
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
                                     Text(
-                                        text = "−",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clickable {
-                                                if (queryWeek > 1) {
-                                                    val nextW = queryWeek - 1
-                                                    queryWeek = nextW
-                                                    if (isLoggedIntoJw && results != null) {
-                                                        triggerFullCampusQuery(weekNum = nextW)
-                                                    }
-                                                }
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                    Text(
-                                        text = "第${queryWeek}周",
+                                        text = "${queryCampus.label.removeSuffix("校区")} · 第${queryWeek}周 · ${GdouTimeRules.dayOfWeekLabel(queryDay)}",
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (showDateCampusPicker) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
-                                    Text(
-                                        text = "+",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clickable {
-                                                if (queryWeek < settings.totalWeeks) {
-                                                    val nextW = queryWeek + 1
-                                                    queryWeek = nextW
-                                                    if (isLoggedIntoJw && results != null) {
-                                                        triggerFullCampusQuery(weekNum = nextW)
-                                                    }
-                                                }
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = if (showDateCampusPicker) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = "展开校区与日期筛选",
+                                        tint = if (showDateCampusPicker) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Campus 3-segment switcher
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        GdouCampus.entries.forEach { cp ->
-                            val sel = queryCampus == cp
-                            Surface(
-                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(9.dp),
-                                border = if (sel) null else BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .clickable {
-                                        val changed = queryCampus != cp
-                                        queryCampus = cp
-                                        queryBuilding = ""
-                                        floorFilter = null
-                                        if (changed && isLoggedIntoJw) {
-                                            triggerFullCampusQuery(targetCampus = cp)
-                                        }
-                                    }
+                    // Secondary filters (Campus / Week / Weekday) collapsed by default to keep control deck calm & results-first!
+                    AnimatedVisibility(visible = showDateCampusPicker) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = cp.label.removeSuffix("校区"),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 6.dp)
-                                )
+                                GdouCampus.entries.forEach { cp ->
+                                    val sel = queryCampus == cp
+                                    Surface(
+                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(9.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .clickable {
+                                                val changed = queryCampus != cp
+                                                queryCampus = cp
+                                                queryBuilding = ""
+                                                floorFilter = null
+                                                if (changed && isLoggedIntoJw) {
+                                                    triggerFullCampusQuery(targetCampus = cp)
+                                                }
+                                            }
+                                    ) {
+                                        Text(
+                                            text = cp.label.removeSuffix("校区"),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(9.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "−",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    if (queryWeek > 1) {
+                                                        val nextW = queryWeek - 1
+                                                        queryWeek = nextW
+                                                        if (isLoggedIntoJw && results != null) {
+                                                            triggerFullCampusQuery(weekNum = nextW)
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                        Text(
+                                            text = "第${queryWeek}周",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "+",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    if (queryWeek < settings.totalWeeks) {
+                                                        val nextW = queryWeek + 1
+                                                        queryWeek = nextW
+                                                        if (isLoggedIntoJw && results != null) {
+                                                            triggerFullCampusQuery(weekNum = nextW)
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Weekday Mon..Sun
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                for (d in 1..7) {
+                                    val sel = queryDay == d
+                                    Surface(
+                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val changed = queryDay != d
+                                                queryDay = d
+                                                if (changed && isLoggedIntoJw && results != null) {
+                                                    triggerFullCampusQuery(dayNum = d)
+                                                }
+                                            }
+                                    ) {
+                                        Text(
+                                            text = GdouTimeRules.dayOfWeekLabel(d).removePrefix("周"),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 6.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Weekday Mon..Sun
+                    // Single Horizontally Scrollable Slot Strip (clean 1-line ergonomics, zero 2-row clutter!)
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        for (d in 1..7) {
-                            val sel = queryDay == d
-                            Surface(
-                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(8.dp),
-                                border = if (sel) null else BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        val changed = queryDay != d
-                                        queryDay = d
-                                        if (changed && isLoggedIntoJw && results != null) {
-                                            triggerFullCampusQuery(dayNum = d)
-                                        }
-                                    }
-                            ) {
-                                Text(
-                                    text = GdouTimeRules.dayOfWeekLabel(d).removePrefix("周"),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Responsive 2-row FlowRow for Slot Presets (zero edge-cut on 1-2..9-10 / continuous blocks!)
-                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                     ) {
                         slotPresets.forEach { preset ->
                             val sel = queryStartSec == preset.startSection && queryEndSec == preset.endSection
@@ -738,13 +771,12 @@ fun EmptyClassroomPane(
                             Surface(
                                 color = when {
                                     sel -> MaterialTheme.colorScheme.primary
-                                    isContinuous -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                                    isContinuous -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
                                     else -> MaterialTheme.colorScheme.surfaceContainerLow
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                border = if (sel) null else BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(9.dp))
                                     .clickable {
                                         val changed = queryStartSec != preset.startSection || queryEndSec != preset.endSection
                                         queryStartSec = preset.startSection

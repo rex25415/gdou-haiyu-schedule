@@ -2,6 +2,7 @@
 local.properties
 keystore.properties
 LOCAL_MEMORY.md
+LOCAL_FEEDBACK_INBOX.*
 *.jks
 *.keystore
 

@@ -383,17 +383,19 @@
         <a id="dlMirror3" class="alt-btn" href="https://ghproxy.net/https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.6.0/HaiyuSchedule-GDOU-v3.6.0.apk">国内加速线路 3</a>
         <a id="dlOfficial" class="alt-btn" href="https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.6.0/HaiyuSchedule-GDOU-v3.6.0.apk">GitHub 官方直链</a>
         <a id="dlRelease" class="alt-btn" href="https://github.com/rex25415/gdou-haiyu-schedule/releases/latest">更新日志与源码</a>
+        <a id="copyQqHero" class="alt-btn" href="javascript:void(0)" title="点击一键复制海屿空间交流群号">💬 QQ 交流群：1137896636</a>
       </div>
     </section>
 
     <section class="card" id="whatsNewCard">
-      <h2 id="whatsNewTitle">🆕 最新版本重点（v3.6.0）</h2>
+      <h2 id="whatsNewTitle">🆕 最新版本重点（v3.7.0）</h2>
       <div class="release-box" id="whatsNewBody">
-        <div class="rel-lead">海屿空间坚持完全免费、零广告、不上传学号密码，本版围绕「查课表」日常视觉与底层流畅度做了多处真机实测精修（覆盖安装自动保留全部课表、成绩与设置）：</div>
+        <div class="rel-lead">海屿空间坚持完全免费、零广告、不上传学号密码，本版围绕全站审美体验、同步速度与交流反馈做了全面升级（覆盖安装自动保留全部课表、成绩与设置）：</div>
         <ul>
-          <li>✨ <strong>周课表今日列高亮 & 日视图真时间序</strong>：默认背景下为「今天」整列增加轻主题底纹一眼锁定当日课程；修复日视图晚间考试排在早八前的问题，课程与考试严格按开课时间排列</li>
-          <li>🧩 <strong>顶部状态胶囊防裁切 & 选学年更清爽</strong>：实践课、考试与重课冲突三颗提示同屏完整排布；同步学年弹窗自动隐藏远期未来空学年，方形桌面小组件字号同步加清</li>
-          <li>⚡ <strong>30 秒时钟重组隔离 & 本地写盘防抖</strong>：将倒计时重绘完全隔离在顶部横幅内，7 天课表翻周更跟手省电；连续同步自动合并原子落盘，并加固网络探活防误报</li>
+          <li>✨ <strong>课表颜值与日视图焕新</strong>：「非本周」课程改为极轻透明虚线幽灵卡，本周彩色课程与左侧色条一眼跳出；日视图自动去重顶部横幅并新增上课实时状态与「明日预告」卡片，顶栏图标胶囊化</li>
+          <li>🧩 <strong>查空教室一屏直见 & 全站柔底风格统一</strong>：教务/学业中心升级无框柔底胶囊分段器；查空教室折叠低频筛选器、打开一屏即见附近自习室；课程详情去重瘦身，成绩卡加语义色条，考试支持一键跳周</li>
+          <li>⚡ <strong>四层同步缓存提速 & 切页零闪烁</strong>：复刷教务跳过重复预热、空教室切楼栋 0 延迟秒出，90 秒内切回教务页首帧直出不再闪「连接中」</li>
+          <li>💬 <strong>全新海屿交流反馈工作台</strong>：内置海屿空间 QQ 交流群 <code>1137896636</code>（聊校园日常、吐槽教务或甩截图提建议都欢迎），支持一键复制脱敏反馈模板与 GitHub 自动预填报异常</li>
         </ul>
       </div>
     </section>
@@ -478,6 +480,10 @@
         <div class="faq-q">5. 宿舍网打不开网页怎么最快装给室友？</div>
         <div class="faq-a">已安装同学可以直接打开 App「设置 → 关于与更新 → 分享给同学」，不仅能<strong>面对面扫离线二维码</strong>，还可以直接点击<strong>「直接传安装包（.apk）给同学」</strong>，通过 QQ / 手机互传把安装包发过去，免网页秒装。</div>
       </div>
+      <div class="faq-item">
+        <div class="faq-q">6. 遇到同步异常、错峰偏差或有功能建议怎么反馈？</div>
+        <div class="faq-a">欢迎加入海屿空间 QQ 交流群 <strong><code>1137896636</code></strong>（聊校园日常、吐槽教务、提建议或甩打码截图反馈问题都欢迎；也可在 App「设置 → 问题反馈、诊断与建议」一键复制脱敏环境模板粘进群里），或在 GitHub Issues 留言。</div>
+      </div>
     </section>
 
     <div class="disclaimer">
@@ -489,7 +495,9 @@
       <span>·</span>
       <a href="https://github.com/rex25415/gdou-haiyu-schedule">项目源码</a>
       <span>·</span>
-      <a href="https://github.com/rex25415/gdou-haiyu-schedule/issues/new/choose">问题反馈 / 提建议</a>
+      <a href="javascript:void(0)" id="copyQqFooter" title="点击复制交流群号">QQ 交流群：1137896636</a>
+      <span>·</span>
+      <a href="https://github.com/rex25415/gdou-haiyu-schedule/issues/new/choose">GitHub Issues</a>
     </footer>
   </div>
 
@@ -501,6 +509,46 @@
       if (isInApp) {
         wxBanner.style.display = "block";
       }
+
+      function bindCopyQq(el, defaultText, copiedText) {
+        if (!el) return;
+        el.addEventListener("click", function () {
+          var num = "1137896636";
+          function done() {
+            el.textContent = copiedText;
+            setTimeout(function () { el.textContent = defaultText; }, 2200);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(num).then(done).catch(function () {
+              try {
+                var ta = document.createElement("textarea");
+                ta.value = num;
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+                done();
+              } catch (e) {}
+            });
+          } else {
+            try {
+              var ta2 = document.createElement("textarea");
+              ta2.value = num;
+              ta2.style.position = "fixed";
+              ta2.style.opacity = "0";
+              document.body.appendChild(ta2);
+              ta2.select();
+              document.execCommand("copy");
+              document.body.removeChild(ta2);
+              done();
+            } catch (e) {}
+          }
+        });
+      }
+      bindCopyQq(document.getElementById("copyQqHero"), "💬 QQ 交流群：1137896636", "✓ 已复制 QQ 群号：1137896636");
+      bindCopyQq(document.getElementById("copyQqFooter"), "QQ 交流群：1137896636", "✓ 已复制 QQ 群号：1137896636");
 
       // 绑定所有下载按钮：微信/QQ内直接提示点右上角在浏览器打开，正常浏览器展示下一步安装提示
       ["dlPrimary", "dlMirror2", "dlMirror3", "dlOfficial"].forEach(function (id) {

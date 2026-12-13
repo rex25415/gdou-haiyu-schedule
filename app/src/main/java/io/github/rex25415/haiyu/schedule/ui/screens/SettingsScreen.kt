@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -61,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,7 +85,6 @@ import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.ui.components.AboutUpdateWorkbenchSheet
 import io.github.rex25415.haiyu.schedule.ui.components.AppearanceWorkbenchSheet
 import io.github.rex25415.haiyu.schedule.ui.components.BellScheduleReferenceDialog
-import io.github.rex25415.haiyu.schedule.ui.components.FeedbackGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuCompactSegmentButton
 import io.github.rex25415.haiyu.schedule.ui.components.OemKeepAliveGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.SettingSwitchRow
@@ -111,14 +112,12 @@ fun SettingsScreen(
     onLaunchLegacyApp: () -> Unit,
     onOpenLegacyUninstall: () -> Unit,
     onOpenGitHubRepo: () -> Unit,
-    onOpenGitHubIssues: () -> Unit,
-    onCopyIssuesLink: () -> Unit,
+    onOpenFeedback: () -> Unit,
     onShareApkFile: () -> Unit = {},
     onSystemShareApp: () -> Unit,
     onCopyShareAppText: () -> Unit,
     onCopyDownloadPageLink: () -> Unit,
     onCopyDirectApkLink: (String) -> Unit,
-    onCopyDiagnosticInfo: (String) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     isImportingWallpaper: Boolean = false,
     wallpaperStatus: Pair<Boolean, String>? = null,
@@ -161,7 +160,6 @@ fun SettingsScreen(
     var showBellRefDialog by remember { mutableStateOf(false) }
     var showOemGuideDialog by remember { mutableStateOf(false) }
     var showShareAppDialog by remember { mutableStateOf(false) }
-    var showFeedbackDialog by remember { mutableStateOf(false) }
 
     var showAppearanceSheet by remember { mutableStateOf(false) }
     var showWidgetsBackupSheet by remember { mutableStateOf(false) }
@@ -470,7 +468,9 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (!settings.reminderEnabled) Modifier.alpha(0.55f) else Modifier)
                     ) {
                         listOf(10, 15, 20, 30).forEach { mins ->
                             HaiyuCompactSegmentButton(
@@ -480,6 +480,14 @@ fun SettingsScreen(
                                 onClick = { onUpdateSettings { it.copy(reminderMinutesBefore = mins) } }
                             )
                         }
+                    }
+                    if (!settings.reminderEnabled) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "提示：上方开关开启后，将按所选提前 ${settings.reminderMinutesBefore} 分钟准点推送提醒",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     if (settings.reminderEnabled && !exactAlarmGranted) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -575,6 +583,18 @@ fun SettingsScreen(
                         showBadge = availableUpdate != null,
                         onClick = { showAboutUpdateSheet = true }
                     )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    WorkbenchDirectoryRow(
+                        icon = Icons.Rounded.BugReport,
+                        title = "问题反馈、诊断与建议",
+                        subtitle = if (AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER.isNotBlank()) {
+                            "QQ 交流群 ${AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER} · 闲聊、诊断与建议"
+                        } else {
+                            "一键复制脱敏模板 · 报异常自动预填环境"
+                        },
+                        showBadge = false,
+                        onClick = onOpenFeedback
+                    )
                 }
             }
         }
@@ -634,7 +654,7 @@ fun SettingsScreen(
             onCheckForUpdates = onCheckForUpdates,
             onOpenUpdateDialog = onOpenUpdateDialog,
             onOpenShareApp = { showShareAppDialog = true },
-            onOpenFeedback = { showFeedbackDialog = true },
+            onOpenFeedback = onOpenFeedback,
             onOpenGitHubRepo = onOpenGitHubRepo,
             onUpdateSettings = onUpdateSettings,
             onLogoutJwSession = onLogoutJwSession,
@@ -776,52 +796,6 @@ fun SettingsScreen(
                 onCopyDirectApkLink(directMirrorUrl)
             },
             onDismiss = { showShareAppDialog = false }
-        )
-    }
-
-    if (showFeedbackDialog) {
-        val diagInfo = remember(
-            settings.campus,
-            settings.preferOffCampusChannel,
-            settings.gridRowDensity,
-            settings.darkMode
-        ) {
-            val brand = Build.BRAND.orEmpty().trim()
-            val model = Build.MODEL.orEmpty().trim()
-            val deviceModel = when {
-                brand.isBlank() -> model
-                model.startsWith(brand, ignoreCase = true) -> model
-                else -> "$brand $model".trim()
-            }
-            AppUpdateManager.buildDiagnosticInfo(
-                versionName = BuildConfig.VERSION_NAME,
-                versionCode = BuildConfig.VERSION_CODE,
-                androidRelease = Build.VERSION.RELEASE ?: "Unknown",
-                sdkInt = Build.VERSION.SDK_INT,
-                campusLabel = settings.campus.label,
-                densityLabel = settings.gridRowDensity.label,
-                darkModeLabel = settings.darkMode.label,
-                deviceModel = deviceModel,
-                channelLabel = if (settings.preferOffCampusChannel) "校外 WebVPN" else "校园网直连"
-            )
-        }
-        FeedbackGuideDialog(
-            diagnosticInfo = diagInfo,
-            onOpenGitHubIssues = {
-                showFeedbackDialog = false
-                onOpenGitHubIssues()
-            },
-            onCopyDiagnosticInfo = {
-                onCopyDiagnosticInfo(diagInfo)
-            },
-            onCopyIssuesUrl = {
-                onCopyIssuesLink()
-            },
-            onOpenGitHubRepo = {
-                showFeedbackDialog = false
-                onOpenGitHubRepo()
-            },
-            onDismiss = { showFeedbackDialog = false }
         )
     }
 }

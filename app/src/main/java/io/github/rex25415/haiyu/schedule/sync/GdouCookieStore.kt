@@ -4,6 +4,7 @@ import android.webkit.CookieManager
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -23,6 +24,9 @@ interface GdouCookieStore {
 class AndroidWebViewCookieStore : GdouCookieStore {
 
     private val lastFlushMs = AtomicLong(0L)
+    private val flushExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "haiyu-cookie-flush").apply { isDaemon = true }
+    }
 
     private fun managerOrNull(): CookieManager? = try {
         CookieManager.getInstance().apply {
@@ -85,12 +89,12 @@ class AndroidWebViewCookieStore : GdouCookieStore {
         val prev = lastFlushMs.get()
         if (minIntervalMs > 0L && now - prev < minIntervalMs) return
         if (!lastFlushMs.compareAndSet(prev, now)) return
-        Thread {
+        flushExecutor.execute {
             try {
                 managerOrNull()?.flush()
             } catch (_: Throwable) {
             }
-        }.start()
+        }
     }
 }
 

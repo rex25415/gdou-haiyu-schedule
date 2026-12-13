@@ -31,8 +31,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
@@ -69,6 +76,7 @@ internal fun WeekGridScheduleView(
     selectedWeek: Int,
     today: LocalDate,
     activeSectionNumber: Int?,
+    nowMinuteOfDay: Int = -1,
     startDateStr: String,
     campus: GdouCampus,
     rowDensity: GridRowDensity,
@@ -213,6 +221,40 @@ internal fun WeekGridScheduleView(
                 return bottom - top
             }
 
+            // Compute exact Y offset for today's live time indicator line (only during school hours)
+            val nowLineYDp: Dp? = remember(weekContainsToday, nowMinuteOfDay, slots, rowHeight, breakGap) {
+                if (!weekContainsToday || nowMinuteOfDay < 0 || slots.isEmpty()) return@remember null
+                val slotRanges = slots.map { slot ->
+                    val st = GdouTimeRules.parseLocalTime(slot.startTime)
+                    val et = GdouTimeRules.parseLocalTime(slot.endTime)
+                    Triple(slot.number, st.hour * 60 + st.minute, et.hour * 60 + et.minute)
+                }
+                val firstStart = slotRanges.first().second
+                val lastEnd = slotRanges.last().third
+                if (nowMinuteOfDay < firstStart - 15 || nowMinuteOfDay > lastEnd + 15) return@remember null
+                val clamped = nowMinuteOfDay.coerceIn(firstStart, lastEnd)
+                for (i in slotRanges.indices) {
+                    val (num, st, et) = slotRanges[i]
+                    if (clamped in st..et) {
+                        val frac = ((clamped - st).toFloat() / (et - st).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                        return@remember yOffsetForSection(num) + rowHeight * frac
+                    }
+                    if (i < slotRanges.lastIndex) {
+                        val (nextNum, nextSt, _) = slotRanges[i + 1]
+                        if (clamped in et..nextSt) {
+                            val prevBottom = yOffsetForSection(num) + rowHeight
+                            val nextTop = yOffsetForSection(nextNum)
+                            val frac = ((clamped - et).toFloat() / (nextSt - et).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                            return@remember prevBottom + (nextTop - prevBottom) * frac
+                        }
+                    }
+                }
+                null
+            }
+            val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.24f else 0.34f)
+            val breakBandColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f)
+            val nowIndicatorColor = MaterialTheme.colorScheme.primary
+
             if (backgroundBitmap != null) {
                 Image(
                     bitmap = backgroundBitmap,
@@ -338,6 +380,52 @@ internal fun WeekGridScheduleView(
                                     Modifier
                                 }
                             )
+                            .drawBehind {
+                                // Single canvas pass replaces ~84 HorizontalDivider composables per week page!
+                                val strokePx = 0.45.dp.toPx()
+                                val rowPx = rowHeight.toPx()
+                                val gapPx = breakGap.toPx()
+                                var y = 0f
+                                for (slot in slots) {
+                                    y += rowPx
+                                    drawLine(
+                                        color = gridLineColor,
+                                        start = Offset(0f, y - strokePx * 0.5f),
+                                        end = Offset(size.width, y - strokePx * 0.5f),
+                                        strokeWidth = strokePx
+                                    )
+                                    if (slot.number == 4 || slot.number == 8) {
+                                        drawRect(
+                                            color = breakBandColor,
+                                            topLeft = Offset(0f, y),
+                                            size = Size(size.width, gapPx)
+                                        )
+                                        y += gapPx
+                                    }
+                                }
+                            }
+                            .then(
+                                if (isTodayCol && nowLineYDp != null) {
+                                    Modifier.drawWithContent {
+                                        drawContent()
+                                        val lineY = nowLineYDp.toPx().coerceIn(2f, size.height - 2f)
+                                        val dotRadius = 3.dp.toPx()
+                                        drawLine(
+                                            color = nowIndicatorColor.copy(alpha = 0.88f),
+                                            start = Offset(dotRadius, lineY),
+                                            end = Offset(size.width, lineY),
+                                            strokeWidth = 1.5.dp.toPx()
+                                        )
+                                        drawCircle(
+                                            color = nowIndicatorColor,
+                                            radius = dotRadius,
+                                            center = Offset(dotRadius, lineY)
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         val colWidth = maxWidth
                         val canSideBySide = colWidth >= 96.dp
@@ -349,20 +437,9 @@ internal fun WeekGridScheduleView(
                                         .fillMaxWidth()
                                         .height(rowHeight)
                                         .clickable { onEmptyCellClick(day, slot.number) }
-                                ) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.align(Alignment.BottomCenter),
-                                        thickness = 0.45.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.25f else 0.35f)
-                                    )
-                                }
+                                )
                                 if (slot.number == 4 || slot.number == 8) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(breakGap)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f))
-                                    )
+                                    Spacer(modifier = Modifier.height(breakGap))
                                 }
                             }
                         }
@@ -652,29 +729,74 @@ private fun WeekGridCourseCard(
     val bgColor = if (isInCurrentWeek) {
         palette.container.copy(alpha = cardAlpha)
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (if (isDark) 0.45f else 0.52f) * cardAlpha)
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (if (isDark) 0.18f else 0.14f) * cardAlpha)
     }
     val textColor = if (isInCurrentWeek) {
         palette.onContainer
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f)
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.50f else 0.44f)
     }
     val borderStroke = when {
         isConflict -> BorderStroke(1.2.dp, Color(0xFFD94A1E))
         isInCurrentWeek -> BorderStroke(0.6.dp, palette.accent.copy(alpha = if (isDark) 0.34f else 0.2f))
-        else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        else -> null
     }
+    val dashedGhostColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.52f else 0.72f)
+
+    val showLeftAccentBar = isInCurrentWeek && !isConflict
+    val accentBarColor = palette.accent.copy(alpha = if (isDark) 0.82f else 0.68f)
 
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = bgColor,
         border = borderStroke,
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .then(
+                if (!isInCurrentWeek && !isConflict) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        val strokePx = 0.85.dp.toPx()
+                        val radiusPx = 10.dp.toPx()
+                        drawRoundRect(
+                            color = dashedGhostColor,
+                            topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                            size = Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(
+                                width = strokePx,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f), 0f)
+                            )
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (dayCount == 5) 5.dp else 2.2.dp, vertical = verticalCardPad),
+                .then(
+                    if (showLeftAccentBar) {
+                        Modifier.drawBehind {
+                            val barW = 2.6.dp.toPx()
+                            drawRect(
+                                color = accentBarColor,
+                                topLeft = Offset.Zero,
+                                size = Size(barW, size.height)
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    start = if (showLeftAccentBar) (if (dayCount == 5) 6.5.dp else 4.2.dp) else (if (dayCount == 5) 5.dp else 2.2.dp),
+                    end = if (dayCount == 5) 5.dp else 2.2.dp,
+                    top = verticalCardPad,
+                    bottom = verticalCardPad
+                ),
             verticalArrangement = Arrangement.Top
         ) {
             if (conflictCount > 1) {

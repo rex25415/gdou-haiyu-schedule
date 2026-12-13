@@ -67,6 +67,32 @@ object NetworkChannelProbe {
         cachedProbeResult = result
     }
 
+    /**
+     * 同步读取未过期的同网络指纹探测结果（0ms，不发起网络 IO），避免切页首帧闪现「探测中」。
+     */
+    fun getFreshCachedProbe(
+        context: Context,
+        maxAgeMs: Long = 45_000L
+    ): NetworkProbeResult? {
+        val prev = cachedProbeResult ?: return null
+        val currentSig = currentNetworkSignature(context)
+        return if (
+            isCacheValidForNetwork(
+                cachedResult = prev,
+                cachedAtMs = cachedProbeAtMs,
+                cachedSignature = cachedNetworkSignature,
+                currentSignature = currentSig,
+                nowMs = System.currentTimeMillis(),
+                maxAgeMs = maxAgeMs,
+                ignoreBlocked = true
+            )
+        ) {
+            prev
+        } else {
+            null
+        }
+    }
+
     suspend fun probeCached(
         context: Context,
         maxAgeMs: Long = 45_000L,

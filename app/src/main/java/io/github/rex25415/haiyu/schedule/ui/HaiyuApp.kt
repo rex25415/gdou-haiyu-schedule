@@ -2,9 +2,13 @@ package io.github.rex25415.haiyu.schedule.ui
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebStorage
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +27,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -72,6 +77,7 @@ import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.ui.components.AppUpdateDialog
 import io.github.rex25415.haiyu.schedule.ui.components.CampusServicesBottomSheet
 import io.github.rex25415.haiyu.schedule.ui.components.EphemeralGdouWebSheet
+import io.github.rex25415.haiyu.schedule.ui.components.FeedbackGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
@@ -121,6 +127,8 @@ fun HaiyuApp(
     var externalAuthTrigger by remember { mutableStateOf(ExternalAuthTrigger()) }
     var academicRequestedSubTab by rememberSaveable { mutableIntStateOf(-1) }
     var academicSubTabNonce by rememberSaveable { mutableIntStateOf(0) }
+    var scheduleRequestedWeek by rememberSaveable { mutableIntStateOf(-1) }
+    var scheduleWeekNonce by rememberSaveable { mutableIntStateOf(0) }
     var syncRequestedMode by rememberSaveable { mutableIntStateOf(0) }
     var syncModeNonce by rememberSaveable { mutableIntStateOf(0) }
     var pendingAutoSyncOnEnter by rememberSaveable { mutableStateOf(false) }
@@ -134,20 +142,29 @@ fun HaiyuApp(
     var updateStatusSummary by remember { mutableStateOf<String?>(null) }
     var showCampusServicesSheet by remember { mutableStateOf(false) }
     var showGlobalShareCodeDialog by remember { mutableStateOf(false) }
+    var showGlobalFeedbackDialog by remember { mutableStateOf(false) }
+    var feedbackSyncContext by remember { mutableStateOf<String?>(null) }
     var pendingNoticeForTask by remember { mutableStateOf<CampusNoticeItem?>(null) }
 
-    // Zero-permission legacy package (cn.gdou.haiyu.schedule <= v2.7.0) detection, refreshed on every resume!
+    // Zero-permission legacy package (cn.gdou.haiyu.schedule <= v2.7.0) detection off the UI thread!
     val lifecycleOwner = LocalLifecycleOwner.current
-    var legacyInstall by remember { mutableStateOf(LegacyPackageDetector.detectLegacyInstall(context)) }
-    var showLegacyDialog by remember {
-        mutableStateOf(legacyInstall != null && !snapshot.settings.legacyCleanupDismissed)
+    var legacyInstall by remember { mutableStateOf<io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo?>(null) }
+    var showLegacyDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val detected = withContext(Dispatchers.IO) { LegacyPackageDetector.detectLegacyInstall(context) }
+        legacyInstall = detected
+        if (detected != null && !snapshot.settings.legacyCleanupDismissed) {
+            showLegacyDialog = true
+        }
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val detected = LegacyPackageDetector.detectLegacyInstall(context)
-                legacyInstall = detected
-                if (detected == null) showLegacyDialog = false
+                scope.launch {
+                    val detected = withContext(Dispatchers.IO) { LegacyPackageDetector.detectLegacyInstall(context) }
+                    legacyInstall = detected
+                    if (detected == null) showLegacyDialog = false
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -462,22 +479,28 @@ fun HaiyuApp(
                     }
                 },
                 bottomBar = {
-                    NavigationBar {
-                        tabs.forEachIndexed { idx, tab ->
-                            NavigationBarItem(
-                                selected = currentTab == idx,
-                                onClick = { currentTab = idx },
-                                icon = {
-                                    if (idx == 3 && (availableUpdate != null || legacyInstall != null)) {
-                                        BadgedBox(badge = { Badge() }) {
+                    Column {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.42f)
+                        )
+                        NavigationBar {
+                            tabs.forEachIndexed { idx, tab ->
+                                NavigationBarItem(
+                                    selected = currentTab == idx,
+                                    onClick = { currentTab = idx },
+                                    icon = {
+                                        if (idx == 3 && (availableUpdate != null || legacyInstall != null)) {
+                                            BadgedBox(badge = { Badge() }) {
+                                                Icon(tab.icon, contentDescription = tab.label)
+                                            }
+                                        } else {
                                             Icon(tab.icon, contentDescription = tab.label)
                                         }
-                                    } else {
-                                        Icon(tab.icon, contentDescription = tab.label)
-                                    }
-                                },
-                                label = { Text(tab.label) }
-                            )
+                                    },
+                                    label = { Text(tab.label) }
+                                )
+                            }
                         }
                     }
                 }
@@ -488,7 +511,12 @@ fun HaiyuApp(
                         .padding(innerPadding)
                         .consumeWindowInsets(innerPadding)
                 ) {
-                    when (currentTab) {
+                    Crossfade(
+                        targetState = currentTab,
+                        animationSpec = tween(durationMillis = 150),
+                        label = "mainTabTransition"
+                    ) { tab ->
+                        when (tab) {
                         1 -> SyncPortalScreen(
                             nativeEngine = nativeEngine,
                             settings = snapshot.settings,
@@ -561,6 +589,10 @@ fun HaiyuApp(
                             },
                             onOpenCampusServices = { showCampusServicesSheet = true },
                             onOpenShareCode = { showGlobalShareCodeDialog = true },
+                            onOpenFeedback = { extraBrief ->
+                                feedbackSyncContext = extraBrief
+                                showGlobalFeedbackDialog = true
+                            },
                             onSyncFinishedJumpSchedule = { currentTab = 0 },
                             onSyncFinishedJumpAcademic = { subTab ->
                                 academicRequestedSubTab = subTab
@@ -574,6 +606,8 @@ fun HaiyuApp(
                             isDark = isDark,
                             backgroundBitmap = scheduleBgBitmap,
                             isRefreshingSchedule = isJwSyncing,
+                            requestedWeek = scheduleRequestedWeek,
+                            weekRequestNonce = scheduleWeekNonce,
                             onQuickRefreshSchedule = { triggerQuickRefreshSchedule() },
                             onJumpToSync = {
                                 if (snapshot.courses.isEmpty()) {
@@ -684,6 +718,13 @@ fun HaiyuApp(
                                     repo.updateSettings { it.copy(compactScheduleBanner = next) }
                                     showToast(if (next) "已收起为极简预告条，课表视野更开阔" else "已展开完整下节看板")
                                 },
+                                onCopyCourseInfo = { summary ->
+                                    clipboard.setText(AnnotatedString(summary))
+                                    showToast("已复制课程上课时间与教室，可直接发给同学")
+                                },
+                                onDismissScheduleTips = {
+                                    repo.updateSettings { it.copy(dismissedScheduleTips = true) }
+                                },
                                 onOpenCampusServices = { showCampusServicesSheet = true }
                             )
 
@@ -756,6 +797,12 @@ fun HaiyuApp(
                                     )
                                     clipboard.setText(AnnotatedString(txt))
                                     showToast("已复制全部考试清单，可直接发微信/QQ")
+                                },
+                                onJumpToExamWeek = { targetWeek ->
+                                    scheduleRequestedWeek = targetWeek
+                                    scheduleWeekNonce++
+                                    currentTab = 0
+                                    showToast("已切回课表并定位至第 $targetWeek 周")
                                 }
                             )
 
@@ -785,15 +832,9 @@ fun HaiyuApp(
                                         showToast("未检测到可用浏览器，仓库地址：${AppUpdateManager.REPO_WEB_URL}")
                                     }
                                 },
-                                onOpenGitHubIssues = {
-                                    if (!AppUpdateManager.openUrlInBrowser(context, AppUpdateManager.ISSUES_NEW_URL)) {
-                                        clipboard.setText(AnnotatedString(AppUpdateManager.ISSUES_URL))
-                                        showToast("未检测到浏览器，已复制反馈页地址至剪贴板")
-                                    }
-                                },
-                                onCopyIssuesLink = {
-                                    clipboard.setText(AnnotatedString(AppUpdateManager.ISSUES_URL))
-                                    showToast("已复制 GitHub 问题反馈页链接")
+                                onOpenFeedback = {
+                                    feedbackSyncContext = nativeEngine.formatLastDiagnosticBrief()
+                                    showGlobalFeedbackDialog = true
                                 },
                                 onShareApkFile = {
                                     val ok = AppUpdateManager.shareInstalledApk(
@@ -822,10 +863,6 @@ fun HaiyuApp(
                                 onCopyDirectApkLink = { url ->
                                     clipboard.setText(AnnotatedString(url))
                                     showToast("已复制国内加速安装包直链")
-                                },
-                                onCopyDiagnosticInfo = { diag ->
-                                    clipboard.setText(AnnotatedString(diag))
-                                    showToast("已复制脱敏环境信息（不含任何个人隐私）")
                                 },
                                 onUpdateSettings = { transform ->
                                     repo.updateSettings(transform)
@@ -890,6 +927,7 @@ fun HaiyuApp(
                                 },
                                 onOpenCampusServices = { showCampusServicesSheet = true }
                             )
+                        }
                     }
                 }
             }
@@ -986,6 +1024,99 @@ fun HaiyuApp(
                 onCopyCode = { copyShareCode(it) },
                 onImportCode = { importShareCode(it, jumpToSchedule = true) },
                 onDismiss = { showGlobalShareCodeDialog = false }
+            )
+        }
+
+        if (showGlobalFeedbackDialog) {
+            val st = snapshot.settings
+            val diagInfo = remember(
+                st.campus,
+                st.preferOffCampusChannel,
+                st.gridRowDensity,
+                st.darkMode,
+                feedbackSyncContext
+            ) {
+                val brand = Build.BRAND.orEmpty().trim()
+                val model = Build.MODEL.orEmpty().trim()
+                val deviceModel = when {
+                    brand.isBlank() -> model
+                    model.startsWith(brand, ignoreCase = true) -> model
+                    else -> "$brand $model".trim()
+                }
+                AppUpdateManager.buildDiagnosticInfo(
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    androidRelease = Build.VERSION.RELEASE ?: "Unknown",
+                    sdkInt = Build.VERSION.SDK_INT,
+                    campusLabel = st.campus.label,
+                    densityLabel = st.gridRowDensity.label,
+                    darkModeLabel = st.darkMode.label,
+                    deviceModel = deviceModel,
+                    channelLabel = if (st.preferOffCampusChannel) "校外 WebVPN" else "校园网直连",
+                    recentSyncBrief = feedbackSyncContext
+                )
+            }
+            val feedbackTemplate = remember(diagInfo) {
+                AppUpdateManager.buildFeedbackTemplate(diagInfo)
+            }
+            FeedbackGuideDialog(
+                diagnosticInfo = diagInfo,
+                onOpenSurvey = {
+                    showGlobalFeedbackDialog = false
+                    val url = AppUpdateManager.FEEDBACK_SURVEY_URL
+                    if (url.isNotBlank() && !AppUpdateManager.openUrlInBrowser(context, url)) {
+                        clipboard.setText(AnnotatedString(url))
+                        showToast("未检测到浏览器，已复制免登录反馈表链接")
+                    }
+                },
+                onJoinQqGroup = {
+                    val qqNum = AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER
+                    if (!AppUpdateManager.openQqGroup(context, qqNum, AppUpdateManager.FEEDBACK_QQ_GROUP_JOIN_URL)) {
+                        clipboard.setText(AnnotatedString(qqNum))
+                        showToast("未唤起 QQ，已复制群号 $qqNum 至剪贴板")
+                    }
+                },
+                onCopyQqGroup = {
+                    clipboard.setText(AnnotatedString(AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER))
+                },
+                onOpenEmailFeedback = {
+                    showGlobalFeedbackDialog = false
+                    val email = AppUpdateManager.FEEDBACK_EMAIL
+                    if (!AppUpdateManager.openEmailFeedback(context, email, BuildConfig.VERSION_NAME, feedbackTemplate)) {
+                        clipboard.setText(AnnotatedString(email))
+                        showToast("未检测到邮件应用，已复制邮箱地址：$email")
+                    }
+                },
+                onOpenBugReport = {
+                    showGlobalFeedbackDialog = false
+                    val prefilled = AppUpdateManager.buildBugReportUrl(diagInfo, st.campus.label)
+                    if (!AppUpdateManager.openUrlInBrowser(context, prefilled)) {
+                        clipboard.setText(AnnotatedString(prefilled))
+                        showToast("未检测到浏览器，已复制自动预填反馈链接")
+                    }
+                },
+                onOpenFeatureRequest = {
+                    showGlobalFeedbackDialog = false
+                    if (!AppUpdateManager.openUrlInBrowser(context, AppUpdateManager.FEATURE_REQUEST_URL)) {
+                        clipboard.setText(AnnotatedString(AppUpdateManager.FEATURE_REQUEST_URL))
+                        showToast("未检测到浏览器，已复制功能建议页链接")
+                    }
+                },
+                onCopyFeedbackTemplate = {
+                    clipboard.setText(AnnotatedString(feedbackTemplate))
+                },
+                onCopyIssuesUrl = {
+                    val target = AppUpdateManager.FEEDBACK_SURVEY_URL.ifBlank { AppUpdateManager.ISSUES_URL }
+                    clipboard.setText(AnnotatedString(target))
+                    showToast("已复制问题反馈页链接")
+                },
+                onOpenGitHubRepo = {
+                    showGlobalFeedbackDialog = false
+                    if (!AppUpdateManager.openUrlInBrowser(context, AppUpdateManager.REPO_WEB_URL)) {
+                        showToast("未检测到可用浏览器，仓库地址：${AppUpdateManager.REPO_WEB_URL}")
+                    }
+                },
+                onDismiss = { showGlobalFeedbackDialog = false }
             )
         }
 
