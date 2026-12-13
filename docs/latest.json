@@ -1,16 +1,16 @@
 {
-  "tagName": "v3.6.0",
-  "versionName": "3.6.0",
-  "title": "海屿空间 v3.6.0",
-  "apkFileName": "HaiyuSchedule-GDOU-v3.6.0.apk",
-  "apkSizeBytes": 2147681,
-  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.6.0/HaiyuSchedule-GDOU-v3.6.0.apk",
-  "expectedSha256": "b8643854c8ead03c61aa85dd24b3820a1f4a5e350ef8cf480bba4038e4203f14",
-  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.6.0",
+  "tagName": "v3.7.0",
+  "versionName": "3.7.0",
+  "title": "海屿空间 v3.7.0",
+  "apkFileName": "HaiyuSchedule-GDOU-v3.7.0.apk",
+  "apkSizeBytes": 2180449,
+  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.7.0/HaiyuSchedule-GDOU-v3.7.0.apk",
+  "expectedSha256": "32d485da42467831139b992d3ba985cff261d89ede6db457ee33ad0e82daa631",
+  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.7.0",
   "mirrorPrefixes": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://ghproxy.net/"
   ],
-  "releaseNotes": "💬 致各位海大同学：海屿空间坚持完全免费、零广告、不上传学号密码，本版围绕「查课表」日常视觉与底层流畅度做了多处真机实测精修，覆盖安装自动保留全部本地课表、成绩与设置：\n\n- ✨ 周课表今日列高亮 & 日视图真时间序：默认背景下为「今天」整列增加轻主题底纹，打开第一眼直接锁住今日课程；修复日视图晚间考试排在早八前的排序问题，课程与考试严格按开课时间先后排列\n- 🧩 顶部状态胶囊防裁切 & 选学年更清爽：实践课、考试与重课冲突三颗提示同屏完整排布不再右边缘截断；同步学年选择弹窗自动隐藏远期未来空学年，方形桌面小组件字号同步加清\n- ⚡ 30 秒时钟重组隔离 & 本地写盘防抖：将分钟级倒计时重绘完全隔离在顶部横幅内，7 天周课表翻周更跟手省电；全量同步连续更新自动合并为单次原子落盘\n- 🛡️ 网络探活去误报 & 代码体检：移除失效旧网关（wfw）探活假阳性回退，补齐多网络切换/坏节点单测（84/84 全绿），清理 16 条过时 SDK 与小字号告警"
+  "releaseNotes": "💬 致各位海大同学：海屿空间坚持完全免费、零广告、不上传学号密码，本版围绕全站审美体验、同步速度与交流反馈做了全面焕新，覆盖安装自动保留全部本地课表、成绩与设置：\n\n- ✨ 课表颜值与日视图焕新：「非本周」课程改为极轻透明虚线幽灵卡，本周彩色课程与左侧色条一眼跳出；顶栏四枚图标整合为轻胶囊；日视图自动去重顶部横幅，新增上课实时状态与「明日预告」卡片，并修复日视图跨周切换与周日冲突跳转\n- 🧩 查空教室一屏直见 & 全站无框柔底风格统一：教务中心、学业中心升级统一的无框柔底胶囊分段器；查空教室将低频筛选器收进一键折叠胶囊，打开一屏即见附近自习室；课程详情去重整合为双列信息卡，成绩卡左侧新增语义状态色条，考试支持一键跳至对应周\n- ⚡ 四层同步缓存提速 & 切页零闪烁：复刷教务跳过重复 HTML 预热、空教室切楼栋 0 延迟秒出，90 秒内切回教务页首帧直出不再闪「连接中」，同步新增错峰时间解析缓存与单线程 Cookie 落盘\n- 💬 全新海屿交流反馈工作台：内置海屿空间 QQ 交流群 1137896636（聊校园日常、吐槽教务、提建议或甩打码截图反馈都欢迎），支持一键复制纯脱敏反馈模板与 GitHub 自动预填报异常"
 }
