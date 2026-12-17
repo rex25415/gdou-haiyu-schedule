@@ -1,16 +1,16 @@
 {
-  "tagName": "v3.7.0",
-  "versionName": "3.7.0",
-  "title": "海屿空间 v3.7.0",
-  "apkFileName": "HaiyuSchedule-GDOU-v3.7.0.apk",
-  "apkSizeBytes": 2180449,
-  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.7.0/HaiyuSchedule-GDOU-v3.7.0.apk",
-  "expectedSha256": "32d485da42467831139b992d3ba985cff261d89ede6db457ee33ad0e82daa631",
-  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.7.0",
+  "tagName": "v3.7.1",
+  "versionName": "3.7.1",
+  "title": "海屿空间 v3.7.1",
+  "apkFileName": "HaiyuSchedule-GDOU-v3.7.1.apk",
+  "apkSizeBytes": 2180485,
+  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.7.1/HaiyuSchedule-GDOU-v3.7.1.apk",
+  "expectedSha256": "4775d206dc95e0aecc99df75bc56f258be1e1427e210935e56071902d7f70646",
+  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.7.1",
   "mirrorPrefixes": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://ghproxy.net/"
   ],
-  "releaseNotes": "💬 致各位海大同学：海屿空间坚持完全免费、零广告、不上传学号密码，本版围绕全站审美体验、同步速度与交流反馈做了全面焕新，覆盖安装自动保留全部本地课表、成绩与设置：\n\n- ✨ 课表颜值与日视图焕新：「非本周」课程改为极轻透明虚线幽灵卡，本周彩色课程与左侧色条一眼跳出；顶栏四枚图标整合为轻胶囊；日视图自动去重顶部横幅，新增上课实时状态与「明日预告」卡片，并修复日视图跨周切换与周日冲突跳转\n- 🧩 查空教室一屏直见 & 全站无框柔底风格统一：教务中心、学业中心升级统一的无框柔底胶囊分段器；查空教室将低频筛选器收进一键折叠胶囊，打开一屏即见附近自习室；课程详情去重整合为双列信息卡，成绩卡左侧新增语义状态色条，考试支持一键跳至对应周\n- ⚡ 四层同步缓存提速 & 切页零闪烁：复刷教务跳过重复 HTML 预热、空教室切楼栋 0 延迟秒出，90 秒内切回教务页首帧直出不再闪「连接中」，同步新增错峰时间解析缓存与单线程 Cookie 落盘\n- 💬 全新海屿交流反馈工作台：内置海屿空间 QQ 交流群 1137896636（聊校园日常、吐槽教务、提建议或甩打码截图反馈都欢迎），支持一键复制纯脱敏反馈模板与 GitHub 自动预填报异常"
+  "releaseNotes": "💬 致各位海大同学：海屿空间 v3.7.1 是一次以「数据可信 + 同步可靠」为核心的专项更新，覆盖安装自动保留全部课表、成绩与设置：\n\n- 🗓️ 单周调课/调休不再被同步“复活”：本地覆盖层在每次刷新后保留你的调整，不再出现同一周两份同名课\n- 📝 成绩「我的备注」独立保存，重新同步不再覆盖；教务分项以最新为准\n- 🛡️ 同步与查空教室 fail-closed：分页后续页失败、校历缺失、单间教室部分时段失败都不再用半截数据覆盖或误判；退出登录后在途响应不会写回 Cookie；静默续期保留 MFA / WebVPN 提示\n- 🔔 提醒更准：同一时刻多条 DDL / 多场考试合并提醒，放假倒数日不再当考试提醒；Android 13+ 测试通知授权后再发送；冷启动、新加或手动刷新小组件自动补排闹钟\n- 📚 学期边界自愈：首页快刷自动识别新学期默认学年学期，校历缺失不再沿用旧起点；加载示例课表先确认；仅等级考/实践时也能看到入口"
 }
