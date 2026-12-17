@@ -14,6 +14,7 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.OccurrenceState
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
+import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -27,6 +28,8 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
         appWidgetIds.forEach { id ->
             updateWidget(context, appWidgetManager, id)
         }
+        // 新添加的小组件要立刻纳入「跨零点 / 上下课切换」的轻量闹钟排程
+        ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {

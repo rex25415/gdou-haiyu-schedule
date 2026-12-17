@@ -489,4 +489,28 @@ class GdouTimeRulesTest {
         assertEquals(2, huguangCtx.floor)
         assertTrue(huguangCtx.hintText.contains("正在上课"))
     }
+
+    @Test
+    fun examWindowHelpersKeepAfternoonSlotWhenChangingDate() {
+        assertEquals(
+            LocalDateTime.of(2026, 12, 28, 16, 30),
+            GdouTimeRules.parseExamEndDateTime("2026-12-28(14:30-16:30)")
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 29, 16, 30),
+            GdouTimeRules.parseExamEndDateTime("2026-12-29 14:30-16:30")
+        )
+        assertEquals(
+            "2027-01-05(14:30-16:30)",
+            GdouTimeRules.replaceExamDateKeepingTime("2026-12-28(14:30-16:30)", LocalDate.of(2027, 1, 5))
+        )
+        assertEquals(
+            "2027-01-05(14:30-16:30)",
+            GdouTimeRules.replaceExamDateKeepingTime("2026-12-28 14:30-16:30", LocalDate.of(2027, 1, 5))
+        )
+        assertEquals(
+            "2027-01-05(09:00-11:00)",
+            GdouTimeRules.replaceExamDateKeepingTime("2027-01-03", LocalDate.of(2027, 1, 5))
+        )
+    }
 }

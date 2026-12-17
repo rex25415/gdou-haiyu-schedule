@@ -149,6 +149,7 @@ fun ScheduleScreen(
     isRefreshingSchedule: Boolean,
     requestedWeek: Int = -1,
     weekRequestNonce: Int = 0,
+    onConsumeWeekRequest: () -> Unit = {},
     onQuickRefreshSchedule: () -> Unit,
     onJumpToSync: () -> Unit,
     onJumpToTasks: () -> Unit,
@@ -281,8 +282,9 @@ fun ScheduleScreen(
         jumpToWeek(actualCurrentWeek)
     }
     LaunchedEffect(weekRequestNonce) {
-        if (weekRequestNonce > 0 && requestedWeek in 1..totalWeeks) {
-            jumpToWeek(requestedWeek)
+        if (weekRequestNonce > 0) {
+            if (requestedWeek in 1..totalWeeks) jumpToWeek(requestedWeek)
+            onConsumeWeekRequest()
         }
     }
 
@@ -859,7 +861,7 @@ fun ScheduleScreen(
                     }
                     io.github.rex25415.haiyu.schedule.ui.components.WeekGridScheduleView(
                         coursesByDay = coursesByDay,
-                        hasAnyWeekendCourse = hasAnyWeekendCourse,
+                        hasAnyWeekendCourse = hasAnyWeekendCourse || pageExams.any { it.dayOfWeek >= 6 },
                         maxGridSection = maxGridSection,
                         weekExams = pageExams,
                         resolvedTimeMap = resolvedTimeMap,
@@ -2224,5 +2226,4 @@ private fun LiveNextClassBannerHost(
         onConflictClick = onConflictClick
     )
 }
-
 

@@ -487,6 +487,26 @@ object GdouTimeRules {
     }
 
     /**
+     * 解析考试结束时间；与 [parseExamStartDateTime] 配对用于区分「待考 / 进行中 / 已结束」。
+     */
+    fun parseExamEndDateTime(raw: String): LocalDateTime? {
+        val window = parseExamTimeWindow(raw) ?: return null
+        return LocalDateTime.of(window.first, window.third)
+    }
+
+    /**
+     * 仅更换考试日期时保留原时段（如 14:30-16:30），避免「从日历选日期」把下午场重置成上午场。
+     * 原文本无有效时间时沿用历史默认 09:00-11:00。
+     */
+    fun replaceExamDateKeepingTime(raw: String, newDate: LocalDate): String {
+        val window = parseExamTimeWindow(raw)
+        val start = window?.second ?: LocalTime.of(9, 0)
+        val end = window?.third ?: LocalTime.of(11, 0)
+        return "${newDate.format(DateTimeFormatter.ISO_LOCAL_DATE)}(" +
+            "${start.format(TIME_HH_MM_FORMATTER)}-${end.format(TIME_HH_MM_FORMATTER)})"
+    }
+
+    /**
      * 解析考试时间段，返回 (日期, 开始时间, 结束时间)；兼容 "2026-12-28(08:30-10:30)"、"2026-12-28 14:30-16:30" 等格式
      */
     fun parseExamTimeWindow(raw: String): Triple<LocalDate, LocalTime, LocalTime>? {

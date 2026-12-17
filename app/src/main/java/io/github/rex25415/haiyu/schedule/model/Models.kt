@@ -221,6 +221,15 @@ data class AppDataSnapshot(
     val settings: AppSettings = AppSettings()
 )
 
+/**
+ * 全量备份是否包含可恢复内容：除常规四类数据外，也认可实践课/等级考以及用户个性化设置，
+ * 避免仅同步到等级考、实践环节或只调整过设置的有效备份被误判为空文件。
+ */
+fun AppDataSnapshot.hasRecoverableBackupContent(): Boolean =
+    courses.isNotEmpty() || practiceCourses.isNotEmpty() || grades.isNotEmpty() ||
+        levelExams.isNotEmpty() || exams.isNotEmpty() || tasks.isNotEmpty() ||
+        settings != AppSettings()
+
 @Serializable
 data class ScheduleShareBundle(
     val format: String = "HAIYU_GDOU_V1",

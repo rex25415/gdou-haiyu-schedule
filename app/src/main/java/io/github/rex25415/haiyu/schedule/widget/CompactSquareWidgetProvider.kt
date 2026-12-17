@@ -11,6 +11,7 @@ import android.widget.RemoteViews
 import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 
 /**
  * 桌面小组件 4：「海屿极简方卡（2×2）」— 不占桌面宽幅，一眼看清状态、课名、教室与上下课时间
@@ -25,6 +26,8 @@ class CompactSquareWidgetProvider : AppWidgetProvider() {
         appWidgetIds.forEach { id ->
             updateWidget(context, appWidgetManager, id)
         }
+        // 新添加的小组件要立刻纳入「跨零点 / 上下课切换」的轻量闹钟排程
+        ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {

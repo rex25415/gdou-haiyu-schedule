@@ -1113,4 +1113,90 @@ class GdouNativeSyncEngineTest {
             assertFalse(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
         }
     }
+
+    @Test
+    fun paginatedGradesSyncFailsClosedWhenASubsequentPageFails() = runBlocking {
+        val gradePageRequests = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" ->
+                    MockHttpResp(200, body = "<div id='cdNav'></div>")
+                req.path.startsWith("/cjcx/") -> {
+                    when {
+                        !req.query.contains("doType=query") ->
+                            MockHttpResp(200, body = "<div id='cdNav'></div>")
+                        req.path.contains("djks", ignoreCase = true) ->
+                            MockHttpResp(200, body = """{"items":[],"totalPage":1,"totalResult":0}""")
+                        req.body.contains("queryModel.currentPage=2") -> {
+                            gradePageRequests.incrementAndGet()
+                            MockHttpResp(500, body = "server error")
+                        }
+                        else -> {
+                            gradePageRequests.incrementAndGet()
+                            MockHttpResp(
+                                200,
+                                body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":2,"totalResult":2}"""
+                            )
+                        }
+                    }
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val result = engine.syncGradesAndLevelExams(SyncChannel.WEBVPN)
+            assertTrue(
+                "Partial paginated result must not be reported as Success: $result",
+                result is NativeCallResult.Failure
+            )
+            assertTrue(
+                "Failure should explain the pagination break",
+                (result as NativeCallResult.Failure).message.contains("分页数据")
+            )
+            assertTrue("Expected page-2 request attempts", gradePageRequests.get() >= 2)
+        }
+    }
+
+    @Test
+    fun classroomDayQueryDoesNotReportOccupiedWhenOneBlockRequestFails() = runBlocking {
+        val queryPosts = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && !req.query.contains("doType=query") ->
+                    MockHttpResp(
+                        200,
+                        body = """<html><body><select id="xqh_id"><option value="1" selected>湖光校区</option></select></body></html>"""
+                    )
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" -> {
+                    val n = queryPosts.incrementAndGet()
+                    if (n >= 4) MockHttpResp(500, body = "temporary failure")
+                    else MockHttpResp(200, body = """{"items":[],"totalPage":1,"totalResult":0}""")
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val result = engine.inspectRoomDaySchedule(
+                SyncChannel.ON_CAMPUS,
+                "湖光",
+                13,
+                2,
+                "钟海楼",
+                "钟海楼0203"
+            )
+            assertTrue(
+                "Partial block failure must not be reported as a confirmed occupied room: $result",
+                result is NativeCallResult.Failure
+            )
+            assertTrue((result as NativeCallResult.Failure).message.contains("部分时段"))
+        }
+    }
 }

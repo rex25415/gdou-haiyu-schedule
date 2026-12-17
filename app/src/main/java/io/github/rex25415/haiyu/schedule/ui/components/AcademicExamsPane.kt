@@ -62,21 +62,30 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 internal data class PreparedExamItem(
     val exam: ExamItem,
-    val startDateTime: LocalDateTime?
+    val startDateTime: LocalDateTime?,
+    val endDateTime: LocalDateTime? = null
 )
 
 internal fun sortAcademicExams(exams: List<ExamItem>, now: LocalDateTime): List<PreparedExamItem> {
     return exams.map { ex ->
-        PreparedExamItem(ex, GdouTimeRules.parseExamStartDateTime(ex.examTimeRaw))
+        val window = GdouTimeRules.parseExamTimeWindow(ex.examTimeRaw)
+        PreparedExamItem(
+            exam = ex,
+            startDateTime = window?.let { LocalDateTime.of(it.first, it.second) },
+            endDateTime = window?.let { LocalDateTime.of(it.first, it.third) }
+        )
     }.sortedWith(
         compareBy<PreparedExamItem> {
             val dt = it.startDateTime
-            if (dt == null) 1 else if (dt.isBefore(now)) 2 else 0
+            when {
+                dt == null -> 1
+                it.endDateTime?.isBefore(now) == true -> 2
+                else -> 0
+            }
         }.thenByDescending {
             it.exam.isPinned
         }.thenBy {
@@ -110,10 +119,10 @@ internal fun AcademicExamsPane(
     val today = now.toLocalDate()
     val sortedExams = remember(exams, now) { sortAcademicExams(exams, now) }
     val pastCount = remember(sortedExams, now) {
-        sortedExams.count { it.startDateTime != null && it.startDateTime.isBefore(now) }
+        sortedExams.count { it.endDateTime != null && it.endDateTime.isBefore(now) }
     }
     val upcomingExams = remember(sortedExams, now) {
-        sortedExams.filter { it.startDateTime == null || !it.startDateTime.isBefore(now) }
+        sortedExams.filter { it.endDateTime == null || !it.endDateTime.isBefore(now) }
     }
     val nearestDaysLeft = remember(upcomingExams, today) {
         upcomingExams.mapNotNull { it.startDateTime?.toLocalDate() }
@@ -189,7 +198,9 @@ internal fun AcademicExamsPane(
             val daysLeft = remember(dt, today) {
                 dt?.let { ChronoUnit.DAYS.between(today, it.toLocalDate()) }
             }
-            val isPast = dt != null && dt.isBefore(now)
+            val endDt = prepared.endDateTime
+            val isPast = endDt != null && endDt.isBefore(now)
+            val isOngoing = dt != null && endDt != null && !dt.isAfter(now) && !isPast
             val examWeekNumber = remember(dt, semesterStartDate, totalWeeks) {
                 if (dt == null || semesterStartDate.isBlank()) null
                 else {
@@ -228,6 +239,9 @@ internal fun AcademicExamsPane(
                             modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
                         ) {
                             when {
+                                isOngoing -> {
+                                    Text("进行中", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                                }
                                 isPast -> {
                                     Text("已结束", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -412,7 +426,6 @@ internal fun AddExamDialog(
     onDismiss: () -> Unit,
     onSave: (ExamItem) -> Unit
 ) {
-    val fmt = remember { DateTimeFormatter.ISO_LOCAL_DATE }
     var name by remember(existingExam) { mutableStateOf(existingExam?.courseName.orEmpty()) }
     var examType by remember(existingExam) { mutableStateOf(existingExam?.examType ?: "期末考试") }
     var timeRaw by remember(existingExam) {
@@ -557,9 +570,8 @@ internal fun AddExamDialog(
                 Button(
                     onClick = {
                         state.selectedDateMillis?.let { ms ->
-                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().format(fmt)
-                            val timePart = Regex("\\([^)]*\\)").find(timeRaw)?.value ?: "(09:00-11:00)"
-                            timeRaw = "$picked$timePart"
+                            val pickedDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            timeRaw = GdouTimeRules.replaceExamDateKeepingTime(timeRaw, pickedDate)
                         }
                         showDatePicker = false
                     }

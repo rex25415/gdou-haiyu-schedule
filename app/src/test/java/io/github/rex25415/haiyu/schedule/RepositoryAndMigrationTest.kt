@@ -2,9 +2,13 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.mergeSyncedCourseMetadata
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
+import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
 import io.github.rex25415.haiyu.schedule.ui.components.parseWeeksExpression
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -134,5 +138,25 @@ class RepositoryAndMigrationTest {
         assertEquals(1, merged[0].absenceCount)
         assertEquals(2, merged[0].bonusCount)
         assertEquals("上机自带电脑", merged[1].note)
+    }
+
+    @Test
+    fun backupRecoverabilityAcceptsPracticeLevelExamsAndCustomSettings() {
+        assertFalse(AppDataSnapshot().hasRecoverableBackupContent())
+        assertTrue(
+            AppDataSnapshot(
+                practiceCourses = listOf(PracticeCourseItem(name = "海洋认识实习"))
+            ).hasRecoverableBackupContent()
+        )
+        assertTrue(
+            AppDataSnapshot(
+                levelExams = listOf(LevelExamItem(examName = "大学英语四级", score = "542"))
+            ).hasRecoverableBackupContent()
+        )
+        assertTrue(
+            AppDataSnapshot(
+                settings = AppSettings(reminderEnabled = true)
+            ).hasRecoverableBackupContent()
+        )
     }
 }

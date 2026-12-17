@@ -91,6 +91,20 @@ class AcademicAndGridHelpersTest {
     }
 
     @Test
+    fun sortAcademicExams_keepsOngoingExamInActiveGroupUntilItsEndTime() {
+        val now = LocalDateTime.of(2026, 6, 15, 10, 0)
+        val exams = listOf(
+            ExamItem(id = "finished", courseName = "上午已考完", examTimeRaw = "2026-06-15(08:00-09:30)"),
+            ExamItem(id = "ongoing", courseName = "正在进行", examTimeRaw = "2026-06-15(09:00-11:00)"),
+            ExamItem(id = "later", courseName = "下午场", examTimeRaw = "2026-06-15(14:00-16:00)")
+        )
+
+        val sorted = sortAcademicExams(exams, now)
+        assertEquals(listOf("ongoing", "later", "finished"), sorted.map { it.exam.id })
+        assertEquals(LocalDateTime.of(2026, 6, 15, 11, 0), sorted.first().endDateTime)
+    }
+
+    @Test
     fun findLongestContinuousFreeStreak_findsMaxConsecutiveSpanAcrossDay() {
         val slots = listOf(
             ClassroomSlotStatus(1, 2, isFree = true),

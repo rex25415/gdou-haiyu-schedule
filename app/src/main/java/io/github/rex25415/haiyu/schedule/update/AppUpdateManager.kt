@@ -289,15 +289,19 @@ object AppUpdateManager {
     ): AppReleaseInfo? {
         return try {
             val arr = json.parseToJsonElement(rawJson).jsonArray
+            var best: AppReleaseInfo? = null
             for (element in arr) {
                 val obj = element.jsonObject
                 val isDraft = obj["draft"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
                 if (isDraft) continue
                 val isPre = obj["prerelease"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
                 if (!includePrerelease && isPre) continue
-                return parseReleaseObject(obj)
+                val candidate = parseReleaseObject(obj) ?: continue
+                if (best == null || isNewerVersion(candidate.versionName, best.versionName)) {
+                    best = candidate
+                }
             }
-            null
+            best
         } catch (_: Exception) {
             null
         }

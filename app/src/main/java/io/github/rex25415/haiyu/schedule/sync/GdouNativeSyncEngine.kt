@@ -1939,11 +1939,21 @@ class GdouNativeSyncEngine(
         if (activeKw.isNotEmpty() && !switchedToFull && results.all { it != null && it.isEmpty() }) {
             for ((idx, pair) in dayBlocks.withIndex()) {
                 val res = fetchEmptyRoomBlock(channel, ctx, zcdMask, d, pair.first, pair.second, "")
+                if (res.authExpired || res.isMfa || res.isWebVpnDenied) {
+                    invalidateSessionCache(channel)
+                    return@withContext NativeCallResult.AuthExpired(
+                        resumeUrl = resolveInteractiveResumeUrl(channel, res.resumeUrl),
+                        message = "教务登录态已过期，请重新登录",
+                        isMfa = res.isMfa,
+                        isWebVpnDenied = res.isWebVpnDenied
+                    )
+                }
                 results[idx] = if (res.ok) res.items else null
             }
         }
-        if (results.all { it == null }) {
-            return@withContext NativeCallResult.Failure("未能查询该教室今日全天排课状况")
+        // 任一大节查询失败都不能当作「没有查到该教室」→ 被误判为有课；缺失时段时整次失败重试。
+        if (results.any { it == null }) {
+            return@withContext NativeCallResult.Failure("部分时段空教室查询失败，未能确认该教室是否空闲，请稍后重试")
         }
 
         var resolvedName = targetRaw
@@ -2225,7 +2235,7 @@ class GdouNativeSyncEngine(
 
         val (firstItems, totalPage, totalResult, hasTotalResult) = extractJsonPageMeta(parsed1)
         val allItems = firstItems.toMutableList()
-        if (totalPage > 1 && allItems.size < totalResult) {
+        if (totalPage > 1) {
             val limit = minOf(totalPage, cap)
             for (pageNo in 2..limit) {
                 val respN = executeHttp(
@@ -2235,15 +2245,90 @@ class GdouNativeSyncEngine(
                     formBody = buildFormForPage(pageNo),
                     expectJson = true
                 )
-                if (respN.statusCode !in 200..299) break
+                if (respN.isWebVpnDenied || respN.isMfa || respN.authExpired || isAuthExpiredStatus(respN.statusCode)) {
+                    return PaginatedOutcome(
+                        ok = false,
+                        status = respN.statusCode,
+                        items = emptyList(),
+                        totalResult = totalResult,
+                        hasTotalResult = hasTotalResult,
+                        authExpired = true,
+                        isMfa = respN.isMfa,
+                        isWebVpnDenied = respN.isWebVpnDenied,
+                        resumeUrl = respN.finalUrl,
+                        htmlHint = "登录状态已过期，请重新登录"
+                    )
+                }
+                if (respN.networkError) {
+                    return PaginatedOutcome(
+                        ok = false,
+                        status = 0,
+                        items = emptyList(),
+                        totalResult = totalResult,
+                        hasTotalResult = hasTotalResult,
+                        networkError = true,
+                        htmlHint = "分页数据获取中断，请稍后重试"
+                    )
+                }
                 val tN = respN.body.trim()
-                if (!(tN.startsWith("{") || tN.startsWith("["))) break
-                val parsedN = try { json.parseToJsonElement(tN) } catch (_: Exception) { break }
+                if (respN.statusCode !in 200..299 || !(tN.startsWith("{") || tN.startsWith("["))) {
+                    val evalN = tN.isNotEmpty() && isEvalInterceptHtml(respN.body)
+                    val expN = !evalN && tN.isNotEmpty() && isAuthExpiredHtml(respN.body)
+                    return PaginatedOutcome(
+                        ok = false,
+                        status = respN.statusCode,
+                        items = emptyList(),
+                        totalResult = totalResult,
+                        hasTotalResult = hasTotalResult,
+                        authExpired = expN,
+                        isMfa = respN.isMfa,
+                        isWebVpnDenied = respN.isWebVpnDenied,
+                        resumeUrl = respN.finalUrl,
+                        isEvalIntercept = evalN,
+                        htmlHint = when {
+                            evalN -> classifyNonJsonHtml(respN.body, fallbackHint)
+                            expN -> "登录状态已过期，请重新登录"
+                            respN.statusCode !in 200..299 ->
+                                "分页数据获取失败（HTTP ${respN.statusCode}），本次未覆盖本地数据，请稍后重试"
+                            tN.isNotEmpty() -> classifyNonJsonHtml(respN.body, fallbackHint)
+                            else -> "分页数据为空"
+                        }
+                    )
+                }
+                val parsedN = try { json.parseToJsonElement(tN) } catch (_: Exception) { null }
+                    ?: return PaginatedOutcome(
+                        ok = false,
+                        status = respN.statusCode,
+                        items = emptyList(),
+                        totalResult = totalResult,
+                        hasTotalResult = hasTotalResult,
+                        htmlHint = classifyNonJsonHtml(respN.body, fallbackHint)
+                    )
                 val pageItems = extractJsonPageMeta(parsedN).first
-                if (pageItems.isEmpty()) break
+                if (pageItems.isEmpty()) {
+                    return PaginatedOutcome(
+                        ok = false,
+                        status = respN.statusCode,
+                        items = emptyList(),
+                        totalResult = totalResult,
+                        hasTotalResult = hasTotalResult,
+                        htmlHint = "分页数据不完整（已获取 ${allItems.size}/$totalResult 条），本次未覆盖本地数据"
+                    )
+                }
                 allItems.addAll(pageItems)
                 if (allItems.size >= totalResult) break
             }
+        }
+        // 任何一页失败都不允许以 ok=true 返回「半套数据」，否则调用方会用不完整列表整体覆盖本地历史成绩/考试。
+        if (allItems.size < totalResult) {
+            return PaginatedOutcome(
+                ok = false,
+                status = resp1.statusCode,
+                items = emptyList(),
+                totalResult = totalResult,
+                hasTotalResult = hasTotalResult,
+                htmlHint = "分页数据不完整（已获取 ${allItems.size}/$totalResult 条），本次未覆盖本地数据，请稍后重试"
+            )
         }
         return PaginatedOutcome(
             ok = true,

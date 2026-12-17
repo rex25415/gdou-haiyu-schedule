@@ -10,6 +10,7 @@ import android.widget.RemoteViews
 import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 
 /**
  * 桌面小组件 3：「海屿下一节课（极简 4×1）」— 单行深浅自适应，不占桌面空间，一眼看清下一节课与教室
@@ -24,6 +25,8 @@ class NextClassWidgetProvider : AppWidgetProvider() {
         appWidgetIds.forEach { id ->
             updateWidget(context, appWidgetManager, id)
         }
+        // 新添加的小组件要立刻纳入「跨零点 / 上下课切换」的轻量闹钟排程
+        ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {

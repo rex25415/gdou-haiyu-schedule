@@ -229,6 +229,8 @@ fun HaiyuApp(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             AppUpdateManager.cleanupCachedApks(context, BuildConfig.VERSION_NAME)
+            // 强停/OEM 清理会清掉已排闹钟；每次冷启动幂等补排，避免提醒就这样永久失效
+            ClassReminderScheduler.rescheduleNextReminder(context)
         }
         val st = snapshot.settings
         val due = System.currentTimeMillis() - st.lastUpdateCheckEpochMs >= AppUpdateManager.AUTO_CHECK_INTERVAL_MS
@@ -608,6 +610,7 @@ fun HaiyuApp(
                             isRefreshingSchedule = isJwSyncing,
                             requestedWeek = scheduleRequestedWeek,
                             weekRequestNonce = scheduleWeekNonce,
+                            onConsumeWeekRequest = { scheduleRequestedWeek = -1 },
                             onQuickRefreshSchedule = { triggerQuickRefreshSchedule() },
                             onJumpToSync = {
                                 if (snapshot.courses.isEmpty()) {

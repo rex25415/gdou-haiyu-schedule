@@ -21,6 +21,7 @@ import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -225,7 +226,7 @@ class AppRepository(context: Context) {
             val cleaned = rawJson.trim()
             if (cleaned.isEmpty()) return Result.failure(IllegalArgumentException("备份文件为空"))
             val decoded = storageJson.decodeFromString(AppDataSnapshot.serializer(), cleaned)
-            if (decoded.courses.isEmpty() && decoded.tasks.isEmpty() && decoded.grades.isEmpty() && decoded.exams.isEmpty()) {
+            if (!decoded.hasRecoverableBackupContent()) {
                 return Result.failure(IllegalArgumentException("备份文件中没有可恢复的数据"))
             }
             val currentBg = _state.value.settings.scheduleBgFileName
@@ -238,7 +239,9 @@ class AppRepository(context: Context) {
             )
             persist(restored)
             Result.success(
-                "已恢复：课表 ${restored.courses.size} 条 · 作业 ${restored.tasks.size} 项 · 成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场"
+                "已恢复：课表 ${restored.courses.size} 条 · 实践 ${restored.practiceCourses.size} 条 · " +
+                    "等级考 ${restored.levelExams.size} 项 · 作业 ${restored.tasks.size} 项 · " +
+                    "成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场"
             )
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("备份文件格式无效：${e.message ?: "解析失败"}"))

@@ -796,4 +796,20 @@ class AppUpdateManagerTest {
         assertTrue(tpl.contains(diag))
         assertTrue(tpl.contains("问题现象 / 建议描述"))
     }
+
+    @Test
+    fun releasesListParserPicksHighestVersionEvenWhenNewerReleaseIsNotFirst() {
+        val releasesJson = """
+            [
+              {"tag_name":"v3.8.1","draft":false,"prerelease":false,"body":"较旧版本线的补发稳定版","assets":[]},
+              {"tag_name":"v3.9.0-beta.1","draft":false,"prerelease":true,"body":"更高版本的 Beta","assets":[]},
+              {"tag_name":"v3.7.0","draft":false,"prerelease":false,"body":"更旧稳定版","assets":[]}
+            ]
+        """.trimIndent()
+
+        val betaPick = AppUpdateManager.parseLatestReleaseFromListJson(releasesJson, includePrerelease = true)
+        assertEquals("3.9.0-beta.1", betaPick?.versionName)
+        val stablePick = AppUpdateManager.parseLatestReleaseFromListJson(releasesJson, includePrerelease = false)
+        assertEquals("3.8.1", stablePick?.versionName)
+    }
 }
