@@ -10,6 +10,8 @@ import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -19,6 +21,8 @@ import java.io.BufferedInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -590,6 +594,10 @@ class GdouNativeSyncEngineTest {
                         req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
                             200,
                             body = """{"kbList":[{"kcmc":"高等数学","xm":"李老师","cdmc":"广学楼101","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                        )
+                        req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> MockHttpResp(
+                            200,
+                            body = """[{"zs":"1","zrq":"2026-08-31"},{"zs":"20","zrq":"2027-01-11"}]"""
                         )
                         else -> MockHttpResp(404)
                     }
@@ -1198,5 +1206,72 @@ class GdouNativeSyncEngineTest {
             )
             assertTrue((result as NativeCallResult.Failure).message.contains("部分时段"))
         }
+    }
+
+    @Test
+    fun logoutEpochPreventsInFlightResponseFromWritingCookiesBack() = runBlocking {
+        val requestStarted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        LocalMiniHttpServer { req ->
+            if (req.path == "/xtgl/index_initMenu.html") {
+                requestStarted.countDown()
+                release.await(3, TimeUnit.SECONDS)
+                MockHttpResp(
+                    200,
+                    body = "<html><body><div id='cdNav'></div></body></html>",
+                    headers = listOf("Set-Cookie" to "STALE_AFTER_LOGOUT=SHOULD_NOT_APPEAR; Path=/; HttpOnly")
+                )
+            } else {
+                MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val job = launch(Dispatchers.Default) {
+                engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS, forceRefresh = true)
+            }
+            assertTrue("server should receive the in-flight request", requestStarted.await(5, TimeUnit.SECONDS))
+            // 用户此刻点「退出登录」：代次 +1，但在途 HTTP 还没回来
+            engine.clearAllCookiesAndCache()
+            release.countDown()
+            job.join()
+            assertFalse(
+                "Cookies from an in-flight response must not resurrect the logged-out session",
+                store.getCookieHeader(server.baseUrl).orEmpty().contains("STALE_AFTER_LOGOUT")
+            )
+        }
+    }
+
+    @Test
+    fun silentRenewalNeedsAuthKeepsMfaAndWebVpnDeniedFlagsForTheUi() {
+        val engine = GdouNativeSyncEngine(cookieStore = InMemoryGdouCookieStore())
+        val denied = engine.renewalNeedsAuthToNative(
+            SyncChannel.WEBVPN,
+            SessionCheckResult.NeedsAuth(
+                channel = SyncChannel.WEBVPN,
+                resumeUrl = "https://webvpn.gdou.edu.cn/wengine-vpn/denied",
+                reason = "请完成认证",
+                isWebVpnDenied = true
+            )
+        )
+        assertTrue(denied.isWebVpnDenied)
+        assertFalse(denied.isMfa)
+        assertTrue(denied.message.contains("WebVPN"))
+
+        val mfa = engine.renewalNeedsAuthToNative(
+            SyncChannel.WEBVPN,
+            SessionCheckResult.NeedsAuth(
+                channel = SyncChannel.WEBVPN,
+                resumeUrl = "https://authserver.gdou.edu.cn/authserver/reauthCheck.html",
+                reason = "请完成二次验证",
+                isMfa = true
+            )
+        )
+        assertTrue(mfa.isMfa)
+        assertTrue(mfa.message.contains("二次"))
     }
 }

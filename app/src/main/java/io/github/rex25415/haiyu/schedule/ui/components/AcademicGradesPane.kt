@@ -124,7 +124,7 @@ internal fun AcademicGradesPane(
     onUpdateCreditTargets: (GraduationCreditTargets) -> Unit = {},
     onDeleteGrade: (String) -> Unit
 ) {
-    if (grades.isEmpty()) {
+    if (grades.isEmpty() && levelExams.isEmpty() && practiceCourses.isEmpty()) {
         EmptyAcademicHint(
             title = "暂无离线成绩记录",
             desc = "前往「教务」页登录广海正方教务后点击「一键全同步」，即可离线查看全部成绩并自动计算加权 GPA；也可以点右上角「+ 模拟算分」手动测算。",
@@ -135,6 +135,8 @@ internal fun AcademicGradesPane(
         )
         return
     }
+
+    // 注意：grades 为空但已有等级考/实践记录时不能在这里提前 return，否则下方「等级考(n)」「实践(n)」入口永远展示不到。
 
     val termTags = remember(grades) {
         listOf("全部学期") + grades.map { "${it.academicYear} ${it.semester}" }.distinct().sortedDescending()
@@ -278,6 +280,17 @@ internal fun AcademicGradesPane(
                         )
                     }
                 }
+            }
+        }
+
+        if (grades.isEmpty()) {
+            item {
+                Text(
+                    text = "暂无普通课程成绩。已同步的等级考 / 实践环节可在下方入口查看。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
         }
 
@@ -738,6 +751,14 @@ internal fun AcademicGradesPane(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                                if (grade.userMemo.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "备忘：${grade.userMemo}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(horizontalAlignment = Alignment.End) {
@@ -795,7 +816,7 @@ internal fun AcademicGradesPane(
     }
 
     selectedGradeDetail?.let { g ->
-        var breakdownDraft by remember(g) { mutableStateOf(g.breakdown) }
+        var memoDraft by remember(g) { mutableStateOf(g.userMemo) }
         AlertDialog(
             onDismissRequest = { selectedGradeDetail = null },
             title = { Text(g.courseName) },
@@ -846,11 +867,18 @@ internal fun AcademicGradesPane(
                     if (g.teacher.isNotBlank()) {
                         Text("任课教师：${g.teacher}", style = MaterialTheme.typography.bodySmall)
                     }
+                    if (g.breakdown.isNotBlank()) {
+                        Text(
+                            "教务分项：${g.breakdown}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     OutlinedTextField(
-                        value = breakdownDraft,
-                        onValueChange = { breakdownDraft = it },
-                        label = { Text("平时/实验/期末分项成绩或备忘") },
-                        placeholder = { Text("如：平时95(30%) · 实验90(10%) · 期末85(60%)") },
+                        value = memoDraft,
+                        onValueChange = { memoDraft = it },
+                        label = { Text("我的备注（仅本地保存，不会被同步覆盖）") },
+                        placeholder = { Text("如：实验占 30% · 记得带计算器") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -859,10 +887,10 @@ internal fun AcademicGradesPane(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateGrade(g.copy(breakdown = breakdownDraft.trim()))
+                        onUpdateGrade(g.copy(userMemo = memoDraft.trim()))
                         selectedGradeDetail = null
                     }
-                ) { Text("保存分项备忘") }
+                ) { Text("保存我的备注") }
             },
             dismissButton = {
                 TextButton(onClick = { selectedGradeDetail = null }) { Text("关闭") }

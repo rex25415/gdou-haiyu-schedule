@@ -14,6 +14,7 @@ import androidx.core.content.FileProvider
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.CourseWeekMove
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GradeItem
@@ -460,10 +461,12 @@ class AppRepository(context: Context) {
         practiceCourses: List<PracticeCourseItem> = emptyList()
     ): GdouCampus? {
         val current = _state.value
-        val manualCourses = current.courses.filter { it.isManual }
+        // 只保留用户自己添加的 manual 课；周次覆盖生成的单周副本会按最新教务基线重建
+        val manualCourses = current.courses.filter { it.isManual && it.rescheduleMoveId.isBlank() }
         // Preserve user's local notes & attendance counts across re-syncs!
         val mergedCourses = mergeSyncedCourseMetadata(current.courses, courses)
-        val coloredCourses = assignStableColors(mergedCourses)
+        val moveApplied = applyCourseWeekMoves(mergedCourses, current.settings.courseWeekMoves)
+        val coloredCourses = assignStableColors(moveApplied.syncedCourses + moveApplied.generatedCourses)
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         val detectedCampus = GdouCampus.fromIdOrNull(detectedCampusId)
         val nextSettings = current.settings.copy(
@@ -473,7 +476,8 @@ class AppRepository(context: Context) {
             academicYearLabel = academicYearLabel?.takeIf { it.isNotBlank() } ?: current.settings.academicYearLabel,
             lastSyncYearCode = yearCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncYearCode,
             lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode,
-            lastSyncTime = nowLabel
+            lastSyncTime = nowLabel,
+            courseWeekMoves = moveApplied.activeMoves
         )
         // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
         val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
@@ -527,7 +531,21 @@ class AppRepository(context: Context) {
 
     fun deleteCourse(courseId: String) {
         val current = _state.value
-        persist(current.copy(courses = current.courses.filterNot { it.id == courseId }))
+        val target = current.courses.firstOrNull { it.id == courseId }
+        val remainingMoves = when {
+            target == null -> current.settings.courseWeekMoves
+            target.rescheduleMoveId.isNotBlank() ->
+                current.settings.courseWeekMoves.filterNot { it.id == target.rescheduleMoveId }
+            !target.isManual ->
+                current.settings.courseWeekMoves.filterNot { it.matchesSource(target) }
+            else -> current.settings.courseWeekMoves
+        }
+        persist(
+            current.copy(
+                courses = current.courses.filterNot { it.id == courseId },
+                settings = current.settings.copy(courseWeekMoves = remainingMoves)
+            )
+        )
     }
 
     /**
@@ -573,6 +591,50 @@ class AppRepository(context: Context) {
         val current = _state.value
         val src = current.courses.firstOrNull { it.id == courseId } ?: return false
         if (weekNumber !in src.weeks) return false
+        val cleanLocation = newLocation.trim()
+
+        // 已由单周覆盖生成的副本再次被调整：直接改所属 move 的目标，不另起一条。
+        if (src.isManual && src.rescheduleMoveId.isNotBlank()) {
+            val linked = current.settings.courseWeekMoves.firstOrNull { it.id == src.rescheduleMoveId }
+            if (linked != null) {
+                val newMoves = current.settings.courseWeekMoves.map { m ->
+                    if (m.id == linked.id) m.copy(
+                        targetDayOfWeek = newDay,
+                        targetStartSection = newStartSection,
+                        targetEndSection = newEndSection,
+                        targetLocation = cleanLocation
+                    ) else m
+                }
+                val updated = current.courses.map { c ->
+                    if (c.id == courseId) c.copy(
+                        dayOfWeek = newDay,
+                        startSection = newStartSection,
+                        endSection = newEndSection,
+                        location = cleanLocation
+                    ) else c
+                }
+                persist(current.copy(courses = updated, settings = current.settings.copy(courseWeekMoves = newMoves)))
+                return true
+            }
+        }
+
+        val shiftNote = "第${weekNumber}周临时调课（原${GdouTimeRules.dayOfWeekLabel(src.dayOfWeek)} ${src.startSection}-${src.endSection}节）"
+        // 只有来自教务基线的课程才需要持久化 move；用户手加课本来就永久保留。
+        val newMove = if (!src.isManual) {
+            CourseWeekMove(
+                sourceName = src.name,
+                sourceDayOfWeek = src.dayOfWeek,
+                sourceStartSection = src.startSection,
+                sourceEndSection = src.endSection,
+                sourceWeek = weekNumber,
+                targetWeek = weekNumber,
+                targetDayOfWeek = newDay,
+                targetStartSection = newStartSection,
+                targetEndSection = newEndSection,
+                targetLocation = cleanLocation,
+                noteSuffix = shiftNote
+            )
+        } else null
 
         val updated = current.courses.toMutableList()
         val remainingWeeks = src.weeks.filter { it != weekNumber }
@@ -583,22 +645,29 @@ class AppRepository(context: Context) {
             if (idx >= 0) updated[idx] = src.copy(weeks = remainingWeeks)
         }
 
-        val shiftNote = "第${weekNumber}周临时调课（原${GdouTimeRules.dayOfWeekLabel(src.dayOfWeek)} ${src.startSection}-${src.endSection}节）"
         updated.add(
             src.copy(
                 id = UUID.randomUUID().toString(),
                 dayOfWeek = newDay,
                 startSection = newStartSection,
                 endSection = newEndSection,
-                location = newLocation.trim(),
+                location = cleanLocation,
                 weeks = listOf(weekNumber),
                 note = if (src.note.isBlank()) shiftNote else "${src.note} · $shiftNote",
                 customStartTime = null,
                 customEndTime = null,
-                isManual = true
+                isManual = true,
+                rescheduleMoveId = newMove?.id.orEmpty()
             )
         )
-        persist(current.copy(courses = updated))
+        persist(
+            current.copy(
+                courses = updated,
+                settings = if (newMove != null) {
+                    current.settings.copy(courseWeekMoves = current.settings.courseWeekMoves + newMove)
+                } else current.settings
+            )
+        )
         return true
     }
 
@@ -614,7 +683,30 @@ class AppRepository(context: Context) {
         if (matched.isEmpty()) return 0
 
         val updated = current.courses.toMutableList()
+        val newMoves = mutableListOf<CourseWeekMove>()
+        val moveIdBySourceId = HashMap<String, String>()
         if (moveInsteadOfCopy) {
+            for (src in matched) {
+                if (src.isManual || src.rescheduleMoveId.isNotBlank()) continue
+                val moveId = UUID.randomUUID().toString()
+                moveIdBySourceId[src.id] = moveId
+                newMoves.add(
+                    CourseWeekMove(
+                        id = moveId,
+                        sourceName = src.name,
+                        sourceDayOfWeek = src.dayOfWeek,
+                        sourceStartSection = src.startSection,
+                        sourceEndSection = src.endSection,
+                        sourceWeek = sourceWeek,
+                        targetWeek = targetWeek,
+                        targetDayOfWeek = targetDay,
+                        targetStartSection = src.startSection,
+                        targetEndSection = src.endSection,
+                        targetLocation = src.location,
+                        noteSuffix = "调休自第${sourceWeek}周${GdouTimeRules.dayOfWeekLabel(sourceDay)}"
+                    )
+                )
+            }
             for (i in updated.indices) {
                 val c = updated[i]
                 if (c.dayOfWeek == sourceDay && sourceWeek in itWeeks(c)) {
@@ -631,11 +723,19 @@ class AppRepository(context: Context) {
                     dayOfWeek = targetDay,
                     weeks = listOf(targetWeek),
                     note = (if (src.note.isBlank()) "" else "${src.note} · ") + "调休自第${sourceWeek}周${GdouTimeRules.dayOfWeekLabel(sourceDay)}",
-                    isManual = true
+                    isManual = true,
+                    rescheduleMoveId = moveIdBySourceId[src.id].orEmpty()
                 )
             )
         }
-        persist(current.copy(courses = updated))
+        persist(
+            current.copy(
+                courses = updated,
+                settings = if (newMoves.isNotEmpty()) {
+                    current.settings.copy(courseWeekMoves = current.settings.courseWeekMoves + newMoves)
+                } else current.settings
+            )
+        )
         return matched.size
     }
 
@@ -676,15 +776,8 @@ class AppRepository(context: Context) {
     fun replaceSyncedGrades(grades: List<GradeItem>, levelExams: List<LevelExamItem> = emptyList()) {
         val current = _state.value
         val simulated = current.grades.filter { it.isSimulated }
-        val prevBreakdowns = current.grades
-            .filter { !it.isSimulated && it.breakdown.isNotBlank() }
-            .associate { "${it.academicYear}|${it.semester}|${it.courseName}" to it.breakdown }
-        val merged = grades.map { g ->
-            val key = "${g.academicYear}|${g.semester}|${g.courseName}"
-            if (g.breakdown.isBlank() && prevBreakdowns[key] != null) {
-                g.copy(breakdown = prevBreakdowns[key].orEmpty())
-            } else g
-        }
+        // 教务分项与用户手写备忘分字段保存；同步只更新 breakdown，userMemo 按稳定身份继承
+        val merged = mergeSyncedGrades(current.grades, grades)
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         persist(
             current.copy(
@@ -809,7 +902,8 @@ class AppRepository(context: Context) {
                     campus = bundle.campus,
                     semesterStartDate = bundle.semesterStartDate.ifBlank { current.settings.semesterStartDate },
                     totalWeeks = bundle.totalWeeks.coerceIn(1, 30),
-                    academicYearLabel = bundle.academicYearLabel.ifBlank { current.settings.academicYearLabel }
+                    academicYearLabel = bundle.academicYearLabel.ifBlank { current.settings.academicYearLabel },
+                    courseWeekMoves = emptyList()
                 )
             )
         )
@@ -844,7 +938,8 @@ class AppRepository(context: Context) {
                 settings = current.settings.copy(
                     semesterStartDate = mondayThisWeek.format(DateTimeFormatter.ISO_LOCAL_DATE),
                     totalWeeks = 20,
-                    academicYearLabel = "${campus.label}示例课表"
+                    academicYearLabel = "${campus.label}示例课表",
+                    courseWeekMoves = emptyList()
                 )
             )
         )
@@ -859,7 +954,8 @@ class AppRepository(context: Context) {
                 grades = emptyList(),
                 levelExams = emptyList(),
                 exams = emptyList(),
-                tasks = emptyList()
+                tasks = emptyList(),
+                settings = current.settings.copy(courseWeekMoves = emptyList())
             )
         )
     }

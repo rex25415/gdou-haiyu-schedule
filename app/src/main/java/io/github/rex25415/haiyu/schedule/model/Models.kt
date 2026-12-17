@@ -65,7 +65,9 @@ data class CourseItem(
     val bonusCount: Int = 0,
     val customStartTime: String? = null,
     val customEndTime: String? = null,
-    val isManual: Boolean = false
+    val isManual: Boolean = false,
+    // 由单周调课/调休覆盖生成的副本会带上归属的 CourseWeekMove.id；用户自己加的 manual 课保持为空
+    val rescheduleMoveId: String = ""
 )
 
 @Serializable
@@ -93,6 +95,7 @@ data class GradeItem(
     val examNature: String = "正常考试",
     val teacher: String = "",
     val breakdown: String = "", // 平时/实验/期末分项明细
+    val userMemo: String = "", // 用户手写备注，仅本地保存，每次同步只保留/回填，不被教务分项覆盖
     val isSimulated: Boolean = false,
     val isDemo: Boolean = false
 )
@@ -172,6 +175,27 @@ data class TodoTaskItem(
     val isDemo: Boolean = false
 )
 
+/**
+ * 本地单周调课 / 调休的持久化覆盖记录。
+ * 教务课表始终作为 immutable 基线；applyCourseWeekMoves() 在每次同步后按这份记录
+ * 抑制原周次并生成调整后的单周副本，避免「同步后原课又回来」。
+ */
+@Serializable
+data class CourseWeekMove(
+    val id: String = UUID.randomUUID().toString(),
+    val sourceName: String,
+    val sourceDayOfWeek: Int,
+    val sourceStartSection: Int,
+    val sourceEndSection: Int,
+    val sourceWeek: Int,
+    val targetWeek: Int = sourceWeek,
+    val targetDayOfWeek: Int,
+    val targetStartSection: Int,
+    val targetEndSection: Int,
+    val targetLocation: String = "",
+    val noteSuffix: String = ""
+)
+
 @Serializable
 data class AppSettings(
     val campus: GdouCampus = GdouCampus.HUGUANG,
@@ -207,7 +231,8 @@ data class AppSettings(
     val favoriteBuildings: List<String> = emptyList(),
     val favoriteClassrooms: List<String> = emptyList(),
     val receiveBetaUpdates: Boolean = false,
-    val dismissedScheduleTips: Boolean = false
+    val dismissedScheduleTips: Boolean = false,
+    val courseWeekMoves: List<CourseWeekMove> = emptyList()
 )
 
 @Serializable

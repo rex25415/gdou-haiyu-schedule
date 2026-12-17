@@ -157,6 +157,7 @@ fun SettingsScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     var showTermMetaDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showLoadDemoConfirm by remember { mutableStateOf(false) }
     var showBellRefDialog by remember { mutableStateOf(false) }
     var showOemGuideDialog by remember { mutableStateOf(false) }
     var showShareAppDialog by remember { mutableStateOf(false) }
@@ -638,7 +639,10 @@ fun SettingsScreen(
             onLaunchBackupRestore = {
                 backupRestorePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
-            onLoadDemoData = onLoadDemoData,
+            onLoadDemoData = {
+                showWidgetsBackupSheet = false
+                showLoadDemoConfirm = true
+            },
             onRequestClearData = { showClearConfirm = true },
             onDismiss = { showWidgetsBackupSheet = false }
         )
@@ -753,6 +757,30 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showLoadDemoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLoadDemoConfirm = false },
+            title = { Text("用示例数据覆盖当前数据？") },
+            text = {
+                Text(
+                    "加载示例课表会替换现有的课程、成绩、考试与作业 DDL，并重置学期设置。" +
+                        "此操作不可撤销，建议先返回「换机迁移与本地备份」导出全量备份。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLoadDemoConfirm = false
+                        onLoadDemoData()
+                    }
+                ) { Text("仍要加载示例") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLoadDemoConfirm = false }) { Text("取消") }
             }
         )
     }

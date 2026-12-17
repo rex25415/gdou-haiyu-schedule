@@ -2423,9 +2423,11 @@ object GdouSyncScript {
         if (!pageErrorMsg.isNullOrBlank()) return false
         val lower = url.orEmpty().lowercase(java.util.Locale.US)
         val titleLower = pageTitle.orEmpty().lowercase(java.util.Locale.US)
-        val onJwProxy = lower.contains("jw.gdou.edu.cn") ||
-            lower.contains("wfw.gdou.edu.cn") ||
-            lower.contains(WEBVPN_JW_HEX)
+        // 必须按 scheme 的 host 精确判断，不能对完整 URL 做子串匹配（?next=jw.gdou.edu.cn 会被误判为已登录）
+        val host = extractHostLower(url.orEmpty())
+        val onJwProxy = host == "jw.gdou.edu.cn" ||
+            host == "wfw.gdou.edu.cn" ||
+            (host == "webvpn.gdou.edu.cn" && lower.contains("/https/${WEBVPN_JW_HEX.lowercase()}"))
         if (!onJwProxy) return false
         if (
             isMfaUrl(lower) ||

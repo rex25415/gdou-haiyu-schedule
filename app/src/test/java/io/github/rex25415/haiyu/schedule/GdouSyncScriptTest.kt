@@ -125,6 +125,42 @@ class GdouSyncScriptTest {
     }
 
     @Test
+    fun resolveJwLoginState_checksHostInsteadOfFullUrlSubstring() {
+        assertFalse(
+            GdouSyncScript.resolveJwLoginState(
+                "https://attacker.example/?next=https://jw.gdou.edu.cn/xtgl/index_initMenu.html",
+                "教学管理信息服务平台",
+                null,
+                true
+            )
+        )
+        assertFalse(
+            GdouSyncScript.resolveJwLoginState(
+                "https://jw.gdou.edu.cn.attacker.example/xtgl/index_initMenu.html",
+                "教学管理信息服务平台",
+                null,
+                true
+            )
+        )
+        assertFalse(
+            GdouSyncScript.resolveJwLoginState(
+                "https://evil.example/webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/xtgl/index_initMenu.html",
+                "教学管理信息服务平台",
+                null,
+                true
+            )
+        )
+        assertTrue(
+            GdouSyncScript.resolveJwLoginState(
+                "https://jw.gdou.edu.cn/xtgl/index_initMenu.html",
+                "教学管理信息服务平台",
+                null,
+                false
+            )
+        )
+    }
+
+    @Test
     fun syncScripts_includeDomAwareLoginCheck() {
         val termScript = GdouSyncScript.buildFetchTermOptionsScript()
         val syncScript = GdouSyncScript.buildSyncScript(

@@ -33,6 +33,7 @@ import java.net.UnknownHostException
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
 enum class SyncChannel(val id: String, val label: String) {
@@ -235,6 +236,8 @@ class GdouNativeSyncEngine(
     private val emptyRoomQueryCache = ConcurrentHashMap<String, Pair<Long, Map<String, EmptyClassroomItem>>>()
     private val lastVerifiedAt = ConcurrentHashMap<SyncChannel, Long>()
     private val lastVerifiedLatencyMs = ConcurrentHashMap<SyncChannel, Long>()
+    // 会话代次：退出登录/清缓存时 +1；在途请求回来发现代次变了就不得再写回 Cookie 或继续翻页。
+    private val sessionEpoch = AtomicLong(0L)
     @Volatile
     var lastReadyChannel: SyncChannel? = null
         private set
@@ -334,9 +337,12 @@ class GdouNativeSyncEngine(
     fun getCachedMenuEndpoints(channel: SyncChannel): DiscoveredMenuEndpoints? = menuCache[channel]
 
     fun clearAllCookiesAndCache() {
+        sessionEpoch.incrementAndGet()
         invalidateSessionCache()
         cookieStore.clearAll()
     }
+
+    internal fun currentSessionEpoch(): Long = sessionEpoch.get()
 
     private fun casLoginEndpoint(): String = casLoginBaseOverride?.trimEnd('/') ?: GdouSyncScript.URL_AUTH_SERVER
     private fun webVpnRootUrl(): String = webVpnHostOverride?.trimEnd('/') ?: "https://webvpn.gdou.edu.cn"
@@ -413,6 +419,7 @@ class GdouNativeSyncEngine(
      */
     private fun mintCasServiceTicket(serviceUrl: String, timeoutMs: Int = 8_000): CasTicketMintResult {
         val reqUrl = "${casLoginEndpoint()}?service=${urlEncode(serviceUrl)}"
+        val epochAtStart = sessionEpoch.get()
         if (!isAllowedRequestUrl(reqUrl)) {
             return CasTicketMintResult.NetworkError("拦截了非官方统一认证地址")
         }
@@ -433,6 +440,9 @@ class GdouNativeSyncEngine(
                 }
             }
             val code = conn.responseCode
+            if (sessionEpoch.get() != epochAtStart) {
+                return CasTicketMintResult.NetworkError("会话已退出，请求已作废")
+            }
             val setCookies = extractSetCookieHeaders(conn)
             if (setCookies.isNotEmpty()) {
                 cookieStore.saveResponseCookies(reqUrl, setCookies)
@@ -869,12 +879,41 @@ class GdouNativeSyncEngine(
     private suspend fun <T> withSilentCasRetry(
         channel: SyncChannel,
         isRetryableAuthExpired: (T) -> Boolean,
+        mapRenewNeedsAuth: ((SessionCheckResult.NeedsAuth) -> T)? = null,
         block: suspend () -> T
     ): T {
         val first = block()
         if (!isRetryableAuthExpired(first)) return first
         val renewed = trySilentCasRenew(channel) ?: return first
-        return if (renewed is SessionCheckResult.Ready) block() else first
+        return when (renewed) {
+            is SessionCheckResult.Ready -> block()
+            // 静默续期如果被 MFA / WebVPN denied 挡住，要把标记和最终 URL 原样交给 UI，而不是丢掉后只报普通过期
+            is SessionCheckResult.NeedsAuth -> mapRenewNeedsAuth?.invoke(renewed) ?: first
+            else -> first
+        }
+    }
+
+    internal fun renewalNeedsAuthToNative(
+        channel: SyncChannel,
+        needs: SessionCheckResult.NeedsAuth
+    ): NativeCallResult.AuthExpired = NativeCallResult.AuthExpired(
+        resumeUrl = resolveInteractiveResumeUrl(channel, needs.resumeUrl),
+        message = when {
+            needs.isWebVpnDenied -> "学校 WebVPN 提示未在本地用户库注册"
+            needs.isMfa -> "需要完成统一认证二次验证"
+            needs.reason.isNotBlank() -> needs.reason
+            else -> "教务登录态已过期，请重新登录后同步"
+        },
+        isMfa = needs.isMfa,
+        isWebVpnDenied = needs.isWebVpnDenied
+    )
+
+    private fun renewalNeedsAuthToFullSync(
+        channel: SyncChannel,
+        needs: SessionCheckResult.NeedsAuth
+    ): FullSyncNativeOutcome {
+        val auth = renewalNeedsAuthToNative(channel, needs)
+        return FullSyncNativeOutcome(errorText = auth.message, authExpired = auth)
     }
 
     /**
@@ -887,7 +926,8 @@ class GdouNativeSyncEngine(
         channel = channel,
         isRetryableAuthExpired = { res ->
             res is NativeCallResult.AuthExpired && !res.isMfa && !res.isWebVpnDenied
-        }
+        },
+        mapRenewNeedsAuth = { renewalNeedsAuthToNative(channel, it) }
     ) {
         withContext(Dispatchers.IO) {
             if (!forceRefresh) {
@@ -1015,7 +1055,8 @@ class GdouNativeSyncEngine(
                 out.summaryText.isBlank() &&
                 !out.authExpired.isMfa &&
                 !out.authExpired.isWebVpnDenied
-        }
+        },
+        mapRenewNeedsAuth = { renewalNeedsAuthToFullSync(channel, it) }
     ) {
         withContext(Dispatchers.IO) {
         if (mode == "all") {
@@ -1248,31 +1289,39 @@ class GdouNativeSyncEngine(
         var targetYear = savedYear.trim()
         var targetSem = savedSem.trim()
         var targetLabel = savedTermLabel.trim()
-        if (targetYear.isEmpty() || targetSem.isEmpty()) {
-            onProgress("正在读取当前学年学期...")
-            when (val opts = fetchAcademicOptions(activeChannel)) {
-                is NativeCallResult.Success -> {
-                    val yOpt = opts.data.yearOptions.getOrNull(opts.data.defaultYearIndex) ?: opts.data.yearOptions.firstOrNull()
-                    val sOpt = opts.data.semesterOptions.getOrNull(opts.data.defaultSemesterIndex) ?: opts.data.semesterOptions.firstOrNull()
-                    if (yOpt != null && sOpt != null) {
-                        targetYear = yOpt.value
-                        targetSem = sOpt.value
-                        targetLabel = "${yOpt.text} ${sOpt.text}"
+        // 每次快刷都确认一次「教务当前默认学年学期」（有 10 分钟缓存，命中 0 请求）：
+        // 不能一直沿用上次同步保存的旧代码，否则新学期点「刷新课表」仍刷新上学期。
+        onProgress("正在确认当前学年学期...")
+        when (val opts = fetchAcademicOptions(activeChannel)) {
+            is NativeCallResult.Success -> {
+                val data = opts.data
+                val yOpt = data.yearOptions.getOrNull(data.defaultYearIndex) ?: data.yearOptions.firstOrNull()
+                val sOpt = data.semesterOptions.getOrNull(data.defaultSemesterIndex) ?: data.semesterOptions.firstOrNull()
+                if (yOpt != null && sOpt != null && (!data.isFallback || targetYear.isEmpty() || targetSem.isEmpty())) {
+                    if (!data.isFallback && targetYear.isNotEmpty() && targetSem.isNotEmpty() &&
+                        (targetYear != yOpt.value || targetSem != sOpt.value)
+                    ) {
+                        onProgress("已识别新学期：${yOpt.text} ${sOpt.text}，改为刷新当前学期")
                     }
+                    targetYear = yOpt.value
+                    targetSem = sOpt.value
+                    targetLabel = "${yOpt.text} ${sOpt.text}"
                 }
-                is NativeCallResult.AuthExpired -> {
-                    return@withContext QuickRefreshNativeOutcome.NeedsLogin(
-                        channel = activeChannel,
-                        resumeUrl = opts.resumeUrl,
-                        reason = opts.message,
-                        isMfa = opts.isMfa,
-                        isWebVpnDenied = opts.isWebVpnDenied
-                    )
-                }
-                is NativeCallResult.EvalIntercept -> {
-                    return@withContext QuickRefreshNativeOutcome.Error(opts.message, isEvalIntercept = true)
-                }
-                is NativeCallResult.Failure -> {
+            }
+            is NativeCallResult.AuthExpired -> {
+                return@withContext QuickRefreshNativeOutcome.NeedsLogin(
+                    channel = activeChannel,
+                    resumeUrl = opts.resumeUrl,
+                    reason = opts.message,
+                    isMfa = opts.isMfa,
+                    isWebVpnDenied = opts.isWebVpnDenied
+                )
+            }
+            is NativeCallResult.EvalIntercept -> {
+                return@withContext QuickRefreshNativeOutcome.Error(opts.message, isEvalIntercept = true)
+            }
+            is NativeCallResult.Failure -> {
+                if (targetYear.isEmpty() || targetSem.isEmpty()) {
                     val defY = getDefaultAcademicYear()
                     val isFirst = isDefaultFirstSemester()
                     targetYear = defY.toString()
@@ -1455,6 +1504,13 @@ class GdouNativeSyncEngine(
         val merged = mergeAndDistinctCourses(rawCourses)
         if (merged.isEmpty() && practiceCourses.isEmpty()) {
             return@withContext NativeCallResult.Failure("该学年学期未查询到课程，请核对学年学期选择")
+        }
+        // 校历与课表是两路请求：校历失败时若还返回成功，上层 replaceSyncedCourses 会沿用旧学期起点，
+        // 新课程被算到旧的周次上（20 周后直接整张课表为空）。这里必须 fail-closed。
+        if (semInfo?.first.isNullOrBlank()) {
+            return@withContext NativeCallResult.Failure(
+                "教务校历未返回本学期开学日期，已取消本次课表更新以免沿用旧学期起点，请稍后重试"
+            )
         }
         val maxWeek = merged.flatMap { it.weeks }.maxOrNull() ?: 16
         val totalWeeks = maxOf(maxWeek, semInfo?.second ?: 20)
@@ -1769,7 +1825,8 @@ class GdouNativeSyncEngine(
         channel = channel,
         isRetryableAuthExpired = { res ->
             res is NativeCallResult.AuthExpired && !res.isMfa && !res.isWebVpnDenied
-        }
+        },
+        mapRenewNeedsAuth = { renewalNeedsAuthToNative(channel, it) }
     ) {
         withContext(Dispatchers.IO) {
         val queryStartMs = System.currentTimeMillis()
@@ -1890,7 +1947,8 @@ class GdouNativeSyncEngine(
         channel = channel,
         isRetryableAuthExpired = { res ->
             res is NativeCallResult.AuthExpired && !res.isMfa && !res.isWebVpnDenied
-        }
+        },
+        mapRenewNeedsAuth = { renewalNeedsAuthToNative(channel, it) }
     ) {
         withContext(Dispatchers.IO) {
         val w = weekNumber.coerceIn(1, 25)
@@ -2158,7 +2216,10 @@ class GdouNativeSyncEngine(
             val n = (el as? JsonObject)?.get("zs")?.let { (it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() }
             if (n != null && n in 1..30 && n > maxWeekNo) maxWeekNo = n
         }
-        val result = findSemesterStartDate(arr) to (if (maxWeekNo > 0) maxWeekNo else arr.size)
+        val startDate = findSemesterStartDate(arr)
+        // 无法解析开学日期时不写 30 分钟负缓存，否则一次解析失败会被缓存半小时
+        if (startDate.isNullOrBlank()) return null
+        val result = startDate to (if (maxWeekNo > 0) maxWeekNo else arr.size)
         semesterInfoCache[cacheKey] = System.currentTimeMillis() to result
         return result
     }
@@ -2380,9 +2441,11 @@ class GdouNativeSyncEngine(
     ): HttpOutcome {
         var lastOutcome: HttpOutcome? = null
         val cap = maxAttempts.coerceIn(1, 3)
+        val epochAtStart = sessionEpoch.get()
         for (attempt in 0 until cap) {
             val outcome = executeHttpOnce(urlStr, method, channel, formBody, expectJson, timeoutMs)
             lastOutcome = outcome
+            if (sessionEpoch.get() != epochAtStart) return outcome
             val transient5xx = outcome.statusCode in listOf(502, 503, 504) ||
                 (outcome.statusCode == 500 && urlStr.contains("/sso/jziotlogin", ignoreCase = true))
             if (!transient5xx && !outcome.networkError) return outcome
@@ -2416,6 +2479,7 @@ class GdouNativeSyncEngine(
         expectJson: Boolean,
         timeoutMs: Int
     ): HttpOutcome {
+        val epochAtStart = sessionEpoch.get()
         var currentUrl = startUrl
         var currentMethod = initialMethod
         var currentBody = formBody
@@ -2454,6 +2518,9 @@ class GdouNativeSyncEngine(
         }
 
         for (hop in 0 until 12) {
+            if (sessionEpoch.get() != epochAtStart) {
+                return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "会话已退出，请求已作废")
+            }
             if (!isAllowedRequestUrl(currentUrl)) {
                 return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "拦截了非广海官方域名的跳转")
             }
@@ -2526,6 +2593,9 @@ class GdouNativeSyncEngine(
                 connectCompleted = true
 
                 val code = conn.responseCode
+                if (sessionEpoch.get() != epochAtStart) {
+                    return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "会话已退出，请求已作废")
+                }
                 val setCookies = extractSetCookieHeaders(conn)
                 if (setCookies.isNotEmpty()) {
                     cookieStore.saveResponseCookies(currentUrl, setCookies)

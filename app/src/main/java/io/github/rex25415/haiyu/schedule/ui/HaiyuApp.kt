@@ -110,7 +110,7 @@ private data class ActiveWebSheetSession(
 
 @Composable
 fun HaiyuApp(
-    onRequestNotificationPermission: () -> Unit,
+    onRequestNotificationPermission: ((() -> Unit)?) -> Unit,
     onSystemBarThemeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -882,15 +882,17 @@ fun HaiyuApp(
                                     showToast(msg)
                                 },
                                 onToggleReminder = { enabled ->
-                                    if (enabled) onRequestNotificationPermission()
+                                    if (enabled) onRequestNotificationPermission(null)
                                     repo.updateSettings { it.copy(reminderEnabled = enabled) }
                                     ClassReminderScheduler.rescheduleNextReminder(context)
                                     showToast(if (enabled) "已开启课前与考前精准提醒" else "已关闭提醒")
                                 },
                                 onTestNotification = {
-                                    onRequestNotificationPermission()
-                                    ClassReminderScheduler.sendTestNotification(context)
-                                    showToast("已发送测试通知，请查看手机通知栏")
+                                    // Android 13+ 先在系统弹窗拿到通知权限，再真正发通知；不能先发后授权导致静默丢失
+                                    onRequestNotificationPermission {
+                                        ClassReminderScheduler.sendTestNotification(context)
+                                        showToast("已发送测试通知，请查看手机通知栏")
+                                    }
                                 },
                                 onRefreshWidget = {
                                     WidgetScheduleHelper.refreshAllWidgets(context)

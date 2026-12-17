@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.atomic.AtomicReference
 
 enum class CampusNetworkState {
     PROBING,
@@ -33,12 +34,14 @@ data class NetworkProbeResult(
  */
 object NetworkChannelProbe {
 
-    @Volatile
-    private var cachedProbeResult: NetworkProbeResult? = null
-    @Volatile
-    private var cachedProbeAtMs: Long = 0L
-    @Volatile
-    private var cachedNetworkSignature: String? = null
+    // 结果 / 时间 / 网络指纹必须作为一个不可变快照原子替换，绝不能分三个 volatile 字段分步发布。
+    private data class ProbeCacheEntry(
+        val result: NetworkProbeResult,
+        val atMs: Long,
+        val signature: String
+    )
+
+    private val cachedProbe = AtomicReference<ProbeCacheEntry?>(null)
 
     fun formatNetworkSignature(
         networkHandle: String?,
@@ -61,10 +64,8 @@ object NetworkChannelProbe {
         return nowMs - cachedAtMs < maxAgeMs
     }
 
-    private fun updateCache(result: NetworkProbeResult, signature: String) {
-        cachedNetworkSignature = signature
-        cachedProbeAtMs = System.currentTimeMillis()
-        cachedProbeResult = result
+    private fun updateCache(result: NetworkProbeResult, signature: String, atMs: Long = System.currentTimeMillis()) {
+        cachedProbe.set(ProbeCacheEntry(result = result, atMs = atMs, signature = signature))
     }
 
     /**
@@ -74,20 +75,20 @@ object NetworkChannelProbe {
         context: Context,
         maxAgeMs: Long = 45_000L
     ): NetworkProbeResult? {
-        val prev = cachedProbeResult ?: return null
+        val entry = cachedProbe.get() ?: return null
         val currentSig = currentNetworkSignature(context)
         return if (
             isCacheValidForNetwork(
-                cachedResult = prev,
-                cachedAtMs = cachedProbeAtMs,
-                cachedSignature = cachedNetworkSignature,
+                cachedResult = entry.result,
+                cachedAtMs = entry.atMs,
+                cachedSignature = entry.signature,
                 currentSignature = currentSig,
                 nowMs = System.currentTimeMillis(),
                 maxAgeMs = maxAgeMs,
                 ignoreBlocked = true
             )
         ) {
-            prev
+            entry.result
         } else {
             null
         }
@@ -99,25 +100,24 @@ object NetworkChannelProbe {
         forceRefresh: Boolean = false
     ): NetworkProbeResult {
         val now = System.currentTimeMillis()
-        val prev = cachedProbeResult
+        val entry = cachedProbe.get()
         val currentSig = currentNetworkSignature(context)
         if (
             !forceRefresh &&
+            entry != null &&
             isCacheValidForNetwork(
-                cachedResult = prev,
-                cachedAtMs = cachedProbeAtMs,
-                cachedSignature = cachedNetworkSignature,
+                cachedResult = entry.result,
+                cachedAtMs = entry.atMs,
+                cachedSignature = entry.signature,
                 currentSignature = currentSig,
                 nowMs = now,
                 maxAgeMs = maxAgeMs,
                 ignoreBlocked = true
             )
         ) {
-            return prev!!
+            return entry.result
         }
-        val fresh = probe(context)
-        updateCache(fresh, currentNetworkSignature(context))
-        return fresh
+        return probe(context)
     }
 
     fun classifyState(
@@ -195,6 +195,7 @@ object NetworkChannelProbe {
     }
 
     suspend fun probe(context: Context): NetworkProbeResult = withContext(Dispatchers.IO) {
+        val networkSignatureAtStart = currentNetworkSignature(context)
         val isWifi = isWifiConnected(context)
         val cellularOnly = isCellularOnly(context)
         // On pure 4G/5G cellular (no Wi-Fi/Ethernet/VPN), jw.gdou.edu.cn cannot be reached directly:
@@ -257,7 +258,10 @@ object NetworkChannelProbe {
             wfwLatencyMs = wfwMs,
             authLatencyMs = authMs
         )
-        updateCache(result, currentNetworkSignature(context))
+        // 探测跨了 Wi-Fi/5G 切换：结果属于旧网络，绝不能贴上新网络签名；不写缓存，下次调用重探即可
+        if (currentNetworkSignature(context) == networkSignatureAtStart) {
+            updateCache(result, networkSignatureAtStart)
+        }
         result
     }
 
@@ -288,17 +292,17 @@ object NetworkChannelProbe {
 
     fun shouldPreferOffCampusImmediately(context: Context): Boolean {
         if (isCellularOnly(context)) return true
-        val prev = cachedProbeResult
+        val entry = cachedProbe.get() ?: return false
         val currentSig = currentNetworkSignature(context)
         return isCacheValidForNetwork(
-            cachedResult = prev,
-            cachedAtMs = cachedProbeAtMs,
-            cachedSignature = cachedNetworkSignature,
+            cachedResult = entry.result,
+            cachedAtMs = entry.atMs,
+            cachedSignature = entry.signature,
             currentSignature = currentSig,
             nowMs = System.currentTimeMillis(),
             maxAgeMs = 45_000L,
             ignoreBlocked = false
-        ) && prev?.state == CampusNetworkState.OFF_CAMPUS_ONLY
+        ) && entry.result.state == CampusNetworkState.OFF_CAMPUS_ONLY
     }
 
     private fun currentNetworkSignature(context: Context): String {

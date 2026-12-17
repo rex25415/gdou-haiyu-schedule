@@ -1,10 +1,10 @@
 {
   "appName": "海屿空间（广东海洋大学开源课表与学业空间）",
-  "latestVersion": "v3.7.0",
+  "latestVersion": "v3.7.1",
   "downloadUrl": "https://rex25415.github.io/gdou-haiyu-schedule/",
   "repoUrl": "https://github.com/rex25415/gdou-haiyu-schedule",
   "highlights": [
-    "v3.7.0 全站视觉焕新：非本周轻虚线幽灵卡、日视图去重与明日预告、全站无框柔底分段器、查空教室一屏直见自习室",
+    "v3.7.1 数据可信与同步可靠性专项：单周调课/成绩备注经同步保留、分页与空教室查询 fail-closed、提醒合并与通知授权修复",
     "纯原生四层缓存提速与教务切页 0ms 零闪烁，零广告零后端纯本地离线可用",
     "精准支持湖光、海滨、阳江三校区错峰作息与单周临时调课，支持免登录同班分享码互导与内置 QQ 交流群 1137896636"
   ],

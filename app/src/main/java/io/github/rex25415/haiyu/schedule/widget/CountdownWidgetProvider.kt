@@ -38,6 +38,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH) {
             refreshAllWidgets(context)
+            ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
         }
     }
 

@@ -244,46 +244,21 @@ object ClassReminderScheduler {
 
     private fun scheduleNextDdlInternal(context: Context, am: AlarmManager) {
         val snapshot = AppRepository.getInstance(context).state.value
-        val pending = snapshot.tasks.filter { !it.isDone && it.dueDate.isNotBlank() }
-        if (pending.isEmpty()) return
-
-        val now = LocalDateTime.now()
-        var earliestTrigger: LocalDateTime? = null
-        var targetTaskTitle = ""
-        var targetCourse = ""
-        var targetDueDate = ""
-
-        for (task in pending) {
-            val due = try {
-                LocalDate.parse(task.dueDate.trim())
-            } catch (_: Exception) {
-                null
-            } ?: continue
-
-            // Gentle reminder: 20:00 the night before dueDate, or 09:00 on dueDate if already past eve 20:00
-            val eveTrigger = LocalDateTime.of(due.minusDays(1), LocalTime.of(20, 0))
-            val morningTrigger = LocalDateTime.of(due, LocalTime.of(9, 0))
-            val chosen = when {
-                eveTrigger.isAfter(now) -> eveTrigger
-                morningTrigger.isAfter(now) -> morningTrigger
-                else -> null
-            } ?: continue
-
-            if (earliestTrigger == null || chosen.isBefore(earliestTrigger)) {
-                earliestTrigger = chosen
-                targetTaskTitle = task.title
-                targetCourse = task.courseName
-                targetDueDate = task.dueDate
-            }
+        if (snapshot.tasks.isEmpty()) return
+        // 同一触发时刻的所有 DDL 一起提醒，避免同天截止的多份作业只提第一条
+        val batch = planNextDdlReminder(snapshot.tasks, LocalDateTime.now()) ?: return
+        val first = batch.tasks.first()
+        val displayTitle = if (batch.tasks.size == 1) {
+            first.title
+        } else {
+            "${first.title} 等 ${batch.tasks.size} 项"
         }
-
-        val triggerTime = earliestTrigger ?: return
-        val triggerMillis = triggerTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val triggerMillis = batch.triggerAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val intent = Intent(context, ClassReminderReceiver::class.java).apply {
             action = ACTION_DDL_REMINDER
-            putExtra(EXTRA_DDL_TITLE, targetTaskTitle)
-            putExtra(EXTRA_DDL_COURSE, targetCourse)
-            putExtra(EXTRA_DDL_DUE_DATE, targetDueDate)
+            putExtra(EXTRA_DDL_TITLE, displayTitle)
+            putExtra(EXTRA_DDL_COURSE, first.courseName)
+            putExtra(EXTRA_DDL_DUE_DATE, first.dueDate)
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -297,34 +272,23 @@ object ClassReminderScheduler {
     private fun scheduleNextExamInternal(context: Context, am: AlarmManager) {
         val snapshot = AppRepository.getInstance(context).state.value
         if (snapshot.exams.isEmpty()) return
-
-        val now = LocalDateTime.now()
-        var earliestTrigger: LocalDateTime? = null
-        var bestCourse = ""
-        var bestTime = ""
-        var bestLocSeat = ""
-
-        for (exam in snapshot.exams) {
-            val startDt = GdouTimeRules.parseExamStartDateTime(exam.examTimeRaw) ?: continue
-            val triggerAt = startDt.minusMinutes(60)
-            if (!triggerAt.isAfter(now)) continue
-            if (earliestTrigger == null || triggerAt.isBefore(earliestTrigger)) {
-                earliestTrigger = triggerAt
-                bestCourse = exam.courseName
-                bestTime = exam.examTimeRaw
-                bestLocSeat = buildString {
-                    append(exam.location.ifBlank { "考场待定" })
-                    if (exam.seatNumber.isNotBlank()) append(" · ${exam.seatNumber}号座")
-                }
-            }
+        // 同一开考时刻的多场考试合并为一条；倒数日（放假/纪念日）不套用考试提醒
+        val batch = planNextExamReminder(snapshot.exams, LocalDateTime.now()) ?: return
+        val first = batch.exams.first()
+        val displayCourse = if (batch.exams.size == 1) {
+            first.courseName
+        } else {
+            "${first.courseName} 等 ${batch.exams.size} 场"
         }
-
-        val triggerTime = earliestTrigger ?: return
-        val triggerMillis = triggerTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val bestLocSeat = buildString {
+            append(first.location.ifBlank { "考场待定" })
+            if (first.seatNumber.isNotBlank()) append(" · ${first.seatNumber}号座")
+        }
+        val triggerMillis = batch.triggerAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val intent = Intent(context, ClassReminderReceiver::class.java).apply {
             action = ACTION_EXAM_REMINDER
-            putExtra(EXTRA_EXAM_COURSE, bestCourse)
-            putExtra(EXTRA_EXAM_TIME, bestTime)
+            putExtra(EXTRA_EXAM_COURSE, displayCourse)
+            putExtra(EXTRA_EXAM_TIME, first.examTimeRaw)
             putExtra(EXTRA_EXAM_LOC_SEAT, bestLocSeat)
         }
         val pi = PendingIntent.getBroadcast(
