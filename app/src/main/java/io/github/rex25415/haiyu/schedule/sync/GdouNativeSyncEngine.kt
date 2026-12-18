@@ -223,7 +223,9 @@ class GdouNativeSyncEngine(
     private val casLoginBaseOverride: String? = null,
     private val webVpnHostOverride: String? = null,
     private val wfwHostOverride: String? = null,
-    private val warmEndpointStore: SyncWarmEndpointStore? = null
+    private val warmEndpointStore: SyncWarmEndpointStore? = null,
+    /** 仅单测：替代 NetworkChannelProbe.probe/probeCached（JVM 单测无法构造真实 Android 网络栈）。 */
+    private val quickRefreshProbeOverrideForTest: (suspend (Context) -> NetworkProbeResult)? = null
 ) {
 
     private sealed class CasTicketMintResult {
@@ -1530,57 +1532,81 @@ class GdouNativeSyncEngine(
                 NetworkChannelProbe.shouldPreferOffCampusImmediately(context) -> offCampusTarget
             else -> preferredChannel
         }
+        // ---- 乐观快路径（仅 quickRefresh，且仅本地已有明确会话 cookie 时启用）----
+        // 有 jw JSESSIONID/route（或 WebVPN ticket / wfw 会话）时，不再先串行等 establishOrVerifySession 的
+        // initMenu GET，而是直接跑 options+课表并行；options 内部的 ensureMenuEndpoints 自己会发唯一一次
+        // initMenu GET（单飞）并与课表 POST 重叠，把原来串行的 verify RTT 隐藏掉。
+        // 无 cookie / saved 学期缺失 / 无 context 时，完全走下面的原路径。
+        val optimisticEligible = context != null &&
+            savedYear.trim().isNotEmpty() && savedSem.trim().isNotEmpty() &&
+            optimisticSessionCookiePresent(activeChannel)
+        if (optimisticEligible) {
+            if (activeChannel == SyncChannel.WFW_LEGACY) ensureWfwJwProxyCookies()
+            onProgress("正在刷新课表...")
+            val optimisticOutcome: QuickRefreshNativeOutcome? = try {
+                runQuickRefreshAttempt(activeChannel, savedYear, savedSem, savedTermLabel, onProgress, perfPhases)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null // 无法确定的异常：回退原 verify 路径
+            }
+            if (optimisticOutcome is QuickRefreshNativeOutcome.Success) {
+                // 乐观路径成功同样证明会话有效：把 options 内部拿到的菜单缓存标成刚校验，避免后续 warm
+                // 一键全同步因 lastVerifiedAt 缺失又串行 GET 一次 initMenu。menuCache 不存在时不伪造新鲜度。
+                val readyChannel = optimisticOutcome.channel
+                if (menuCache[readyChannel] != null) {
+                    lastVerifiedAt[readyChannel] = System.currentTimeMillis()
+                    lastReadyChannel = readyChannel
+                    cookieStore.flushAsync()
+                }
+                perfPhases["verify"] = 0L
+                return@withContext optimisticOutcome
+            }
+            if (optimisticOutcome is QuickRefreshNativeOutcome.NeedsLogin) {
+                if (optimisticOutcome.isMfa || optimisticOutcome.isWebVpnDenied) {
+                    perfPhases["verify"] = 0L
+                    return@withContext optimisticOutcome
+                }
+                // cookie 过期但可能可静默续期：强制校验（会走 CAS 静默续期/通道切换），Ready 后重试一次完整流程
+                onProgress("登录状态可能已过期，正在校验并续期...")
+                val forceStartMs = System.currentTimeMillis()
+                val forcedSession = establishOrVerifySession(activeChannel, forceReverify = true)
+                val resolved = resolveQuickRefreshSession(forcedSession, activeChannel, offCampusTarget, context, onProgress)
+                perfPhases["verify"] = System.currentTimeMillis() - forceStartMs
+                return@withContext when (resolved) {
+                    is QuickRefreshSessionResult.Finished -> resolved.outcome
+                    is QuickRefreshSessionResult.Ready -> runQuickRefreshAttempt(
+                        resolved.channel, savedYear, savedSem, savedTermLabel, onProgress, perfPhases
+                    )
+                }
+            }
+            // 其它失败（NetworkError / EvalIntercept / 未知）：回退原 establishOrVerifySession 串行路径，只回退一次。
+        }
+
         onProgress("正在校验教务连接...")
-        var session = establishOrVerifySession(activeChannel, forceReverify = false)
-
-        // If on-campus direct failed due to network error, probe and seamlessly switch off-campus
-        if (session is SessionCheckResult.NetworkError && activeChannel == SyncChannel.ON_CAMPUS && context != null) {
-            onProgress("直连受限，正在切至校外通道...")
-            val probe = NetworkChannelProbe.probe(context)
-            if (probe.state == CampusNetworkState.OFF_CAMPUS_ONLY) {
-                activeChannel = offCampusTarget
-                session = establishOrVerifySession(activeChannel, forceReverify = true)
-            } else if (probe.state == CampusNetworkState.OFFLINE_OR_BLOCKED) {
-                return@withContext QuickRefreshNativeOutcome.Error("当前网络暂未连通学校服务器，请检查流量或先连接校园网")
-            }
-        }
-
-        // Prevent popping dead ON_CAMPUS login sheet on external non-campus Wi-Fi / VPN when cookies are empty
-        if (
-            session is SessionCheckResult.NeedsAuth &&
-            session.channel == SyncChannel.ON_CAMPUS &&
-            context != null &&
-            customBaseUrlOverride.isNullOrBlank()
-        ) {
-            val probe = NetworkChannelProbe.probeCached(context)
-            if (probe.state == CampusNetworkState.OFF_CAMPUS_ONLY) {
-                onProgress("已识别校外网络，正在切换至 WebVPN 通道...")
-                activeChannel = offCampusTarget
-                session = establishOrVerifySession(activeChannel, forceReverify = false)
-            } else if (probe.state == CampusNetworkState.OFFLINE_OR_BLOCKED) {
-                return@withContext QuickRefreshNativeOutcome.Error("当前网络暂未连通学校服务器，请检查流量或先连接校园网")
-            }
-        }
-
-        when (session) {
-            is SessionCheckResult.NeedsAuth -> {
-                return@withContext QuickRefreshNativeOutcome.NeedsLogin(
-                    channel = session.channel,
-                    resumeUrl = session.resumeUrl,
-                    reason = session.reason,
-                    isMfa = session.isMfa,
-                    isWebVpnDenied = session.isWebVpnDenied
-                )
-            }
-            is SessionCheckResult.NetworkError -> {
-                return@withContext QuickRefreshNativeOutcome.Error(session.message)
-            }
-            is SessionCheckResult.Ready -> {
-                activeChannel = session.channel
-            }
-        }
+        val session = establishOrVerifySession(activeChannel, forceReverify = false)
+        val resolved = resolveQuickRefreshSession(session, activeChannel, offCampusTarget, context, onProgress)
         perfPhases["verify"] = System.currentTimeMillis() - verifyStartMs
+        return@withContext when (resolved) {
+            is QuickRefreshSessionResult.Finished -> resolved.outcome
+            is QuickRefreshSessionResult.Ready -> runQuickRefreshAttempt(
+                resolved.channel, savedYear, savedSem, savedTermLabel, onProgress, perfPhases
+            )
+        }
+    }
 
+    /**
+     * [quickRefreshCoursesInternal] 在 verify 完成（或乐观快路径）后的公共尾部：options 与 saved 学期课表并行。
+     * 原路径与乐观路径共用这一份，避免复制两套 options/新学期/失败语义。
+     */
+    private suspend fun runQuickRefreshAttempt(
+        activeChannel: SyncChannel,
+        savedYear: String,
+        savedSem: String,
+        savedTermLabel: String,
+        onProgress: (String) -> Unit,
+        perfPhases: MutableMap<String, Long>
+    ): QuickRefreshNativeOutcome {
         var targetYear = savedYear.trim()
         var targetSem = savedSem.trim()
         var targetLabel = savedTermLabel.trim()
@@ -1663,7 +1689,7 @@ class GdouNativeSyncEngine(
                 }
             }
         }
-        if (earlyOutcome != null) return@withContext earlyOutcome
+        if (earlyOutcome != null) return earlyOutcome
 
         onProgress("正在极速拉取最新课表与校历...")
         val cachedCourse = savedCourseResult
@@ -1686,7 +1712,7 @@ class GdouNativeSyncEngine(
             perfPhases["courses"] = System.currentTimeMillis() - t0
             fetched
         }
-        when (cRes) {
+        return when (cRes) {
             is NativeCallResult.Success -> {
                 cookieStore.flushAsync()
                 QuickRefreshNativeOutcome.Success(
@@ -1713,6 +1739,100 @@ class GdouNativeSyncEngine(
             }
             is NativeCallResult.EvalIntercept -> QuickRefreshNativeOutcome.Error(cRes.message, isEvalIntercept = true)
             is NativeCallResult.Failure -> QuickRefreshNativeOutcome.Error(cRes.message)
+        }
+    }
+
+    /**
+     * 乐观快刷的启用条件（只看本地已有 cookie，不发请求；仅 quickRefresh 调用）：
+     * - ON_CAMPUS：jw 域已有 JSESSIONID 或 route（即本地明确存在教务会话）；
+     * - WEBVPN：已有 webvpn ticket（外层会话）；若只有 CASTGC 而没有 ticket，仍走原 verify 由它静默换 ticket；
+     * - WFW_LEGACY：已有 WFWSESSID 且有 wfw 域 JSESSIONID。
+     * 测试环境用 customBaseUrlOverride 作为 jw cookie 域，生产为 https://jw.gdou.edu.cn/。
+     */
+    private fun optimisticSessionCookiePresent(channel: SyncChannel): Boolean = when (channel) {
+        SyncChannel.ON_CAMPUS -> {
+            val jwBase = customBaseUrlOverride?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+                ?: "https://jw.gdou.edu.cn"
+            val jwCookies = cookieStore.getCookieHeader("$jwBase/").orEmpty()
+            jwCookies.contains("JSESSIONID=", ignoreCase = true) || jwCookies.contains("route=", ignoreCase = true)
+        }
+        SyncChannel.WEBVPN -> hasWebVpnTicketCookie()
+        SyncChannel.WFW_LEGACY -> {
+            val wfwCookies = cookieStore.getCookieHeader("${wfwRootUrl()}/").orEmpty()
+            hasWfwSessionCookie() && wfwCookies.contains("JSESSIONID=", ignoreCase = true)
+        }
+    }
+
+    private sealed class QuickRefreshSessionResult {
+        data class Ready(val channel: SyncChannel) : QuickRefreshSessionResult()
+        data class Finished(val outcome: QuickRefreshNativeOutcome) : QuickRefreshSessionResult()
+    }
+
+    private suspend fun quickRefreshProbe(context: Context, cached: Boolean): NetworkProbeResult =
+        quickRefreshProbeOverrideForTest?.invoke(context)
+            ?: if (cached) NetworkChannelProbe.probeCached(context) else NetworkChannelProbe.probe(context)
+
+    /**
+     * verify 之后到「可以开始拉课表」之间的原有逻辑（ON_CAMPUS 网络错换通道、校外 Wi-Fi 不弹死登录页、
+     * NeedsAuth/NetworkError 映射）。原串行路径与乐观快路径的强制续期回退共用，保证切通道行为一致。
+     */
+    private suspend fun resolveQuickRefreshSession(
+        initialSession: SessionCheckResult,
+        initialChannel: SyncChannel,
+        offCampusTarget: SyncChannel,
+        context: Context?,
+        onProgress: (String) -> Unit
+    ): QuickRefreshSessionResult {
+        var session = initialSession
+        var activeChannel = initialChannel
+
+        // If on-campus direct failed due to network error, probe and seamlessly switch off-campus
+        if (session is SessionCheckResult.NetworkError && activeChannel == SyncChannel.ON_CAMPUS && context != null) {
+            onProgress("直连受限，正在切至校外通道...")
+            val probe = quickRefreshProbe(context, cached = false)
+            if (probe.state == CampusNetworkState.OFF_CAMPUS_ONLY) {
+                activeChannel = offCampusTarget
+                session = establishOrVerifySession(activeChannel, forceReverify = true)
+            } else if (probe.state == CampusNetworkState.OFFLINE_OR_BLOCKED) {
+                return QuickRefreshSessionResult.Finished(
+                    QuickRefreshNativeOutcome.Error("当前网络暂未连通学校服务器，请检查流量或先连接校园网")
+                )
+            }
+        }
+
+        // Prevent popping dead ON_CAMPUS login sheet on external non-campus Wi-Fi / VPN when cookies are empty
+        if (
+            session is SessionCheckResult.NeedsAuth &&
+            session.channel == SyncChannel.ON_CAMPUS &&
+            context != null &&
+            customBaseUrlOverride.isNullOrBlank()
+        ) {
+            val probe = quickRefreshProbe(context, cached = true)
+            if (probe.state == CampusNetworkState.OFF_CAMPUS_ONLY) {
+                onProgress("已识别校外网络，正在切换至 WebVPN 通道...")
+                activeChannel = offCampusTarget
+                session = establishOrVerifySession(activeChannel, forceReverify = false)
+            } else if (probe.state == CampusNetworkState.OFFLINE_OR_BLOCKED) {
+                return QuickRefreshSessionResult.Finished(
+                    QuickRefreshNativeOutcome.Error("当前网络暂未连通学校服务器，请检查流量或先连接校园网")
+                )
+            }
+        }
+
+        return when (session) {
+            is SessionCheckResult.NeedsAuth -> QuickRefreshSessionResult.Finished(
+                QuickRefreshNativeOutcome.NeedsLogin(
+                    channel = session.channel,
+                    resumeUrl = session.resumeUrl,
+                    reason = session.reason,
+                    isMfa = session.isMfa,
+                    isWebVpnDenied = session.isWebVpnDenied
+                )
+            )
+            is SessionCheckResult.NetworkError -> QuickRefreshSessionResult.Finished(
+                QuickRefreshNativeOutcome.Error(session.message)
+            )
+            is SessionCheckResult.Ready -> QuickRefreshSessionResult.Ready(session.channel)
         }
     }
 

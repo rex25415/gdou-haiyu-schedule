@@ -4,8 +4,10 @@ import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import io.github.rex25415.haiyu.schedule.sync.InMemoryGdouCookieStore
+import io.github.rex25415.haiyu.schedule.sync.CampusNetworkState
 import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
 import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
+import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
@@ -2303,6 +2305,394 @@ class GdouNativeSyncEngineTest {
                 1,
                 optionsHits.get()
             )
+        }
+    }
+
+    // ==================== 乐观快刷：有本地会话 cookie 时跳过串行 verify ====================
+
+    private fun fakeQuickRefreshContext(): android.content.Context {
+        // JVM 单测没有 Android 运行时：用 Unsafe 分配一个未初始化的 ContextWrapper 作为「非空 context」哨兵。
+        // 乐观成功/强制续期成功的路径不会调用 Context 的任何方法；需要探测的用例由 probe override 接管。
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val field = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = field.get(null)
+        val allocated = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, android.content.ContextWrapper::class.java)
+        return allocated as android.content.Context
+    }
+
+    @Test
+    fun optimisticQuickRefreshWithJwCookieSkipsSerialVerifyAndOverlapsOptionsWithCourse() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val coursePostSeen = CountDownLatch(1)
+        val menuOverlappedWithCourse = AtomicBoolean(false)
+        val menuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        val coursePostHits = AtomicInteger(0)
+        val calendarHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    // 原串行路径：verify 的 initMenu 在课表 POST 启动之前完成，这里等不到 course latch；
+                    // 乐观路径：这次 initMenu 是 options.ensureMenuEndpoints 内部发的，与课表 POST 并发。
+                    Thread.sleep(250)
+                    menuOverlappedWithCourse.set(coursePostSeen.await(1500, TimeUnit.MILLISECONDS))
+                    MockHttpResp(200, body = menuHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    Thread.sleep(150)
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    coursePostHits.incrementAndGet()
+                    coursePostSeen.countDown()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> {
+                    calendarHits.incrementAndGet()
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            store.saveResponseCookies("${server.baseUrl}/", listOf("JSESSIONID=JW-OPTIMISTIC; Path=/; HttpOnly"))
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(
+                fakeQuickRefreshContext(), SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期"
+            )
+            assertTrue("optimistic quick refresh should succeed: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            val ok = outcome as QuickRefreshNativeOutcome.Success
+            assertEquals("2026", ok.yearCode)
+            assertEquals("3", ok.semesterCode)
+            assertEquals(listOf("工程数学"), ok.courses.map { it.name })
+            assertTrue(
+                "initMenu GET must be options.ensureMenu's internal request overlapping course POST, not a serial verify: menuHits=${menuHits.get()}",
+                menuOverlappedWithCourse.get()
+            )
+            assertEquals("initMenu must be requested exactly once (no extra serial verify GET)", 1, menuHits.get())
+            assertEquals(1, optionsHits.get())
+            assertEquals(1, coursePostHits.get())
+            assertEquals(1, calendarHits.get())
+            val profile = engine.lastPerfProfile
+            assertNotNull(profile)
+            assertEquals("optimistic path must report zero serial verify phase", 0L, profile!!.phasesMs["verify"])
+            assertEquals("request count must stay menu+options+course+calendar", 4, profile.requestCount)
+            // 乐观成功后应把 options 内部拿到的菜单标为新鲜：warm 一键全同步的 verify 直接命中缓存。
+            val hitsBeforeVerify = menuHits.get()
+            val session = engine.establishOrVerifySession(SyncChannel.ON_CAMPUS)
+            assertTrue("session after optimistic success should be Ready: $session", session is SessionCheckResult.Ready)
+            assertEquals("optimistic success should refresh lastVerifiedAt for warm follow-ups", hitsBeforeVerify, menuHits.get())
+        }
+    }
+
+    @Test
+    fun expiredCookieOptimisticQuickRefreshTriggersSilentCasRenewalAndSucceeds() = runBlocking {
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val casMinted = AtomicInteger(0)
+        val validJwSession = AtomicBoolean(false)
+        LocalMiniHttpServer { req ->
+            val cookie = req.headers["cookie"].orEmpty()
+            val valid = cookie.contains("JSESSIONID=JW-RENEWED")
+            when {
+                req.path == "/authserver/login" && cookie.contains("CASTGC=TGT-RENEW-OK") -> {
+                    casMinted.incrementAndGet()
+                    MockHttpResp(302, headers = listOf("Location" to "https://jw.gdou.edu.cn/sso/jziotlogin?ticket=ST-RENEW-777"))
+                }
+                req.path == "/sso/jziotlogin" && req.query.contains("ticket=ST-RENEW-777") -> {
+                    validJwSession.set(true)
+                    MockHttpResp(
+                        302,
+                        headers = listOf(
+                            "Set-Cookie" to "JSESSIONID=JW-RENEWED; Path=/; HttpOnly",
+                            "Location" to "/xtgl/index_initMenu.html?jsdm=xs"
+                        )
+                    )
+                }
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = if (valid) menuHtml else loginForm)
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" ->
+                    MockHttpResp(200, body = if (valid) optionsHtml else loginForm)
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> if (valid) {
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                } else {
+                    MockHttpResp(200, body = loginForm)
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            store.saveResponseCookies("${server.baseUrl}/", listOf("JSESSIONID=JW-EXPIRED; Path=/; HttpOnly"))
+            store.saveResponseCookies("${server.baseUrl}/authserver/login", listOf("CASTGC=TGT-RENEW-OK; Path=/authserver; HttpOnly"))
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                allowLoopbackForTest = true,
+                customBaseUrlOverride = server.baseUrl,
+                casLoginBaseOverride = "${server.baseUrl}/authserver/login"
+            )
+            val outcome = engine.quickRefreshCourses(
+                fakeQuickRefreshContext(), SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期"
+            )
+            assertTrue("expired cookie should be recovered via silent CAS renewal: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            assertEquals(1, (outcome as QuickRefreshNativeOutcome.Success).courses.size)
+            assertTrue("force verify must trigger CAS ticket mint: casMinted=${casMinted.get()}", casMinted.get() >= 1)
+            assertTrue("JW session should be renewed via /sso/jziotlogin", validJwSession.get())
+            assertTrue("renewed JSESSIONID should be stored", store.getCookieHeader("${server.baseUrl}/").orEmpty().contains("JW-RENEWED"))
+        }
+    }
+
+    @Test
+    fun expiredCookieOptimisticQuickRefreshFallsBackToForceVerifyAndRetriesOnce() = runBlocking {
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val initMenuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        val coursePostHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            val cookie = req.headers["cookie"].orEmpty()
+            val hasNew = cookie.contains("JSESSIONID=JW-RENEWED")
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    val hit = initMenuHits.incrementAndGet()
+                    if (!hasNew && hit == 1) {
+                        // 乐观路径第一发（options.ensureMenu 内部）：旧 cookie 已过期
+                        MockHttpResp(200, body = loginForm)
+                    } else if (!hasNew) {
+                        // 回退的 establishOrVerifySession(forceReverify=true)：服务端续期并下发新 JSESSIONID
+                        MockHttpResp(
+                            200,
+                            body = menuHtml,
+                            headers = listOf("Set-Cookie" to "JSESSIONID=JW-RENEWED; Path=/; HttpOnly")
+                        )
+                    } else {
+                        MockHttpResp(200, body = menuHtml)
+                    }
+                }
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    MockHttpResp(200, body = if (hasNew) optionsHtml else loginForm)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    coursePostHits.incrementAndGet()
+                    if (hasNew) {
+                        MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                        )
+                    } else {
+                        MockHttpResp(200, body = loginForm)
+                    }
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            store.saveResponseCookies("${server.baseUrl}/", listOf("JSESSIONID=JW-EXPIRED; Path=/; HttpOnly"))
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(
+                fakeQuickRefreshContext(), SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期"
+            )
+            assertTrue("expired cookie should recover after fallback verify: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            assertEquals(1, (outcome as QuickRefreshNativeOutcome.Success).courses.size)
+            assertTrue("fallback must run a real verify (initMenu >= 2): ${initMenuHits.get()}", initMenuHits.get() >= 2)
+            assertTrue("options must be retried after renewal: ${optionsHits.get()}", optionsHits.get() >= 2)
+            assertTrue("course must be retried after renewal: ${coursePostHits.get()}", coursePostHits.get() >= 2)
+        }
+    }
+
+    @Test
+    fun optimisticQuickRefreshVerifyNeedsAuthStillReturnsNeedsLogin() = runBlocking {
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        val initMenuHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    initMenuHits.incrementAndGet()
+                    MockHttpResp(200, body = loginForm)
+                }
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> MockHttpResp(200, body = loginForm)
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(200, body = loginForm)
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> MockHttpResp(200, body = loginForm)
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            store.saveResponseCookies("${server.baseUrl}/", listOf("JSESSIONID=JW-EXPIRED; Path=/; HttpOnly"))
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(
+                fakeQuickRefreshContext(), SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期"
+            )
+            assertTrue("verify NeedsAuth must surface as NeedsLogin, not Error: $outcome", outcome is QuickRefreshNativeOutcome.NeedsLogin)
+            val needs = outcome as QuickRefreshNativeOutcome.NeedsLogin
+            assertEquals(SyncChannel.ON_CAMPUS, needs.channel)
+            assertFalse(needs.isMfa)
+            assertFalse(needs.isWebVpnDenied)
+            assertTrue("reason should describe login requirement: ${needs.reason}", needs.reason.contains("登录") || needs.reason.contains("认证"))
+            assertTrue("force verify must have run after optimistic auth expiry: initMenuHits=${initMenuHits.get()}", initMenuHits.get() >= 2)
+        }
+    }
+
+    @Test
+    fun noCookieQuickRefreshStillRunsOriginalSerialVerifyPath() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val coursePostSeen = CountDownLatch(1)
+        val menuOverlappedWithCourse = AtomicBoolean(false)
+        val optionsOverlappedWithCourse = AtomicBoolean(false)
+        val menuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    Thread.sleep(120)
+                    menuOverlappedWithCourse.set(coursePostSeen.await(450, TimeUnit.MILLISECONDS))
+                    MockHttpResp(200, body = menuHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    optionsOverlappedWithCourse.set(coursePostSeen.await(2, TimeUnit.SECONDS))
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    coursePostSeen.countDown()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(
+                fakeQuickRefreshContext(), SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期"
+            )
+            assertTrue("no-cookie quick refresh should use original path and succeed: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            assertFalse("without cookies the original serial verify must complete before course POST starts", menuOverlappedWithCourse.get())
+            assertTrue("original options/course overlap must be preserved", optionsOverlappedWithCourse.get())
+            assertEquals(1, menuHits.get())
+            assertEquals(1, optionsHits.get())
+            val profile = engine.lastPerfProfile
+            assertNotNull(profile)
+            assertTrue("original path should report actual verify duration: ${profile?.phasesMs}", (profile!!.phasesMs["verify"] ?: 0L) > 0L)
+        }
+    }
+
+    @Test
+    fun optimisticQuickRefreshOnCampusNetworkFailureStillProbesAndSwitchesToWebVpn() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val allowSuccess = AtomicBoolean(false)
+        val probeCalls = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            if (!allowSuccess.get()) {
+                MockHttpResp(500, body = "upstream down")
+            } else {
+                when (req.path) {
+                    "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = menuHtml)
+                    "/kbcx/xskbcx_cxXskbcxIndex.html" -> MockHttpResp(200, body = optionsHtml)
+                    "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                    "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                        MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                    else -> MockHttpResp(404)
+                }
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            store.saveResponseCookies("${server.baseUrl}/", listOf("JSESSIONID=JW-OPTIMISTIC; Path=/; HttpOnly"))
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                quickRefreshProbeOverrideForTest = {
+                    probeCalls.incrementAndGet()
+                    allowSuccess.set(true)
+                    NetworkProbeResult(
+                        state = CampusNetworkState.OFF_CAMPUS_ONLY,
+                        isOnWifi = false,
+                        wfwLatencyMs = 12L,
+                        authLatencyMs = 20L
+                    )
+                }
+            )
+            val outcome = engine.quickRefreshCourses(
+                fakeQuickRefreshContext(), SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期"
+            )
+            assertTrue("network failure fallback should switch channel and succeed: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            assertEquals("should switch to off-campus WebVPN channel", SyncChannel.WEBVPN, (outcome as QuickRefreshNativeOutcome.Success).channel)
+            assertEquals("existing NetworkChannelProbe switch logic must run exactly once", 1, probeCalls.get())
         }
     }
 }
