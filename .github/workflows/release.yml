@@ -74,29 +74,84 @@ jobs:
           INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
         run: |
           python3 - <<'PY'
-          import os, re, pathlib
+          import os, re, pathlib, subprocess
           gradle_path = pathlib.Path("app/build.gradle.kts")
           text = gradle_path.read_text(encoding="utf-8")
           cur_ver = re.search(r'versionName\s*=\s*"([^"]+)"', text).group(1)
           cur_code = int(re.search(r'versionCode\s*=\s*(\d+)', text).group(1))
           ref = os.environ.get("GITHUB_REF", "")
           event = os.environ.get("GITHUB_EVENT_NAME", "")
-          if event == "push" and ref.startswith("refs/tags/v"):
+
+          def parse_code(build_text: str):
+              match = re.search(r'versionCode\s*=\s*(\d+)', build_text)
+              return int(match.group(1)) if match else None
+
+          def has_prerelease(version_name: str) -> bool:
+              # SemVer 的 build metadata（+ 之后）不是预发布后缀，即使其中包含 "-"。
+              return "-" in version_name.split("+", 1)[0]
+
+          if event == "push" and ref.startswith("refs/tags/"):
               tag_name = ref[len("refs/tags/"):]
+              if not tag_name.startswith("v"):
+                  raise SystemExit(f"发布 tag 必须以 v 开头: {tag_name}")
               ver_name = tag_name[1:]
-              is_pre = ("-" in ver_name)
+              if ver_name != cur_ver:
+                  raise SystemExit(
+                      f"tag {tag_name} 与 app/build.gradle.kts 的 versionName={cur_ver} 不一致；"
+                      "请先在待发布提交上同步修改 versionName/versionCode 并重新打 tag 后再发布"
+                  )
               ver_code = cur_code
-          else:
+              is_pre = has_prerelease(ver_name)
+          elif event == "workflow_dispatch":
               ver_name = (os.environ.get("INPUT_VER") or "").strip().lstrip("vV") or cur_ver
               code_raw = (os.environ.get("INPUT_CODE") or "").strip()
               ver_code = int(code_raw) if code_raw else cur_code
               tag_name = f"v{ver_name}"
-              is_pre = os.environ.get("INPUT_PRERELEASE", "false").lower() == "true"
+              requested_pre = os.environ.get("INPUT_PRERELEASE", "false").lower() == "true"
+              is_pre = has_prerelease(ver_name)
+              if requested_pre != is_pre:
+                  raise SystemExit(
+                      f"version_name={ver_name} 与 prerelease={requested_pre} 不一致；"
+                      "预发布版本必须带 -alpha/-beta/-rc 等 SemVer 后缀并勾选 prerelease，正式版不得勾选 prerelease"
+                  )
+          else:
+              raise SystemExit(f"不支持的发布事件: {event}")
 
-          if not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?', ver_name):
+          if not re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?', ver_name):
               raise SystemExit(f"Invalid versionName: {ver_name}")
+          if ver_code <= 0 or ver_code > 2100000000:
+              raise SystemExit(f"versionCode 必须在 1..2100000000 之间: {ver_code}")
 
-          if ver_name != cur_ver or ver_code != cur_code:
+          # Android 会拒绝同 versionCode 或降级的覆盖安装；发布前与既有发布 tag 严格比较。
+          tags_output = subprocess.run(
+              ["git", "tag", "--list", "v*.*.*"],
+              check=False,
+              capture_output=True,
+              text=True,
+          ).stdout
+          previous_codes = []
+          for old_tag in tags_output.splitlines():
+              old_tag = old_tag.strip()
+              if not old_tag or old_tag == tag_name:
+                  continue
+              old_text = subprocess.run(
+                  ["git", "show", f"{old_tag}:app/build.gradle.kts"],
+                  check=False,
+                  capture_output=True,
+                  text=True,
+              ).stdout
+              old_code = parse_code(old_text)
+              if old_code is not None:
+                  previous_codes.append((old_code, old_tag))
+          if previous_codes:
+              prev_code, prev_tag = max(previous_codes)
+              if ver_code <= prev_code:
+                  raise SystemExit(
+                      f"versionCode={ver_code} 必须严格大于既有发布标签 {prev_tag} 的 {prev_code}；"
+                      "请递增 app/build.gradle.kts 的 versionCode（或 workflow_dispatch 的 version_code）后重试"
+                  )
+
+          if event == "workflow_dispatch" and (ver_name != cur_ver or ver_code != cur_code):
               text = re.sub(r'(versionCode\s*=\s*)\d+', rf'\g<1>{ver_code}', text, count=1)
               text = re.sub(r'(versionName\s*=\s*")[^"]+(")', rf'\g<1>{ver_name}\g<2>', text, count=1)
               gradle_path.write_text(text, encoding="utf-8")
@@ -300,21 +355,23 @@ jobs:
           IS_DRY: ${{ github.event.inputs.dry_run }}
           APK_OUT: ${{ steps.apk.outputs.apk_path }}
         run: |
-          PRE_FLAG=""
+          PRE_FLAG="--prerelease=false"
+          LATEST_FLAG="--latest"
           TARGET_OPT=""
           TITLE="海屿空间 $TAG_NAME"
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             TARGET_OPT="--target $(git rev-parse HEAD)"
           fi
           if [ "$IS_PRE" = "true" ]; then
-            PRE_FLAG="--prerelease"
+            PRE_FLAG="--prerelease=true"
+            LATEST_FLAG="--latest=false"
             TITLE="海屿空间 $TAG_NAME（测试预览版）"
           fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "$APK_OUT" --clobber
-            gh release edit "$TAG_NAME" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_notes.md"
+            gh release edit "$TAG_NAME" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_notes.md" "$PRE_FLAG" "$LATEST_FLAG"
           else
-            gh release create "$TAG_NAME" "$APK_OUT" $PRE_FLAG $TARGET_OPT --title "$TITLE" --notes-file "$RUNNER_TEMP/release_notes.md"
+            gh release create "$TAG_NAME" "$APK_OUT" "$PRE_FLAG" "$LATEST_FLAG" $TARGET_OPT --title "$TITLE" --notes-file "$RUNNER_TEMP/release_notes.md"
           fi
 
       - name: Write dry-run verification summary

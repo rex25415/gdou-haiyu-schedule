@@ -14,11 +14,8 @@ import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
-import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
 
 object ClassReminderScheduler {
@@ -168,62 +165,33 @@ object ClassReminderScheduler {
         val settings = snapshot.settings
         if (snapshot.courses.isEmpty()) return
 
-        val now = LocalDateTime.now()
-        val minutesBefore = settings.reminderMinutesBefore.coerceIn(5, 60)
+        // 扫完整个学期（含长于旧 14 天窗口的无课区间），避免“下一节超出窗口就停排”的断链。
+        val batch = planNextClassReminder(
+            courses = snapshot.courses,
+            semesterStartDate = settings.semesterStartDate,
+            totalWeeks = settings.totalWeeks,
+            campus = settings.campus,
+            reminderMinutesBefore = settings.reminderMinutesBefore,
+            now = LocalDateTime.now(),
+            pinnedKeys = settings.pinnedConflictKeys.toSet()
+        ) ?: return
 
-        var earliestTrigger: LocalDateTime? = null
-        val earliestCourses = mutableListOf<Triple<String, String, Boolean>>() // (name, loc, staggered)
-        var bestTimeText = ""
-        var bestTeacher = ""
-
-        // Look ahead up to 14 days, strictly respecting TermWeekPhase.IN_TERM (never fires during vacation!)
-        for (dayOffset in 0L..14L) {
-            val date = now.toLocalDate().plusDays(dayOffset)
-            val weekInfo = GdouTimeRules.calculateTermWeekInfo(settings.semesterStartDate, settings.totalWeeks, date)
-            if (weekInfo.phase != TermWeekPhase.IN_TERM) continue
-            val weekNum = weekInfo.rawWeek
-            val dow = date.dayOfWeek.value
-
-            val pinnedSet = settings.pinnedConflictKeys.toSet()
-            GdouTimeRules.groupOverlappingCourses(
-                snapshot.courses.filter { it.dayOfWeek == dow && weekNum in it.weeks },
-                pinnedKeys = pinnedSet
-            ).flatMap { it.courses }
-                .forEach { course ->
-                    val resolved = GdouTimeRules.resolveCourseTime(course, settings.campus)
-                    val startTime = GdouTimeRules.parseLocalTime(resolved.startTime)
-                    val classDateTime = LocalDateTime.of(date, startTime)
-                    val triggerAt = classDateTime.minusMinutes(minutesBefore.toLong())
-                    if (triggerAt.isAfter(now)) {
-                        val locText = course.location.ifBlank { "地点待定" }
-                        if (earliestTrigger == null || triggerAt.isBefore(earliestTrigger)) {
-                            earliestTrigger = triggerAt
-                            earliestCourses.clear()
-                            earliestCourses.add(Triple(course.name, locText, resolved.isSpecialStaggered))
-                            bestTimeText = "${resolved.startTime}-${resolved.endTime}"
-                            bestTeacher = course.teacher
-                        } else if (triggerAt == earliestTrigger) {
-                            earliestCourses.add(Triple(course.name, locText, resolved.isSpecialStaggered))
-                        }
-                    }
-                }
-            if (earliestTrigger != null) break
-        }
-
-        val triggerTime = earliestTrigger ?: return
-        val first = earliestCourses.firstOrNull() ?: return
-        val bestTitle = if (earliestCourses.size > 1) {
-            "${first.first}（另有${earliestCourses.size - 1}门重课）"
+        val first = batch.courses.firstOrNull() ?: return
+        val multiple = batch.courses.size > 1
+        val bestTitle = if (multiple) {
+            "${first.course.name}（另有${batch.courses.size - 1}门重课）"
         } else {
-            first.first
+            first.course.name
         }
-        val bestLoc = if (earliestCourses.size > 1) {
-            earliestCourses.joinToString(" / ") { "${it.first}@${it.second}" }
+        val bestLoc = if (multiple) {
+            batch.courses.joinToString(" / ") { "${it.course.name}@${it.course.location.ifBlank { "地点待定" }}" }
         } else {
-            first.second
+            first.course.location.ifBlank { "地点待定" }
         }
-        val bestStaggered = earliestCourses.any { it.third }
-        val triggerMillis = triggerTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val bestTimeText = "${first.time.startTime}-${first.time.endTime}"
+        val bestTeacher = first.course.teacher
+        val bestStaggered = batch.courses.any { it.time.isSpecialStaggered }
+        val triggerMillis = batch.triggerAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
         val intent = Intent(context, ClassReminderReceiver::class.java).apply {
             action = ACTION_CLASS_REMINDER

@@ -18,11 +18,117 @@ import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.FileProvider
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import java.io.File
 import java.io.FileOutputStream
 import java.time.format.DateTimeFormatter
+import kotlin.math.floor
+
+internal const val SCHEDULE_CARD_LINE_HEIGHT_FACTOR = 1.32f
+internal const val SCHEDULE_CARD_TEXT_GAP_PX = 6f
+internal const val SCHEDULE_CARD_TEXT_BOTTOM_PADDING_PX = 8f
+
+internal data class ScheduleCardTextPlan(
+    val titleTextSizePx: Float,
+    val locationTextSizePx: Float,
+    val titleMaxLines: Int,
+    val locationMaxLines: Int,
+    val showLocation: Boolean
+)
+
+/**
+ * 纯 JVM 可测的卡片文字排版规划：在给定剩余高度内逐级缩小字号/减少行数，
+ * 优先保留完整课名，其次保留地点；绝不生成“标题+地点估算高度超过卡片”的方案。
+ */
+internal fun planScheduleCardTextLayout(
+    availableHeightPx: Float,
+    baseTitleTextSizePx: Float,
+    baseLocationTextSizePx: Float,
+    hasLocation: Boolean,
+    minTitleLines: Int = 2,
+    maxTitleLines: Int = 4,
+    gapPx: Float = SCHEDULE_CARD_TEXT_GAP_PX,
+    lineHeightFactor: Float = SCHEDULE_CARD_LINE_HEIGHT_FACTOR
+): ScheduleCardTextPlan {
+    val available = availableHeightPx.coerceAtLeast(0f)
+    val titleScales = floatArrayOf(1f, 0.9f, 0.8f, 0.72f, 0.64f)
+    val locationScales = floatArrayOf(1f, 0.9f)
+    val cappedMaxTitleLines = maxTitleLines.coerceAtLeast(1)
+    val effectiveMinTitleLines = minTitleLines.coerceIn(1, cappedMaxTitleLines)
+
+    if (hasLocation) {
+        for (titleScale in titleScales) {
+            val titleSize = baseTitleTextSizePx * titleScale
+            val titleLineHeight = titleSize * lineHeightFactor
+            if (titleLineHeight <= 0f) continue
+            for (locationScale in locationScales) {
+                val locationSize = baseLocationTextSizePx * locationScale
+                val locationLineHeight = locationSize * lineHeightFactor
+                if (locationLineHeight <= 0f) continue
+                for (locationLines in 2 downTo 1) {
+                    val titleSpace = available - (locationLines * locationLineHeight + gapPx)
+                    if (titleSpace <= 0f) continue
+                    val fitTitleLines = floor(titleSpace / titleLineHeight).toInt()
+                    if (fitTitleLines >= effectiveMinTitleLines) {
+                        return ScheduleCardTextPlan(
+                            titleTextSizePx = titleSize,
+                            locationTextSizePx = locationSize,
+                            titleMaxLines = fitTitleLines.coerceAtMost(cappedMaxTitleLines),
+                            locationMaxLines = locationLines,
+                            showLocation = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    for (titleScale in titleScales) {
+        val titleSize = baseTitleTextSizePx * titleScale
+        val titleLineHeight = titleSize * lineHeightFactor
+        if (titleLineHeight <= 0f) continue
+        val fitTitleLines = floor(available / titleLineHeight).toInt()
+        if (fitTitleLines >= effectiveMinTitleLines) {
+            return ScheduleCardTextPlan(
+                titleTextSizePx = titleSize,
+                locationTextSizePx = baseLocationTextSizePx,
+                titleMaxLines = fitTitleLines.coerceAtMost(cappedMaxTitleLines),
+                locationMaxLines = 1,
+                showLocation = false
+            )
+        }
+    }
+
+    val smallestTitleSize = baseTitleTextSizePx * titleScales.last()
+    val smallestLineHeight = (smallestTitleSize * lineHeightFactor).coerceAtLeast(1f)
+    val fallbackLines = floor(available / smallestLineHeight).toInt().coerceAtLeast(1)
+    return ScheduleCardTextPlan(
+        titleTextSizePx = smallestTitleSize,
+        locationTextSizePx = baseLocationTextSizePx,
+        titleMaxLines = fallbackLines.coerceAtMost(cappedMaxTitleLines),
+        locationMaxLines = 1,
+        showLocation = false
+    )
+}
+
+/**
+ * 地点只能排在课名下方且留在卡片底边内；放不下就返回 null（隐藏地点），
+ * 不再像旧实现那样 `coerceAtMost` 把地点上移压住课名。
+ */
+internal fun placeScheduleCardLocationTop(
+    titleTopPx: Float,
+    titleHeightPx: Float,
+    locationHeightPx: Float,
+    cardBottomPx: Float,
+    bottomPaddingPx: Float = SCHEDULE_CARD_TEXT_BOTTOM_PADDING_PX,
+    gapPx: Float = SCHEDULE_CARD_TEXT_GAP_PX
+): Float? {
+    val desiredTop = titleTopPx + titleHeightPx + gapPx
+    val maxTop = cardBottomPx - bottomPaddingPx - locationHeightPx
+    return if (desiredTop <= maxTop) desiredTop else null
+}
 
 data class ImageExportResult(
     val ok: Boolean,
@@ -251,35 +357,54 @@ object ScheduleImageExporter {
                 } else {
                     course.name
                 }
+                val hasLocation = !cluster.hasConflict && course.location.isNotBlank()
+                val textPlan = planScheduleCardTextLayout(
+                    availableHeightPx = cardBottom - cursorY - SCHEDULE_CARD_TEXT_BOTTOM_PADDING_PX,
+                    baseTitleTextSizePx = if (dayCount == 5) 26f else 21f,
+                    baseLocationTextSizePx = if (dayCount == 5) 21f else 17f,
+                    hasLocation = hasLocation,
+                    maxTitleLines = if (cluster.hasConflict) 5 else 4
+                )
                 val nameTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = CARD_TEXT[cIdx]
-                    textSize = if (dayCount == 5) 26f else 21f
+                    textSize = textPlan.titleTextSizePx
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 }
                 val nameLayout = StaticLayout.Builder.obtain(displayTitle, 0, displayTitle.length, nameTp, innerW)
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setMaxLines(if (cluster.hasConflict) 5 else 4)
+                    .setMaxLines(textPlan.titleMaxLines)
+                    .setEllipsize(TextUtils.TruncateAt.END)
                     .build()
                 canvas.save()
+                canvas.clipRect(left, cursorY, cardRight, cardBottom)
                 canvas.translate(left + 9f, cursorY)
                 nameLayout.draw(canvas)
                 canvas.restore()
 
-                if (!cluster.hasConflict && course.location.isNotBlank()) {
+                if (hasLocation && textPlan.showLocation) {
                     val locTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = CARD_TEXT[cIdx]
                         alpha = 195
-                        textSize = if (dayCount == 5) 21f else 17f
+                        textSize = textPlan.locationTextSizePx
                     }
                     val locStr = course.location
                     val locLayout = StaticLayout.Builder.obtain(locStr, 0, locStr.length, locTp, innerW)
-                        .setMaxLines(2)
+                        .setMaxLines(textPlan.locationMaxLines)
+                        .setEllipsize(TextUtils.TruncateAt.END)
                         .build()
-                    val locY = (cursorY + nameLayout.height + 8f).coerceAtMost(cardBottom - locLayout.height - 8f)
-                    canvas.save()
-                    canvas.translate(left + 9f, locY)
-                    locLayout.draw(canvas)
-                    canvas.restore()
+                    val locY = placeScheduleCardLocationTop(
+                        titleTopPx = cursorY,
+                        titleHeightPx = nameLayout.height.toFloat(),
+                        locationHeightPx = locLayout.height.toFloat(),
+                        cardBottomPx = cardBottom
+                    )
+                    if (locY != null) {
+                        canvas.save()
+                        canvas.clipRect(left, cursorY, cardRight, cardBottom)
+                        canvas.translate(left + 9f, locY)
+                        locLayout.draw(canvas)
+                        canvas.restore()
+                    }
                 }
             }
 
@@ -315,9 +440,16 @@ object ScheduleImageExporter {
                 canvas.drawText(badgeText, left + 15f, cursorY + 18f, badgePaint)
                 cursorY += 29f
 
+                val textPlan = planScheduleCardTextLayout(
+                    availableHeightPx = bottom - cursorY - SCHEDULE_CARD_TEXT_BOTTOM_PADDING_PX,
+                    baseTitleTextSizePx = if (dayCount == 5) 25f else 20f,
+                    baseLocationTextSizePx = if (dayCount == 5) 20f else 16.5f,
+                    hasLocation = true,
+                    maxTitleLines = 3
+                )
                 val nameTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = 0xFF78350F.toInt()
-                    textSize = if (dayCount == 5) 25f else 20f
+                    textSize = textPlan.titleTextSizePx
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 }
                 val nameLayout = StaticLayout.Builder.obtain(
@@ -328,9 +460,11 @@ object ScheduleImageExporter {
                     innerW
                 )
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setMaxLines(3)
+                    .setMaxLines(textPlan.titleMaxLines)
+                    .setEllipsize(TextUtils.TruncateAt.END)
                     .build()
                 canvas.save()
+                canvas.clipRect(left, cursorY, right, bottom)
                 canvas.translate(left + 9f, cursorY)
                 nameLayout.draw(canvas)
                 canvas.restore()
@@ -342,16 +476,27 @@ object ScheduleImageExporter {
                 val locTp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = 0xFF78350F.toInt()
                     alpha = 215
-                    textSize = if (dayCount == 5) 20f else 16.5f
+                    textSize = textPlan.locationTextSizePx
                 }
                 val locLayout = StaticLayout.Builder.obtain(roomSeat, 0, roomSeat.length, locTp, innerW)
-                    .setMaxLines(2)
+                    .setMaxLines(textPlan.locationMaxLines)
+                    .setEllipsize(TextUtils.TruncateAt.END)
                     .build()
-                val locY = (cursorY + nameLayout.height + 6f).coerceAtMost(bottom - locLayout.height - 8f)
-                canvas.save()
-                canvas.translate(left + 9f, locY)
-                locLayout.draw(canvas)
-                canvas.restore()
+                if (textPlan.showLocation) {
+                    val locY = placeScheduleCardLocationTop(
+                        titleTopPx = cursorY,
+                        titleHeightPx = nameLayout.height.toFloat(),
+                        locationHeightPx = locLayout.height.toFloat(),
+                        cardBottomPx = bottom
+                    )
+                    if (locY != null) {
+                        canvas.save()
+                        canvas.clipRect(left, cursorY, right, bottom)
+                        canvas.translate(left + 9f, locY)
+                        locLayout.draw(canvas)
+                        canvas.restore()
+                    }
+                }
             }
         }
 

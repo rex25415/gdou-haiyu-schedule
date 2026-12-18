@@ -7,12 +7,16 @@ import androidx.core.content.FileProvider
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import java.io.File
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 object IcsExporter {
 
-    private val DT_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
+    private val UTC_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
+    private val SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai")
 
     fun exportToIcsAndShare(context: Context, snapshot: AppDataSnapshot): Boolean {
         val icsContent = buildIcsCalendarContent(snapshot)
@@ -44,23 +48,25 @@ object IcsExporter {
 
     /**
      * 生成遵循 RFC 5545 规范的纯净 .ics 日历文本，方便在无 Android Context 下做单测验证。
+     * 事件时间统一转为 UTC，避免依赖客户端解析 TZID；所有行按 75 UTF-8 octets 折行。
      */
     internal fun buildIcsCalendarContent(
         snapshot: AppDataSnapshot,
-        nowStamp: String = LocalDateTime.now().format(DT_FORMAT)
+        now: Instant = Instant.now()
     ): String {
         if (snapshot.courses.isEmpty()) return ""
         val startMonday = GdouTimeRules.parseLocalDate(snapshot.settings.semesterStartDate)
             .with(DayOfWeek.MONDAY)
         val campus = snapshot.settings.campus
         val alarmMins = snapshot.settings.reminderMinutesBefore.coerceIn(5, 60)
+        val nowStamp = UTC_FORMAT.format(now)
 
         val sb = StringBuilder()
         sb.append("BEGIN:VCALENDAR\r\n")
         sb.append("VERSION:2.0\r\n")
         sb.append("PRODID:-//HaiyuSchedule//OpenSource//CN\r\n")
         sb.append("CALSCALE:GREGORIAN\r\n")
-        sb.append("X-WR-CALNAME:海屿空间-${snapshot.settings.academicYearLabel}\r\n")
+        sb.append("X-WR-CALNAME:海屿空间-${escapeIcs(snapshot.settings.academicYearLabel)}\r\n")
         sb.append("X-WR-TIMEZONE:Asia/Shanghai\r\n")
 
         snapshot.courses.forEach { course ->
@@ -72,8 +78,14 @@ object IcsExporter {
                 val date = startMonday
                     .plusWeeks((week - 1).toLong())
                     .plusDays((course.dayOfWeek - 1).toLong())
-                val dtStart = LocalDateTime.of(date, startTime).format(DT_FORMAT)
-                val dtEnd = LocalDateTime.of(date, endTime).format(DT_FORMAT)
+                val dtStart = LocalDateTime.of(date, startTime)
+                    .atZone(SHANGHAI_ZONE)
+                    .withZoneSameInstant(ZoneOffset.UTC)
+                    .format(UTC_FORMAT)
+                val dtEnd = LocalDateTime.of(date, endTime)
+                    .atZone(SHANGHAI_ZONE)
+                    .withZoneSameInstant(ZoneOffset.UTC)
+                    .format(UTC_FORMAT)
                 val descParts = buildList {
                     if (course.teacher.isNotBlank()) add("教师：${course.teacher}")
                     add("节次：第${course.startSection}-${course.endSection}节")
@@ -83,10 +95,10 @@ object IcsExporter {
                     if (course.note.isNotBlank()) add("备注：${course.note}")
                 }
                 sb.append("BEGIN:VEVENT\r\n")
-                sb.append("UID:${course.id}-w${week}@haiyu-schedule.local\r\n")
+                sb.append("UID:${escapeIcs("${course.id}-w${week}@haiyu-schedule.local")}\r\n")
                 sb.append("DTSTAMP:${nowStamp}\r\n")
-                sb.append("DTSTART;TZID=Asia/Shanghai:${dtStart}\r\n")
-                sb.append("DTEND;TZID=Asia/Shanghai:${dtEnd}\r\n")
+                sb.append("DTSTART:${dtStart}\r\n")
+                sb.append("DTEND:${dtEnd}\r\n")
                 sb.append("SUMMARY:${escapeIcs(course.name)}\r\n")
                 if (course.location.isNotBlank()) {
                     sb.append("LOCATION:${escapeIcs(course.location)}\r\n")
@@ -101,14 +113,63 @@ object IcsExporter {
             }
         }
         sb.append("END:VCALENDAR\r\n")
-        return sb.toString()
+        return foldIcsContent(sb.toString())
     }
 
     private fun escapeIcs(text: String): String {
         return text
             .replace("\\", "\\\\")
+            .replace("\r\n", "\\n")
+            .replace("\r", "\\n")
+            .replace("\n", "\\n")
             .replace(",", "\\,")
             .replace(";", "\\;")
-            .replace("\n", "\\n")
     }
+}
+
+internal const val ICS_FOLD_OCTETS = 75
+
+/**
+ * RFC 5545 3.1 折行：每行不超过 75 个 UTF-8 八位组（不含 CRLF），
+ * 续行以一个空格开头，并且只在完整 Unicode 码点边界切分。
+ */
+internal fun foldIcsLine(line: String, maxOctets: Int = ICS_FOLD_OCTETS): String {
+    require(maxOctets >= 6) { "maxOctets 必须至少容纳续行空格与一个 4 字节字符" }
+    if (line.isEmpty()) return ""
+
+    val result = StringBuilder()
+    val physical = StringBuilder()
+    var physicalOctets = 0
+    var firstPhysicalLine = true
+    var index = 0
+
+    fun flushPhysicalLine() {
+        if (!firstPhysicalLine) result.append(' ')
+        result.append(physical).append("\r\n")
+        physical.clear()
+        physicalOctets = 0
+        firstPhysicalLine = false
+    }
+
+    while (index < line.length) {
+        val codePoint = line.codePointAt(index)
+        val charCount = Character.charCount(codePoint)
+        val chunk = line.substring(index, index + charCount)
+        val octets = chunk.toByteArray(Charsets.UTF_8).size
+        val capacity = if (firstPhysicalLine) maxOctets else maxOctets - 1
+        if (physicalOctets > 0 && physicalOctets + octets > capacity) {
+            flushPhysicalLine()
+        }
+        physical.append(chunk)
+        physicalOctets += octets
+        index += charCount
+    }
+    if (!firstPhysicalLine) result.append(' ')
+    result.append(physical)
+    return result.toString()
+}
+
+private fun foldIcsContent(content: String): String {
+    val withoutTrailingCrlf = content.removeSuffix("\r\n")
+    return withoutTrailingCrlf.split("\r\n").joinToString("\r\n") { foldIcsLine(it) } + "\r\n"
 }

@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.BuildConfig
 import io.github.rex25415.haiyu.schedule.update.ApkDownloadProgress
 import io.github.rex25415.haiyu.schedule.update.ApkDownloadResult
+import io.github.rex25415.haiyu.schedule.update.ApkInstallerLaunchResult
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import kotlinx.coroutines.CancellationException
@@ -69,6 +70,7 @@ fun AppUpdateDialog(
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
     fun triggerInstall(file: File) {
+        errorMsg = null
         if (!AppUpdateManager.canInstallPackages(context)) {
             needsInstallPermHint = true
             val opened = AppUpdateManager.openInstallPermissionSettings(context)
@@ -79,14 +81,14 @@ fun AppUpdateDialog(
             return
         }
         needsInstallPermHint = false
-        val launched = try {
+        val launchResult = try {
             AppUpdateManager.launchApkInstaller(context, file)
         } catch (e: Exception) {
-            errorMsg = "调起系统安装器失败：${e.localizedMessage ?: "未知错误"}"
-            false
+            ApkInstallerLaunchResult.Rejected("调起系统安装器失败：${e.localizedMessage ?: "未知错误"}")
         }
-        if (!launched && errorMsg == null) {
-            errorMsg = "无法调起系统安装器，请点击下方「浏览器下载」手动安装"
+        when (launchResult) {
+            ApkInstallerLaunchResult.Started -> Unit
+            is ApkInstallerLaunchResult.Rejected -> errorMsg = launchResult.message
         }
     }
 
