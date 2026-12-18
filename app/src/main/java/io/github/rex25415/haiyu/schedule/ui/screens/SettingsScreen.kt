@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -127,6 +128,7 @@ fun SettingsScreen(
     onPickWallpaperUri: (Uri) -> Unit,
     onClearWallpaper: () -> Unit,
     onToggleReminder: (Boolean) -> Unit,
+    onToggleDailyBriefing: (Boolean) -> Unit = {},
     onTestNotification: () -> Unit,
     onRefreshWidget: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onExportWeekImage: () -> Unit = {},
@@ -147,10 +149,14 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val signatureInfo = remember { AppSignatureVerifier.verifyCurrentApp(context) }
     var exactAlarmGranted by remember { mutableStateOf(ClassReminderScheduler.canScheduleExactAlarms(context)) }
+    var notificationsEnabled by remember {
+        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 exactAlarmGranted = ClassReminderScheduler.canScheduleExactAlarms(context)
+                notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -529,12 +535,12 @@ fun SettingsScreen(
                     if (!settings.reminderEnabled) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "提示：上方开关开启后，将按所选提前 ${settings.reminderMinutesBefore} 分钟准点推送提醒",
+                            text = "提示：开启上课与考试前自动提醒后，将按所选提前 ${settings.reminderMinutesBefore} 分钟准点推送提醒",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (settings.reminderEnabled && !exactAlarmGranted) {
+                    if ((settings.reminderEnabled || settings.dailyBriefingEnabled) && !exactAlarmGranted) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
@@ -556,7 +562,7 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
-                                        text = "Android 12+ 默认会延迟省电闹钟，开启后可按错峰时间准点提醒。",
+                                        text = "Android 12+ 默认会延迟省电闹钟，开启后可按 07:00 / 错峰时间准点提醒。",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                     )
@@ -569,6 +575,21 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SettingSwitchRow(
+                        title = "每日课程简报（07:00）",
+                        subtitle = "每天 07:00 推送今日课程、考试与 DDL 摘要，默认关闭；关闭不影响上课、考试与 DDL 提醒",
+                        checked = settings.dailyBriefingEnabled,
+                        onCheckedChange = onToggleDailyBriefing
+                    )
+                    if (settings.dailyBriefingEnabled && !notificationsEnabled) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "系统通知权限未开启，每日课程简报目前不会显示；请到系统设置允许「海屿空间」发送通知后重试。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
