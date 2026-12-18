@@ -251,7 +251,9 @@ data class AppSettings(
     /** 成绩隐私遮罩：开启后进入学业页先隐藏成绩/GPA，点击「本次显示」才展示 */
     val privacyShieldGrades: Boolean = false,
     /** 最近一次成功落库课表/成绩的同步时刻（毫秒）；0 表示旧数据尚未记录 */
-    val lastSyncEpochMs: Long = 0L
+    val lastSyncEpochMs: Long = 0L,
+    /** 每日 07:00 的今日课程简报通知（默认关闭，需用户显式开启） */
+    val dailyBriefingEnabled: Boolean = false
 )
 
 @Serializable
@@ -267,7 +269,30 @@ data class AppDataSnapshot(
      * 「调课动态」历史：每次成功同步后检测到的真实课表/考试变更，按 epochMs 倒序、最新在前。
      * 旧版本备份/JSON 没有该字段时按空列表解析；由 SyncChangeHistory 的纯函数裁剪，最多保留最近 30 次事件 / 200 条明细。
      */
-    val syncEvents: List<SyncHistoryEvent> = emptyList()
+    val syncEvents: List<SyncHistoryEvent> = emptyList(),
+    /** 历史学期课表档案（切学期同步前自动留存），只读展示；旧 JSON/备份缺省为空 */
+    val archivedTimetables: List<ArchivedTimetable> = emptyList()
+)
+
+/**
+ * 一个历史学期的只读课表快照，在切换学期同步覆盖旧课表前自动留存。
+ * 课程已包含调休/单周调课的 effective 结果；另保留原始周次移动供追溯。
+ */
+@Serializable
+data class ArchivedTimetable(
+    val id: String = "",
+    val yearCode: String = "",
+    val semesterCode: String = "",
+    val academicYearLabel: String = "",
+    val savedAtMs: Long = 0L,
+    val lastSyncTime: String = "",
+    val semesterStartDate: String = "",
+    val totalWeeks: Int = 20,
+    val campus: GdouCampus = GdouCampus.HUGUANG,
+    val courses: List<CourseItem> = emptyList(),
+    val practiceCourses: List<PracticeCourseItem> = emptyList(),
+    val exams: List<ExamItem> = emptyList(),
+    val courseWeekMoves: List<CourseWeekMove> = emptyList()
 )
 
 /**
