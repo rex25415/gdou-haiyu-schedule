@@ -136,6 +136,11 @@ fun HaiyuApp(
     val tabSaveableStateHolder = rememberSaveableStateHolder()
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
+    // 每次重新进入「学业」Tab 都自增，供 AcademicScreen 复位“本次显示”状态（连快速切回也不漏）。
+    var academicVisitNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(currentTab) {
+        if (currentTab == 2) academicVisitNonce++
+    }
     var isJwLoggedIn by remember { mutableStateOf(false) }
     var isJwSyncing by remember { mutableStateOf(false) }
     val syncRequestGate = remember { UiRequestGate() }
@@ -831,6 +836,7 @@ fun HaiyuApp(
                             2 -> AcademicScreen(
                                 snapshot = snapshot,
                                 isDark = isDark,
+                                visitNonce = academicVisitNonce,
                                 requestedSubTab = academicRequestedSubTab,
                                 subTabRequestNonce = academicSubTabNonce,
                                 lastGradeSkipReason = lastGradeSkipReason,

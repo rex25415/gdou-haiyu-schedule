@@ -64,6 +64,7 @@ import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
+import io.github.rex25415.haiyu.schedule.ui.components.gradesTabTitle
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -74,6 +75,7 @@ import java.time.temporal.ChronoUnit
 fun AcademicScreen(
     snapshot: AppDataSnapshot,
     isDark: Boolean = false,
+    visitNonce: Int = 0,
     requestedSubTab: Int = -1,
     subTabRequestNonce: Int = 0,
     lastGradeSkipReason: String? = null,
@@ -110,6 +112,20 @@ fun AcademicScreen(
             tabIndex = requestedSubTab
         }
     }
+    val privacyShieldEnabled = snapshot.settings.privacyShieldGrades
+    // 「本次显示」只对本次成绩页访问有效：切子 Tab、离开整个学业页（页面被移出组合）或进程重建都会恢复隐藏。
+    var gradesRevealedForVisit by remember { mutableStateOf(false) }
+    // 每次重新进入学业 Tab 都复位；即使 Crossfade 尚未销毁旧组合（快速切回）也不会沿用上次的显示状态。
+    LaunchedEffect(visitNonce) {
+        gradesRevealedForVisit = false
+    }
+    LaunchedEffect(tabIndex) {
+        if (tabIndex != 1) gradesRevealedForVisit = false
+    }
+    // 设置里重新打开遮罩时立即生效；关闭遮罩则直接恢复正常展示，不需要额外操作。
+    LaunchedEffect(privacyShieldEnabled) {
+        if (privacyShieldEnabled) gradesRevealedForVisit = false
+    }
 
     // Auto-refresh local date/time on ON_RESUME and every minute so exam & DDL countdowns tick over midnight automatically!
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -118,6 +134,10 @@ fun AcademicScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 nowDateTime = LocalDateTime.now()
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                // 切到后台/锁屏再回来也重新隐藏，避免公共场合把成绩留在最近任务预览里。
+                gradesRevealedForVisit = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -209,7 +229,11 @@ fun AcademicScreen(
                     HaiyuSoftSegmentedTabRow(
                         options = listOf(
                             if (pendingTaskCount > 0) "作业($pendingTaskCount)" else "作业 DDL",
-                            "成绩(${snapshot.grades.size})",
+                            gradesTabTitle(
+                                privacyShieldEnabled = privacyShieldEnabled,
+                                gradesRevealed = gradesRevealedForVisit,
+                                gradeCount = snapshot.grades.size
+                            ),
                             "考试(${snapshot.exams.size})"
                         ),
                         selectedIndex = tabIndex,
@@ -250,7 +274,11 @@ fun AcademicScreen(
                     onJumpToSync = onJumpToSync,
                     onUpdateGrade = onUpdateGrade,
                     onUpdateCreditTargets = onUpdateCreditTargets,
-                    onDeleteGrade = onDeleteGrade
+                    onDeleteGrade = onDeleteGrade,
+                    privacyShieldEnabled = privacyShieldEnabled,
+                    gradesRevealed = gradesRevealedForVisit,
+                    onRevealGrades = { gradesRevealedForVisit = true },
+                    onHideGrades = { gradesRevealedForVisit = false }
                 )
 
                 else -> io.github.rex25415.haiyu.schedule.ui.components.AcademicExamsPane(
