@@ -161,22 +161,13 @@ class GdouSyncScriptTest {
     }
 
     @Test
-    fun syncScripts_includeDomAwareLoginCheck() {
-        val termScript = GdouSyncScript.buildFetchTermOptionsScript()
-        val syncScript = GdouSyncScript.buildSyncScript(
-            mode = "all",
-            academicYear = "2026",
-            semesterCode = "3",
-            termLabel = "2026-2027-1"
-        )
-        assertTrue(termScript.contains("hasLoggedInPortalDom"))
-        assertTrue(termScript.contains("login_tickit"))
-        assertTrue(syncScript.contains("hasLoggedInPortalDom"))
+    fun domPortalProbeScriptContainsLoggedInMarker() {
+        assertTrue(GdouSyncScript.DOM_PORTAL_PROBE_SCRIPT.contains("hasLoggedInPortalDom"))
         assertTrue(GdouSyncScript.DOM_PORTAL_PROBE_SCRIPT.contains("LOGGED_IN"))
     }
 
     @Test
-    fun urlClassifiersAndEmptyClassroomScriptsHandleAllPortalVariants() {
+    fun urlClassifiersHandleAllPortalVariants() {
         assertTrue(GdouSyncScript.isMfaUrl("https://authserver.gdou.edu.cn/authserver/reauthCheck.html"))
         assertTrue(GdouSyncScript.isMfaUrl("https://authserver.gdou.edu.cn/authserver/reauthLoginView.html"))
         assertFalse(GdouSyncScript.isMfaUrl("https://jw.gdou.edu.cn/xtgl/index_initMenu.html"))
@@ -184,47 +175,38 @@ class GdouSyncScriptTest {
         assertTrue(GdouSyncScript.isUrlOnPortalLoginPath("https://wfw.gdou.edu.cn/https/foo/xtgl/login_slogin.html"))
         assertTrue(GdouSyncScript.isUrlOnPortalLoginPath("https://jw.gdou.edu.cn/xtgl/login_tickitLogin.html"))
         assertFalse(GdouSyncScript.isUrlOnPortalLoginPath("https://jw.gdou.edu.cn/kbcx/xskbcx_cxXskbcxIndex.html"))
-
-        val roomQueryJs = GdouSyncScript.buildQueryEmptyClassroomsScript(
-            campusKeyword = "海滨",
-            weekNumber = 13,
-            dayOfWeek = 3,
-            startSection = 3,
-            endSection = 4,
-            buildingKeyword = "教学楼"
-        )
-        assertTrue(roomQueryJs.contains("resolveEmptyRoomQueryContext"))
-        assertTrue(roomQueryJs.contains("__haiyuRoomQuerySeq"))
-        assertTrue(roomQueryJs.contains("ensureWfwJwSessionIfNeeded"))
-        assertTrue(roomQueryJs.contains("zcdMask"))
-        assertTrue(roomQueryJs.contains("fetchPaginatedJwItems"))
-        assertTrue(roomQueryJs.contains("第二实验综合楼|轮机实验楼|水产科技楼|海科楼一"))
-        assertFalse(roomQueryJs.contains("\$COMMON"))
     }
 
     @Test
-    fun upgradedSyncAndDomScriptsContainPaginationRetakeAndMenuIsolationGuards() {
-        val syncJs = GdouSyncScript.buildSyncScript(
-            mode = "all",
-            academicYear = "2026",
-            semesterCode = "16",
-            termLabel = "2026-2027 第三学期"
+    fun scrapeCurrentPageDomScriptCarriesBridgeTokenOnEveryCallback() {
+        val token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val domJs = GdouSyncScript.buildScrapeCurrentPageDomScript(token)
+        assertTrue(domJs.contains("const HAIYU_BRIDGE_TOKEN = \"$token\";"))
+        val bridgeCalls = Regex("""HaiyuBridge\.(on[A-Za-z]+)\(([^\n]*)""").findAll(domJs).toList()
+        assertTrue(bridgeCalls.isNotEmpty())
+        assertTrue(
+            "Every HaiyuBridge call must pass the per-page token first, got: " +
+                bridgeCalls.joinToString { it.value },
+            bridgeCalls.all { it.groupValues[2].trimStart().startsWith("HAIYU_BRIDGE_TOKEN,") }
         )
-        assertTrue(syncJs.contains("fetchPaginatedJwItems"))
-        assertTrue(syncJs.contains("classifyNonJsonHtml"))
-        assertTrue(syncJs.contains("levelExamEps"))
-        assertTrue(syncJs.contains("resolveGradeExamNature"))
-        assertTrue(syncJs.contains("resolveSemesterLabel"))
-        assertTrue(syncJs.contains("offset < 6"))
-        assertTrue(syncJs.contains("normalizeCourseRemark(raw.xkbz)"))
-        assertTrue(syncJs.contains("maxWeekNo"))
-        assertFalse(syncJs.contains("\$COMMON"))
-
-        val domJs = GdouSyncScript.buildScrapeCurrentPageDomScript()
+        assertTrue(domJs.contains("hasLoggedInPortalDom"))
         assertTrue(domJs.contains("scrapeLevelExamsFromCurrentDom"))
         assertTrue(domJs.contains("scrapeGradesFromCurrentDom"))
         assertTrue(domJs.contains("scrapeExamsFromCurrentDom"))
         assertFalse(domJs.contains("\$COMMON"))
+        // token 不放到 window / DOM，只存在于主框架 evaluateJavascript 脚本作用域内
+        assertFalse(domJs.contains("window.HAIYU_BRIDGE_TOKEN"))
+        assertFalse(domJs.contains("window.__haiyu"))
+    }
+
+    @Test
+    fun scrapeCurrentPageDomScriptEscapesTokenBeforeJsInterpolation() {
+        val hostileToken = "t\";HaiyuBridge.onSyncError('x');//"
+        val domJs = GdouSyncScript.buildScrapeCurrentPageDomScript(hostileToken)
+        assertTrue(
+            domJs.contains("const HAIYU_BRIDGE_TOKEN = \"t\\\";HaiyuBridge.onSyncError('x');//\";")
+        )
+        assertFalse(domJs.contains("const HAIYU_BRIDGE_TOKEN = \"t\";HaiyuBridge.onSyncError"))
     }
 
     @Test
@@ -304,24 +286,7 @@ class GdouSyncScriptTest {
     }
 
     @Test
-    fun quickRefreshScriptDistinguishesNetworkErrorsFromAuthExpiryAndInteractiveUrls() {
-        val quickJs = GdouSyncScript.buildQuickRefreshCoursesScript(
-            academicYear = "2026",
-            semesterCode = "3",
-            termLabel = "2026-2027 第一学期"
-        )
-        assertTrue(quickJs.contains("courseResult.authExpired === true"))
-        assertTrue(quickJs.contains("isAuthExpiredStatus"))
-        assertTrue(quickJs.contains("901"))
-        assertTrue(quickJs.contains("redirect: \"manual\""))
-        assertTrue(quickJs.contains("fetchWithTimeout"))
-        assertTrue(quickJs.contains("isAuthExpiredHtml"))
-        assertTrue(quickJs.contains("isAuthRedirectUrl"))
-        assertTrue(quickJs.contains("networkError: true"))
-        // Must NEVER turn status=0 network failures into fake HTTP 500
-        assertFalse(quickJs.contains("res.status || 500"))
-        assertFalse(quickJs.contains("\$COMMON"))
-
+    fun interactiveLoginAndBareEntryUrlClassification() {
         assertTrue(GdouSyncScript.mightBeInteractiveLoginUrl("https://authserver.gdou.edu.cn/authserver/login?service=https%3A%2F%2Fjw.gdou.edu.cn%2Fsso%2Fjziotlogin"))
         assertTrue(GdouSyncScript.mightBeInteractiveLoginUrl("https://webvpn.gdou.edu.cn/login"))
         assertTrue(GdouSyncScript.mightBeInteractiveLoginUrl("https://jw.gdou.edu.cn/xtgl/login_slogin.html"))
@@ -351,29 +316,8 @@ class GdouSyncScriptTest {
     }
 
     @Test
-    fun webVpnOffCampusGuardsAvoidFalseExpiryAndPrototypeBugs() {
-        val quickJs = GdouSyncScript.buildQuickRefreshCoursesScript("2026", "3", "2026-2027 第一学期")
-        val gradesJs = GdouSyncScript.buildSyncScript("grades", "2026", "3", "2026-2027 第一学期")
-        val roomJs = GdouSyncScript.buildQueryEmptyClassroomsScript("海滨", 13, 3, 5, 6, "")
-
-        // 1. WebVPN fetchJwTextWithFallback must never append naked root paths (which always 302 -> /login)
-        val webvpnBranch = Regex("""else if \(host\.includes\("webvpn\.gdou\.edu\.cn"\)\)\s*\{([^}]*)\}""")
-            .find(gradesJs)
-            ?.groupValues
-            ?.getOrNull(1)
-            .orEmpty()
-        assertTrue(webvpnBranch.contains(GdouSyncScript.WEBVPN_JW_HEX))
-        assertFalse(webvpnBranch.contains("const naked"))
-
-        // 2. isAuthExpiredHtml must detect WebVPN login gate HTML & guard non-JSON fetches too
-        assertTrue(quickJs.contains("wengine-vpn"))
-        assertTrue(quickJs.contains("cas_login"))
-        assertTrue(quickJs.contains("!isAuthExpiredHtml(txt) && !trimmed.includes(\"loginFromId\")"))
-
-        // 3. Empty classroom helper must stay free of Array.prototype.find for Zhengfang Prototype.js pages
-        assertFalse(roomJs.contains(".find("))
-
-        // 4. WebVPN denied page (/wengine-vpn/denied) must never look logged in and must end background SSO wait cleanly
+    fun webVpnDeniedPageIsNeverTreatedAsLoggedIn() {
+        // WebVPN denied page (/wengine-vpn/denied) must never look logged in
         val deniedUrl = "https://webvpn.gdou.edu.cn/wengine-vpn/denied"
         assertFalse(
             GdouSyncScript.resolveJwLoginState(
@@ -384,15 +328,10 @@ class GdouSyncScriptTest {
             )
         )
         assertTrue(GdouSyncScript.mightBeInteractiveLoginUrl(deniedUrl))
-        assertTrue(quickJs.contains("访问被拒绝"))
     }
 
     @Test
-    fun syncAuditFixesPreventHttpErrorFalseLoginDoublePrefixAndPrototypeBugs() {
-        val termJs = GdouSyncScript.buildFetchTermOptionsScript()
-        val syncJs = GdouSyncScript.buildSyncScript("all", "2026", "3", "2026-2027 第一学期")
-        val quickJs = GdouSyncScript.buildQuickRefreshCoursesScript("2026", "3", "2026-2027 第一学期")
-
+    fun gatewayErrorTitlesNeverImpersonateLoggedInAndPortalClassifiersWork() {
         // 1. 502/503/504 gateway error titles must NEVER impersonate logged-in JW state
         val webvpnJwHome = "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/xtgl/index_initMenu.html"
         assertFalse(GdouSyncScript.resolveJwLoginState(webvpnJwHome, "502 Bad Gateway", null, true))
@@ -400,18 +339,7 @@ class GdouSyncScriptTest {
         assertFalse(GdouSyncScript.resolveJwLoginState(webvpnJwHome, "504 Gateway Time-out", null, true))
         assertFalse(GdouSyncScript.resolveJwLoginState(webvpnJwHome, "访问出错", null, true))
 
-        // 2. Proxy prefix stripping, weekday/punctuation parsing, and no Prototype-unsafe .findIndex(
-        assertTrue(syncJs.contains("stripProxyPrefix"))
-        assertTrue(syncJs.contains("isStrongAuthExpiredHtml"))
-        assertTrue(syncJs.contains("scheduleDataEps"))
-        assertTrue(syncJs.contains("parseDayOfWeek"))
-        assertTrue(syncJs.contains("okModules === 0"))
-        assertTrue(quickJs.contains("cache = \"no-store\""))
-        assertFalse(termJs.contains(".findIndex("))
-        assertFalse(syncJs.contains(".findIndex("))
-        assertFalse(quickJs.contains(".find("))
-
-        // 3. Authenticated WebVPN portal root URL classifier (auto-skip portal list straight to JW)
+        // 2. Authenticated WebVPN portal root URL classifier (auto-skip portal list straight to JW)
         assertTrue(GdouSyncScript.isAuthenticatedWebVpnPortalUrl("https://webvpn.gdou.edu.cn/"))
         assertTrue(GdouSyncScript.isAuthenticatedWebVpnPortalUrl("https://webvpn.gdou.edu.cn/?cas_login=true"))
         assertTrue(GdouSyncScript.isAuthenticatedWebVpnPortalUrl("https://webvpn.gdou.edu.cn/portal/#/index"))
@@ -426,12 +354,7 @@ class GdouSyncScriptTest {
         )
         assertFalse(GdouSyncScript.isAuthenticatedWebVpnPortalUrl(GdouSyncScript.URL_WEBVPN_JW_ENTRY))
 
-        // 4. WebVPN-injected <head> scripts must NEVER trigger false auth-expiry on valid Zhengfang HTML
-        assertTrue(termJs.contains("extractHtmlParts"))
-        assertTrue(termJs.contains("hasJwModuleDom"))
-        assertTrue(syncJs.contains("extractHtmlParts"))
-
-        // 5. Fast off-campus WebVPN /login -> ?cas_login=true skip & concurrent full sync optimizations
+        // 3. Fast off-campus WebVPN /login -> ?cas_login=true skip
         assertTrue(
             GdouSyncScript.shouldFastRedirectWebVpnLoginToCas(
                 url = "https://webvpn.gdou.edu.cn/login",
@@ -468,10 +391,8 @@ class GdouSyncScriptTest {
                 hasAutoTriggeredCas = true
             )
         )
-        assertTrue(syncJs.contains("confirmedZeroTotal"))
-        assertTrue(syncJs.contains("document.body.textContent"))
 
-        // 6. Direct CAS post-login personal portal fallback classifier
+        // 4. Direct CAS post-login personal portal fallback classifier
         assertTrue(GdouSyncScript.isAuthenticatedCasFallbackUrl("https://authserver.gdou.edu.cn/authserver/index.do"))
         assertTrue(GdouSyncScript.isAuthenticatedCasFallbackUrl("https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_AUTH_HEX}/authserver/index.do"))
         assertTrue(GdouSyncScript.isAuthenticatedCasFallbackUrl("https://i.gdou.edu.cn/index.html#/"))

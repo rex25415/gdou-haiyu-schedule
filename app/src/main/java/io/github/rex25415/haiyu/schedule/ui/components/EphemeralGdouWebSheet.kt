@@ -89,9 +89,12 @@ import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncCallback
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
-import io.github.rex25415.haiyu.schedule.sync.TermOptionsPayload
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+
+private const val HAIYU_BRIDGE_JS_NAME = "HaiyuBridge"
+private const val RETRY_ON_CONNECTION_RESET_DELAY_MS = 260L
 
 enum class WebSheetMode {
     /** 极速一次性认证沙盒：拦截 3.7MB 无用装饰背景图，拿到门票 Cookie 瞬间销毁 WebView 交由原生引擎接管！ */
@@ -110,6 +113,65 @@ data class WebSheetRequest(
     val holdOnWebVpnLogin: Boolean = false,
     val preferLegacyWfw: Boolean = false
 )
+
+/**
+ * 单槽位主线程延迟任务控制器（用于断连后的一次性自动重试）。
+ *
+ * - 同一时间只保留最后一个任务：再次 [schedule] 会先取消旧任务，避免多次重试/切换请求后旧任务串台；
+ * - [dispose] 后永久失效并取消尚未执行的任务，确保 WebView.destroy() 之后不会再有 loadUrl；
+ * - 旧任务的 Runnable 即使已被排队或被执行，也会因“不再是最新 pending”而被直接丢弃。
+ *
+ * schedule/cancel/dispose 均设计为在主线程调用（与 Handler 的线程模型一致），内部仍加锁以防御性支持测试。
+ */
+internal class PendingDelayedTask(
+    private val scheduleOnMain: (Runnable, Long) -> Unit,
+    private val cancelOnMain: (Runnable) -> Unit
+) {
+    private val lock = Any()
+    private var pending: Runnable? = null
+    private var disposed = false
+
+    /** 登记一个延迟任务；若控制器已销毁则返回 false 且不排队。 */
+    fun schedule(delayMs: Long, action: () -> Unit): Boolean {
+        synchronized(lock) {
+            if (disposed) return false
+            pending?.let { old ->
+                pending = null
+                cancelOnMain(old)
+            }
+            lateinit var task: Runnable
+            task = Runnable {
+                synchronized(lock) {
+                    if (disposed || pending !== task) return@Runnable
+                    pending = null
+                }
+                action()
+            }
+            pending = task
+            scheduleOnMain(task, delayMs)
+            return true
+        }
+    }
+
+    /** 取消当前待执行任务（如果没有则无操作），之后仍可继续 [schedule]。 */
+    fun cancel() {
+        synchronized(lock) {
+            val task = pending ?: return
+            pending = null
+            cancelOnMain(task)
+        }
+    }
+
+    /** 永久销毁控制器：取消待执行任务，之后的 [schedule] 一律拒绝。 */
+    fun dispose() {
+        synchronized(lock) {
+            disposed = true
+            val task = pending ?: return
+            pending = null
+            cancelOnMain(task)
+        }
+    }
+}
 
 /**
  * 按需创建的轻量一次性认证 / 教务原网页浮层：
@@ -158,12 +220,18 @@ fun EphemeralGdouWebSheet(
     var jsAlertDialog by remember { mutableStateOf<Pair<String, JsResult>?>(null) }
     var jsConfirmDialog by remember { mutableStateOf<Pair<String, JsResult>?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var pendingTask by remember { mutableStateOf<Runnable?>(null) }
+    val sheetAlive = remember(request) { AtomicBoolean(true) }
+    val retryTask = remember(request) {
+        PendingDelayedTask(
+            scheduleOnMain = { task, delayMs -> mainHandler.postDelayed(task, delayMs) },
+            cancelOnMain = { task -> mainHandler.removeCallbacks(task) }
+        )
+    }
+    val bridgeRef = remember(request) { AtomicReference<GdouJsBridge?>(null) }
     val trustedUrlRef = remember(request) { AtomicReference(request.startUrl) }
 
     fun cancelPendingTask() {
-        pendingTask?.let { mainHandler.removeCallbacks(it) }
-        pendingTask = null
+        retryTask.cancel()
     }
 
     fun suppressWebVpnFloat(wv: WebView?, targetUrl: String?) {
@@ -244,6 +312,7 @@ fun EphemeralGdouWebSheet(
         authHandoffDispatched = true
         cancelPendingTask()
         mainHandler.post {
+            if (!sheetAlive.get()) return@post
             try { wv?.stopLoading() } catch (_: Throwable) {}
             Thread {
                 try { CookieManager.getInstance().flush() } catch (_: Throwable) {}
@@ -277,6 +346,7 @@ fun EphemeralGdouWebSheet(
                 hasForwardedIntoVpnJw = true
                 pendingWeComTab = false
                 mainHandler.post {
+                    if (!sheetAlive.get() || webViewRef !== wv) return@post
                     try {
                         if (desktopMode) {
                             desktopMode = false
@@ -315,31 +385,23 @@ fun EphemeralGdouWebSheet(
             )
     }
 
-    val scrapeBridgeCallback = remember {
+    val scrapeBridgeCallback = remember(request) {
         object : GdouSyncCallback {
-            override fun onProgress(message: String) {}
-            override fun onTermOptionsLoaded(options: TermOptionsPayload) {}
-            override fun onCoursesSynced(
-                courses: List<io.github.rex25415.haiyu.schedule.model.CourseItem>,
-                startDate: String?,
-                totalWeeks: Int,
-                termLabel: String,
-                yearCode: String,
-                semesterCode: String,
-                detectedCampusId: String,
-                practiceCourses: List<io.github.rex25415.haiyu.schedule.model.PracticeCourseItem>
-            ) {}
             override fun onGradesSynced(grades: List<GradeItem>, levelExams: List<LevelExamItem>) {
-                mainHandler.post { onDomGradesScraped(grades, levelExams) }
+                if (!sheetAlive.get()) return
+                mainHandler.post { if (sheetAlive.get()) onDomGradesScraped(grades, levelExams) }
             }
             override fun onExamsSynced(exams: List<ExamItem>) {
-                mainHandler.post { onDomExamsScraped(exams) }
+                if (!sheetAlive.get()) return
+                mainHandler.post { if (sheetAlive.get()) onDomExamsScraped(exams) }
             }
             override fun onComplete(summary: String) {
-                mainHandler.post { onShowMessage(summary) }
+                if (!sheetAlive.get()) return
+                mainHandler.post { if (sheetAlive.get()) onShowMessage(summary) }
             }
             override fun onError(errorMessage: String) {
-                mainHandler.post { onShowMessage(errorMessage) }
+                if (!sheetAlive.get()) return
+                mainHandler.post { if (sheetAlive.get()) onShowMessage(errorMessage) }
             }
         }
     }
@@ -347,13 +409,15 @@ fun EphemeralGdouWebSheet(
     // Properly destroy WebView on sheet close so zero Chromium renderer / RAM lingers!
     DisposableEffect(request) {
         onDispose {
-            cancelPendingTask()
+            sheetAlive.set(false)
+            retryTask.dispose()
+            bridgeRef.getAndSet(null)?.revoke()
             val wv = webViewRef
             webViewRef = null
             if (wv != null) {
                 try {
                     wv.stopLoading()
-                    wv.removeJavascriptInterface("HaiyuBridge")
+                    wv.removeJavascriptInterface(HAIYU_BRIDGE_JS_NAME)
                     wv.loadUrl("about:blank")
                     wv.clearHistory()
                     wv.removeAllViews()
@@ -634,13 +698,12 @@ fun EphemeralGdouWebSheet(
                             }
 
                             if (request.mode == WebSheetMode.FULL_BROWSER) {
-                                addJavascriptInterface(
-                                    GdouJsBridge(
-                                        callback = scrapeBridgeCallback,
-                                        currentUrlProvider = { trustedUrlRef.get() }
-                                    ),
-                                    "HaiyuBridge"
+                                val bridge = GdouJsBridge(
+                                    callback = scrapeBridgeCallback,
+                                    currentUrlProvider = { trustedUrlRef.get() }
                                 )
+                                bridgeRef.set(bridge)
+                                addJavascriptInterface(bridge, HAIYU_BRIDGE_JS_NAME)
                             }
 
                             webChromeClient = object : WebChromeClient() {
@@ -704,6 +767,7 @@ fun EphemeralGdouWebSheet(
                                             ensureWfwProxyCookiesInWebView()
                                             val rewritten = "https://wfw.gdou.edu.cn" + u.substring("https://jw.gdou.edu.cn".length)
                                             mainHandler.post {
+                                                if (!sheetAlive.get()) return@post
                                                 currentUrl = rewritten
                                                 trustedUrlRef.set(rewritten)
                                                 view?.loadUrl(rewritten)
@@ -722,6 +786,7 @@ fun EphemeralGdouWebSheet(
                                         ) {
                                             hasAutoTriggeredCas = true
                                             mainHandler.post {
+                                                if (!sheetAlive.get()) return@post
                                                 currentUrl = GdouSyncScript.URL_DIRECT_CAS_WEBVPN
                                                 trustedUrlRef.set(GdouSyncScript.URL_DIRECT_CAS_WEBVPN)
                                                 view?.loadUrl(GdouSyncScript.URL_DIRECT_CAS_WEBVPN)
@@ -741,6 +806,8 @@ fun EphemeralGdouWebSheet(
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     cancelPendingTask()
+                                    // 主框架开始新导航：旧页面立即失效，页面内跨域 iframe 无法继续使用旧 token 调桥
+                                    bridgeRef.get()?.rotatePageToken()
                                     domWebVpnDenied = false
                                     if (!url.isNullOrBlank()) {
                                         currentUrl = url
@@ -792,6 +859,7 @@ fun EphemeralGdouWebSheet(
                                     ) {
                                         // Even in full-browser mode, skip the WebVPN resource list straight into Zhengfang JW
                                         mainHandler.post {
+                                            if (!sheetAlive.get()) return@post
                                             currentUrl = GdouSyncScript.URL_WEBVPN_JW_ENTRY
                                             trustedUrlRef.set(GdouSyncScript.URL_WEBVPN_JW_ENTRY)
                                             view?.loadUrl(GdouSyncScript.URL_WEBVPN_JW_ENTRY)
@@ -925,7 +993,10 @@ fun EphemeralGdouWebSheet(
                                     if (desc.contains("ERR_ABORTED", ignoreCase = true)) return
                                     val upgraded = GdouJsBridge.upgradeGdouHttpToHttps(reqUrl)
                                     if (upgraded != null && desc.contains("CLEARTEXT", ignoreCase = true)) {
-                                        mainHandler.post { view?.loadUrl(upgraded) }
+                                        mainHandler.post {
+                                            if (!sheetAlive.get()) return@post
+                                            view?.loadUrl(upgraded)
+                                        }
                                         return
                                     }
                                     if (!hasAutoRetriedReset && (
@@ -950,7 +1021,15 @@ fun EphemeralGdouWebSheet(
                                                 }
                                             }
                                         } catch (_: Throwable) {}
-                                        mainHandler.postDelayed({ view?.loadUrl(reqUrl) }, 260L)
+                                        if (reqUrl.isNotBlank()) {
+                                            retryTask.schedule(RETRY_ON_CONNECTION_RESET_DELAY_MS) {
+                                                val targetView = view ?: return@schedule
+                                                if (!sheetAlive.get() || webViewRef !== targetView) return@schedule
+                                                try {
+                                                    targetView.loadUrl(reqUrl)
+                                                } catch (_: Throwable) {}
+                                            }
+                                        }
                                         return
                                     }
                                     pageErrorMsg = "页面加载失败（${desc.ifBlank { "网络超时或无法连接" }}）"
@@ -963,6 +1042,7 @@ fun EphemeralGdouWebSheet(
                                 ) {
                                     handler?.cancel()
                                     mainHandler.post {
+                                        if (!sheetAlive.get()) return@post
                                         pageErrorMsg = "检测到 HTTPS 安全证书异常，已自动拦截以保护账号安全。"
                                     }
                                 }
@@ -1068,6 +1148,7 @@ fun EphemeralGdouWebSheet(
             // Bottom scrape helper bar ONLY in FULL_BROWSER mode when actually viewing a grades/exams/schedule table page
             val isScrapeableTablePage = remember(currentUrl, request.mode) {
                 if (request.mode != WebSheetMode.FULL_BROWSER) return@remember false
+                if (!GdouJsBridge.isTrustedGdouOrigin(currentUrl)) return@remember false
                 val lower = currentUrl.lowercase()
                 lower.contains("/cjcx/") || lower.contains("/kwgl/") || lower.contains("/kbcx/")
             }
@@ -1085,7 +1166,18 @@ fun EphemeralGdouWebSheet(
                     ) {
                         FilledTonalButton(
                             onClick = {
-                                webViewRef?.evaluateJavascript(GdouSyncScript.buildScrapeCurrentPageDomScript(), null)
+                                // token 只在本 Activity 的主框架 evaluateJavascript 中作为参数下发，不写入页面全局变量；
+                                // 同时再校验一次当前主框架 URL，绝不把 token 注入非 gdou.edu.cn 的页面。
+                                val bridgeToken = bridgeRef.get()?.currentPageToken()
+                                val pageUrl = trustedUrlRef.get()
+                                if (bridgeToken.isNullOrEmpty() || !GdouJsBridge.isTrustedGdouOrigin(pageUrl)) {
+                                    onShowMessage("当前页面不是广海教务系统或尚未加载完成，无法提取")
+                                } else {
+                                    webViewRef?.evaluateJavascript(
+                                        GdouSyncScript.buildScrapeCurrentPageDomScript(bridgeToken),
+                                        null
+                                    )
+                                }
                             },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)

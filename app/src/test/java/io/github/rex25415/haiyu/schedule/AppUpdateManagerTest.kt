@@ -381,22 +381,6 @@ class AppUpdateManagerTest {
     }
 
     @Test
-    fun offCampusSyncScriptKeepsWfwProxyPrefixAndPrewarmsExamsAndGrades() {
-        val syncJs = GdouSyncScript.buildSyncScript("all", "2026", "3", "2026-2027 第一学期")
-        assertTrue(syncJs.contains("if (host.includes(\"wfw.gdou.edu.cn\")) return \"/https://jw.gdou.edu.cn\";"))
-        assertTrue(syncJs.contains("if (host.includes(\"webvpn.gdou.edu.cn\")) return \"/https/${GdouSyncScript.WEBVPN_JW_HEX}\";"))
-        assertTrue(syncJs.contains("/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"))
-        assertTrue(syncJs.contains("/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"))
-        assertTrue(syncJs.contains("/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305005"))
-        assertTrue(syncJs.contains("let _wfwSessionWarmed = false;"))
-        assertTrue(syncJs.contains("let _cachedMenuEndpoints = null;"))
-
-        val navJs = GdouSyncScript.buildQuickNavigateScript("kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default")
-        assertTrue(navJs.contains("if (host.includes(\"wfw.gdou.edu.cn\")) return \"/https://jw.gdou.edu.cn\";"))
-        assertTrue(navJs.contains("if (host.includes(\"webvpn.gdou.edu.cn\")) return \"/https/${GdouSyncScript.WEBVPN_JW_HEX}\";"))
-    }
-
-    @Test
     fun upgradeFromV280SettingsPreservesDataAndPopulatesV290Defaults() {
         val v280Json = """
             {
@@ -455,7 +439,7 @@ class AppUpdateManagerTest {
     }
 
     @Test
-    fun v310ModelBackwardCompatibilityAndExamSyncDiagnosticsWork() {
+    fun v310ModelBackwardCompatibilityAndCurrentDomScrapeWork() {
         val legacyCourseAndExamJson = """
             {
               "courses": [
@@ -471,25 +455,10 @@ class AppUpdateManagerTest {
         assertEquals(0, decoded.courses.first().bonusCount)
         assertFalse(decoded.exams.first().isPinned)
 
-        val syncJs = GdouSyncScript.buildSyncScript("exams", "2026", "3", "2026-2027 第一学期")
-        assertTrue(syncJs.contains("教务已联通，当前学期暂未公布考场安排"))
-        assertTrue(syncJs.contains("classifyNonJsonHtml"))
-        assertTrue(syncJs.contains("需先在上方教务页确认通知或完成评教"))
-        assertTrue(syncJs.contains("queryExamsOnce(workingEp, \"\", \"\")"))
-        assertTrue(syncJs.contains("scrapeExamsFromCurrentDom"))
-        assertTrue(syncJs.contains("scrapeGradesFromCurrentDom"))
-        assertTrue(syncJs.contains("sjkList"))
-        assertTrue(syncJs.contains("syncLevelExamsGentle"))
-
-        val roomJs = GdouSyncScript.buildQueryEmptyClassroomsScript("湖光", 13, 2, 1, 2, "", "2026", "3")
-        assertTrue(roomJs.contains("/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155"))
-        assertTrue(roomJs.contains("queryModel.showCount=1000"))
-        assertTrue(roomJs.contains("#dm_cx"))
-        assertTrue(roomJs.contains("BBF8A51ACEA2144EE053768926D2788B"))
-        assertTrue(roomJs.contains("onEmptyClassroomsLoaded"))
-
-        val domJs = GdouSyncScript.buildScrapeCurrentPageDomScript()
+        val domJs = GdouSyncScript.buildScrapeCurrentPageDomScript("test-token")
         assertTrue(domJs.contains("已从当前网页表格直接提取"))
+        assertTrue(domJs.contains("scrapeExamsFromCurrentDom"))
+        assertTrue(domJs.contains("scrapeGradesFromCurrentDom"))
         assertTrue(decoded.practiceCourses.isEmpty())
         assertTrue(decoded.levelExams.isEmpty())
         assertEquals(160.0, decoded.settings.creditTargets.totalRequired, 0.01)
@@ -637,39 +606,7 @@ class AppUpdateManagerTest {
     }
 
     @Test
-    fun inspectRoomDayScriptAndFavoriteSettingsCompatibilityWork() {
-        val multiBlockJs = GdouSyncScript.buildQueryEmptyClassroomsScript(
-            campusKeyword = "湖光",
-            weekNumber = 12,
-            dayOfWeek = 3,
-            startSection = 1,
-            endSection = 4,
-            buildingKeyword = ""
-        )
-        assertTrue(multiBlockJs.contains("window.__haiyuRoomQuerySeq"))
-        assertTrue(multiBlockJs.contains("for (const pair of blocks)"))
-        assertTrue(multiBlockJs.contains("fetchEmptyRoomBlock"))
-        assertTrue(multiBlockJs.contains("!m.has(key)"))
-        assertFalse(multiBlockJs.contains(".every("))
-        assertFalse(multiBlockJs.contains(".some("))
-        assertTrue(multiBlockJs.contains("onEmptyClassroomsLoaded"))
-
-        val dayScript = GdouSyncScript.buildInspectRoomDayScheduleScript(
-            campusKeyword = "湖光",
-            weekNumber = 12,
-            dayOfWeek = 3,
-            buildingName = "广学楼",
-            roomName = "广学楼208(多)"
-        )
-        assertTrue(dayScript.contains("/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155"))
-        assertTrue(dayScript.contains("window.__haiyuRoomInspectSeq"))
-        assertTrue(dayScript.contains("dayBlocks.length"))
-        assertFalse(dayScript.contains(".every("))
-        assertTrue(dayScript.contains("onClassroomDayScheduleLoaded"))
-        assertTrue(dayScript.contains("广学楼208(多)"))
-        assertTrue(dayScript.contains("[[1,2],[3,4],[5,6],[7,8],[9,10]]"))
-        assertTrue(dayScript.contains("\"208\""))
-
+    fun favoriteSettingsCompatibilityWork() {
         val legacySettings = lenientJson.decodeFromString(
             AppSettings.serializer(),
             """{"campus":"HAIBIN","autoSyncOnLaunch":true}"""
