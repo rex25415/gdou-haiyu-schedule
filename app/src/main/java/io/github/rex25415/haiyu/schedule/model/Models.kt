@@ -253,7 +253,19 @@ data class AppSettings(
     /** 最近一次成功落库课表/成绩的同步时刻（毫秒）；0 表示旧数据尚未记录 */
     val lastSyncEpochMs: Long = 0L,
     /** 每日 07:00 的今日课程简报通知（默认关闭，需用户显式开启） */
-    val dailyBriefingEnabled: Boolean = false
+    val dailyBriefingEnabled: Boolean = false,
+    /** 应用锁：开启后进入应用需要验证系统锁屏/生物识别 */
+    val appLockEnabled: Boolean = false,
+    /** 应用锁重新验证的宽限时间（分钟）：0 表示每次切回都验证，允许 0/1/5 */
+    val appLockGraceMinutes: Int = 1,
+    /** 防截屏/最近任务缩略图保护：开启后禁止截屏并隐藏最近任务预览 */
+    val screenCaptureProtected: Boolean = false,
+    /** 锁屏通知隐私：开启后锁屏上的通知隐藏课程/成绩等详情 */
+    val lockScreenPrivacy: Boolean = false,
+    /** 每日课程简报的发送时刻（当天分钟数）；默认 420 = 07:00 */
+    val dailyBriefingMinuteOfDay: Int = 420,
+    /** 已读公告的稳定键（公告已读/新公告红点标记用），只保存 key 不保存公告正文 */
+    val lastSeenNoticeKeys: List<String> = emptyList()
 )
 
 @Serializable
@@ -271,7 +283,13 @@ data class AppDataSnapshot(
      */
     val syncEvents: List<SyncHistoryEvent> = emptyList(),
     /** 历史学期课表档案（切学期同步前自动留存），只读展示；旧 JSON/备份缺省为空 */
-    val archivedTimetables: List<ArchivedTimetable> = emptyList()
+    val archivedTimetables: List<ArchivedTimetable> = emptyList(),
+    /**
+     * 顶层数据结构版本（与 settings.settingsVersion 分开）：
+     * 0/缺省 = 旧快照；1 = 引入 appLock/防截屏/锁屏隐私/简报时间/已读公告键等字段后的结构。
+     * migrateAppSnapshot 会把它升到 SNAPSHOT_SCHEMA_VERSION；旧 JSON 缺省按 0 解析。
+     */
+    val schemaVersion: Int = 0
 )
 
 /**

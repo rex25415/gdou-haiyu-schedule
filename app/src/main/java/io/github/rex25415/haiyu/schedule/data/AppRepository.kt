@@ -46,6 +46,9 @@ private const val PERSIST_TAG = "HaiyuRepository"
 /** 当前本地快照的结构/迁移版本；低于此值会在读取或恢复备份时执行一次性迁移。 */
 internal const val SNAPSHOT_SETTINGS_VERSION = 3
 
+/** 顶层数据结构版本（与 settingsVersion 分开）；旧快照缺省为 0，当前为 1。 */
+internal const val SNAPSHOT_SCHEMA_VERSION = 1
+
 class AppRepository(context: Context) {
 
     private val appContext = context.applicationContext
@@ -53,6 +56,14 @@ class AppRepository(context: Context) {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val pendingPersistSnapshot = AtomicReference<AppDataSnapshot?>(null)
     private val persistDrainScheduled = AtomicBoolean(false)
+
+    /**
+     * 单写者锁：所有会修改 `_state` 的公共方法都在 `synchronized(stateLock)` 内完成
+     * “重读当前快照 → 计算 → persist”，避免主线程设置开关与 IO 线程的备份恢复/壁纸保存互相覆盖。
+     * 只锁内存里的读改写（微秒级）；磁盘写入仍交给单线程 ioExecutor 异步防抖，网络/JSON 解码/图片读写等重活都在锁外。
+     * 持锁顺序固定为 stateLock → `persist`（persist 内部仍同步在 stateLock 上，可重入）。
+     */
+    private val stateLock = Any()
 
     private val storageJson = Json {
         prettyPrint = false
@@ -165,7 +176,11 @@ class AppRepository(context: Context) {
     }
 
     private fun migrateLoadedSnapshot(decoded: AppDataSnapshot): AppDataSnapshot {
-        if (decoded.settings.settingsVersion >= SNAPSHOT_SETTINGS_VERSION) return decoded
+        if (decoded.settings.settingsVersion >= SNAPSHOT_SETTINGS_VERSION &&
+            decoded.schemaVersion >= SNAPSHOT_SCHEMA_VERSION
+        ) {
+            return decoded
+        }
         val migrated = migrateAppSnapshot(decoded)
         // 迁移结果写回主文件；失败时仅本次使用内存中的迁移结果，下一次启动会重跑迁移（幂等）。
         if (!persistSnapshotToDisk(migrated)) {
@@ -188,7 +203,8 @@ class AppRepository(context: Context) {
                 academicYearLabel = yearLabel,
                 showWeekend = true,
                 settingsVersion = SNAPSHOT_SETTINGS_VERSION
-            )
+            ),
+            schemaVersion = SNAPSHOT_SCHEMA_VERSION
         )
     }
 
@@ -211,22 +227,26 @@ class AppRepository(context: Context) {
         }
     }
 
-    @Synchronized
     private fun persist(snapshot: AppDataSnapshot) {
-        // Immediate 0ms state update on main thread; coalesce rapid bursts on dedicated ordered IO thread
-        _state.value = snapshot
-        pendingPersistSnapshot.set(snapshot)
-        if (persistDrainScheduled.compareAndSet(false, true)) {
-            ioExecutor.execute { drainPendingPersists() }
+        // 所有调用方都应已持有 stateLock（可重入）；这里再同步一次作为防御，保证状态更新与异步落盘入队原子。
+        synchronized(stateLock) {
+            // Immediate 0ms state update on main thread; coalesce rapid bursts on dedicated ordered IO thread
+            _state.value = snapshot
+            pendingPersistSnapshot.set(snapshot)
+            if (persistDrainScheduled.compareAndSet(false, true)) {
+                ioExecutor.execute { drainPendingPersists() }
+            }
         }
     }
 
-    /** 在批量覆盖前留一份当前状态；即使写快照失败也绝不阻塞用户主动操作。 */
+    /** 在批量覆盖前留一份当前状态；即使写快照失败也绝不阻塞用户主动操作。调用方持有 stateLock；内部再同步防御，确保读到的是同一临界区里的当前快照。 */
     private fun saveSafetySnapshot(reason: String) {
-        try {
-            safetySnapshotStore.save(_state.value, reason)?.let { _safetySnapshotInfo.value = it }
-        } catch (e: Exception) {
-            Log.w(PERSIST_TAG, "写入操作前自动快照失败", e)
+        synchronized(stateLock) {
+            try {
+                safetySnapshotStore.save(_state.value, reason)?.let { _safetySnapshotInfo.value = it }
+            } catch (e: Exception) {
+                Log.w(PERSIST_TAG, "写入操作前自动快照失败", e)
+            }
         }
     }
 
@@ -236,6 +256,7 @@ class AppRepository(context: Context) {
      */
     fun restoreSafetySnapshot(): Result<String> {
         return try {
+            // 文件读取/解码/迁移在锁外完成，避免大文件阻塞其它状态的读改写
             val envelope = safetySnapshotStore.readEnvelope()
                 ?: return Result.failure(
                     IllegalArgumentException("没有可撤销的自动快照（仅在加载示例、清空数据、导入分享码、恢复备份前自动保存）")
@@ -245,11 +266,15 @@ class AppRepository(context: Context) {
                 courses = assignStableCourseColors(migrated.courses),
                 settings = migrated.settings.copy(
                     settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
-                )
+                ),
+                schemaVersion = maxOf(SNAPSHOT_SCHEMA_VERSION, migrated.schemaVersion)
             )
-            persist(restored)
-            safetySnapshotStore.clear()
-            _safetySnapshotInfo.value = null
+            // 提交与快照消费必须在同一临界区，避免与其它写成交错
+            synchronized(stateLock) {
+                persist(restored)
+                safetySnapshotStore.clear()
+                _safetySnapshotInfo.value = null
+            }
             Result.success(
                 "已撤销「${envelope.reason.ifBlank { "上次批量操作" }}」，恢复到操作前的本地数据" +
                     "（课表 ${restored.courses.size} 条 · 成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场）"
@@ -317,17 +342,19 @@ class AppRepository(context: Context) {
      * 在重课冲突簇中置顶某门课程（优先展示于课表卡片、顶部提醒与课前通知；再次点击取消置顶）
      */
     fun togglePinConflictCourse(target: CourseItem, peers: List<CourseItem>): Boolean {
-        val current = _state.value
         val targetKey = GdouTimeRules.courseConflictKey(target)
         val peerKeys = peers.map { GdouTimeRules.courseConflictKey(it) }.toSet()
-        val existing = current.settings.pinnedConflictKeys.toMutableList()
-        val wasPinned = targetKey in existing
-        existing.removeAll { it in peerKeys || it == targetKey }
-        if (!wasPinned) {
-            existing.add(targetKey)
+        return synchronized(stateLock) {
+            val current = _state.value
+            val existing = current.settings.pinnedConflictKeys.toMutableList()
+            val wasPinned = targetKey in existing
+            existing.removeAll { it in peerKeys || it == targetKey }
+            if (!wasPinned) {
+                existing.add(targetKey)
+            }
+            persist(current.copy(settings = current.settings.copy(pinnedConflictKeys = existing)))
+            !wasPinned
         }
-        persist(current.copy(settings = current.settings.copy(pinnedConflictKeys = existing)))
-        return !wasPinned
     }
 
     /**
@@ -387,6 +414,7 @@ class AppRepository(context: Context) {
         allowSettingsOnlyOverwrite: Boolean = false
     ): Result<String> {
         return try {
+            // 重活（JSON 解码、摘要校验、迁移）都在锁外完成
             val cleaned = rawJson.trim()
             if (cleaned.isEmpty()) return Result.failure(IllegalArgumentException("备份文件为空"))
             val decoded = storageJson.decodeFromString(AppDataSnapshot.serializer(), cleaned)
@@ -394,37 +422,40 @@ class AppRepository(context: Context) {
             if (!summary.isRecoverable) {
                 return Result.failure(IllegalArgumentException("备份文件中没有可恢复的数据"))
             }
-            val currentSummary = _state.value.backupContentSummary()
-            if (summary.isSettingsOnly && !allowSettingsOnlyOverwrite && currentSummary.totalAcademicCount > 0) {
-                return Result.failure(
-                    IllegalArgumentException(
-                        "该备份仅含个性化设置、不含课表/成绩/考试/作业，恢复会清空本机现有学业数据，已取消。"
+            val migrated = migrateAppSnapshot(decoded)
+            // 当前摘要校验、安全快照、persist 必须在同一临界区，避免与设置/壁纸等写入互相覆盖
+            return synchronized(stateLock) {
+                val current = _state.value
+                val currentSummary = current.backupContentSummary()
+                if (summary.isSettingsOnly && !allowSettingsOnlyOverwrite && currentSummary.totalAcademicCount > 0) {
+                    return@synchronized Result.failure(
+                        IllegalArgumentException(
+                            "该备份仅含个性化设置、不含课表/成绩/考试/作业，恢复会清空本机现有学业数据，已取消。"
+                        )
+                    )
+                }
+                val restored = migrated.copy(
+                    courses = assignStableCourseColors(migrated.courses),
+                    settings = migrated.settings.copy(
+                        scheduleBgFileName = current.settings.scheduleBgFileName,
+                        settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
+                    ),
+                    // 旧版本全量备份没有 archivedTimetables 字段（解码为空）：不要清空本机已有历史学期档案；
+                    // 备份里带档案时跟随备份恢复。
+                    archivedTimetables = resolveArchivedTimetablesForRestore(
+                        currentArchives = current.archivedTimetables,
+                        backupArchives = migrated.archivedTimetables
                     )
                 )
-            }
-            val migrated = migrateAppSnapshot(decoded)
-            val currentBg = _state.value.settings.scheduleBgFileName
-            val restored = migrated.copy(
-                courses = assignStableCourseColors(migrated.courses),
-                settings = migrated.settings.copy(
-                    scheduleBgFileName = currentBg,
-                    settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
-                ),
-                // 旧版本全量备份没有 archivedTimetables 字段（解码为空）：不要清空本机已有历史学期档案；
-                // 备份里带档案时跟随备份恢复。
-                archivedTimetables = resolveArchivedTimetablesForRestore(
-                    currentArchives = _state.value.archivedTimetables,
-                    backupArchives = migrated.archivedTimetables
+                saveSafetySnapshot("恢复全量备份")
+                suppressNextExamHistoryForTermSwitch = false
+                persist(restored)
+                Result.success(
+                    "已恢复：课表 ${restored.courses.size} 条 · 实践 ${restored.practiceCourses.size} 条 · " +
+                        "等级考 ${restored.levelExams.size} 项 · 作业 ${restored.tasks.size} 项 · " +
+                        "成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场"
                 )
-            )
-            saveSafetySnapshot("恢复全量备份")
-            suppressNextExamHistoryForTermSwitch = false
-            persist(restored)
-            Result.success(
-                "已恢复：课表 ${restored.courses.size} 条 · 实践 ${restored.practiceCourses.size} 条 · " +
-                    "等级考 ${restored.levelExams.size} 项 · 作业 ${restored.tasks.size} 项 · " +
-                    "成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场"
-            )
+            }
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("备份文件格式无效：${e.message ?: "解析失败"}"))
         }
@@ -489,7 +520,6 @@ class AppRepository(context: Context) {
                 decodedBitmap
             }
 
-            val oldName = _state.value.settings.scheduleBgFileName
             val newName = "schedule_bg_${System.currentTimeMillis()}.jpg"
             val dstFile = File(appContext.filesDir, newName)
             val dstTmp = File(appContext.filesDir, "$newName.tmp")
@@ -506,19 +536,23 @@ class AppRepository(context: Context) {
                 dstTmp.delete()
             }
 
-            if (oldName.isNotBlank() && oldName != newName) {
-                File(appContext.filesDir, oldName).delete()
-            }
-            val current = _state.value
-            val defaultAlpha = if (current.settings.courseCardAlpha >= 0.99f) 0.86f else current.settings.courseCardAlpha
-            persist(
-                current.copy(
-                    settings = current.settings.copy(
-                        scheduleBgFileName = newName,
-                        courseCardAlpha = defaultAlpha
+            // URI 读取/图片解码/压缩/落盘等重活都在锁外完成；最后在同一临界区重读当前状态、决定 oldName、删除旧图并 persist
+            synchronized(stateLock) {
+                val current = _state.value
+                val oldName = current.settings.scheduleBgFileName
+                val defaultAlpha = if (current.settings.courseCardAlpha >= 0.99f) 0.86f else current.settings.courseCardAlpha
+                persist(
+                    current.copy(
+                        settings = current.settings.copy(
+                            scheduleBgFileName = newName,
+                            courseCardAlpha = defaultAlpha
+                        )
                     )
                 )
-            )
+                if (oldName.isNotBlank() && oldName != newName) {
+                    File(appContext.filesDir, oldName).delete()
+                }
+            }
             Result.success(newName)
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("设置壁纸失败：${e.message ?: "未知错误"}"))
@@ -568,12 +602,14 @@ class AppRepository(context: Context) {
     }
 
     fun clearScheduleBackground() {
-        val current = _state.value
-        val oldName = current.settings.scheduleBgFileName
-        if (oldName.isNotBlank()) {
-            File(appContext.filesDir, oldName).delete()
+        synchronized(stateLock) {
+            val current = _state.value
+            val oldName = current.settings.scheduleBgFileName
+            persist(current.copy(settings = current.settings.copy(scheduleBgFileName = "")))
+            if (oldName.isNotBlank()) {
+                File(appContext.filesDir, oldName).delete()
+            }
         }
-        persist(current.copy(settings = current.settings.copy(scheduleBgFileName = "")))
     }
 
     fun getScheduleBackgroundFile(fileName: String): File? {
@@ -586,17 +622,19 @@ class AppRepository(context: Context) {
         val normalized = building.trim()
         if (normalized.isEmpty()) return false
         val key = "${campus.id}|$normalized"
-        val current = _state.value
-        val existing = current.settings.favoriteBuildings.toMutableList()
-        val added = if (key in existing) {
-            existing.removeAll { it == key }
-            false
-        } else {
-            existing.add(0, key)
-            true
+        return synchronized(stateLock) {
+            val current = _state.value
+            val existing = current.settings.favoriteBuildings.toMutableList()
+            val added = if (key in existing) {
+                existing.removeAll { it == key }
+                false
+            } else {
+                existing.add(0, key)
+                true
+            }
+            persist(current.copy(settings = current.settings.copy(favoriteBuildings = existing)))
+            added
         }
-        persist(current.copy(settings = current.settings.copy(favoriteBuildings = existing)))
-        return added
     }
 
     fun toggleFavoriteClassroom(
@@ -612,23 +650,27 @@ class AppRepository(context: Context) {
         val matchPrefix = "${campus.id}|$cleanBuilding|$cleanRoom|"
         val legacyExact = "${campus.id}|$cleanBuilding|$cleanRoom"
         val encoded = "$matchPrefix${seats.trim()}|${roomType.trim()}"
-        val current = _state.value
-        val existing = current.settings.favoriteClassrooms.toMutableList()
-        val wasPresent = existing.any { it.startsWith(matchPrefix) || it == legacyExact }
-        existing.removeAll { it.startsWith(matchPrefix) || it == legacyExact }
-        val added = if (!wasPresent) {
-            existing.add(0, encoded)
-            true
-        } else {
-            false
+        return synchronized(stateLock) {
+            val current = _state.value
+            val existing = current.settings.favoriteClassrooms.toMutableList()
+            val wasPresent = existing.any { it.startsWith(matchPrefix) || it == legacyExact }
+            existing.removeAll { it.startsWith(matchPrefix) || it == legacyExact }
+            val added = if (!wasPresent) {
+                existing.add(0, encoded)
+                true
+            } else {
+                false
+            }
+            persist(current.copy(settings = current.settings.copy(favoriteClassrooms = existing)))
+            added
         }
-        persist(current.copy(settings = current.settings.copy(favoriteClassrooms = existing)))
-        return added
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val current = _state.value
-        persist(current.copy(settings = transform(current.settings)))
+        synchronized(stateLock) {
+            val current = _state.value
+            persist(current.copy(settings = transform(current.settings)))
+        }
     }
 
     fun replaceSyncedCourses(
@@ -641,6 +683,7 @@ class AppRepository(context: Context) {
         detectedCampusId: String? = null,
         practiceCourses: List<PracticeCourseItem> = emptyList()
     ): GdouCampus? {
+        return synchronized(stateLock) {
         val current = _state.value
         // 只保留用户自己添加的 manual 课；周次覆盖生成的单周副本会按最新教务基线重建
         val manualCourses = current.courses.filter { it.isManual && it.rescheduleMoveId.isBlank() }
@@ -706,7 +749,8 @@ class AppRepository(context: Context) {
                 archivedTimetables = nextArchivedTimetables
             )
         )
-        return detectedCampus
+        detectedCampus
+        }
     }
 
     private fun isLegacyOrFlaggedDemoTask(t: TodoTaskItem): Boolean {
@@ -730,6 +774,7 @@ class AppRepository(context: Context) {
     }
 
     fun upsertCourse(course: CourseItem) {
+        synchronized(stateLock) {
         val current = _state.value
         val existingIdx = current.courses.indexOfFirst { it.id == course.id }
         val existing = if (existingIdx >= 0) current.courses[existingIdx] else null
@@ -764,9 +809,11 @@ class AppRepository(context: Context) {
             nextList.add(safeCourse.copy(colorIndex = assignedColor))
         }
         persist(current.copy(courses = nextList, settings = current.settings.copy(courseWeekMoves = nextMoves)))
+        }
     }
 
     fun deleteCourse(courseId: String) {
+        synchronized(stateLock) {
         val current = _state.value
         val target = current.courses.firstOrNull { it.id == courseId }
         val scope = current.settings.termScope()
@@ -792,12 +839,14 @@ class AppRepository(context: Context) {
                 settings = current.settings.copy(courseWeekMoves = remainingMoves)
             )
         )
+        }
     }
 
     /**
      * 快速更新单门课的课堂笔记 / 考勤备忘（无需进入完整编辑表单）
      */
     fun updateCourseNote(courseId: String, newNote: String) {
+        synchronized(stateLock) {
         val current = _state.value
         val trimmed = newNote.trim()
         val target = current.courses.firstOrNull { it.id == courseId }
@@ -810,12 +859,14 @@ class AppRepository(context: Context) {
             if (c.id == courseId) c.copy(note = trimmed) else c
         }
         persist(current.copy(courses = updated, settings = current.settings.copy(courseWeekMoves = nextMoves)))
+        }
     }
 
     /**
      * 快速更新单门课的考勤/平时分小记（请假/缺勤 或 发言/加分次数，同步应用至同名课程便于跨节统计）
      */
     fun updateCourseAttendance(courseId: String, absenceDelta: Int, bonusDelta: Int) {
+        synchronized(stateLock) {
         val current = _state.value
         val targetName = current.courses.firstOrNull { it.id == courseId }?.name?.trim() ?: return
         val updated = current.courses.map { c ->
@@ -827,6 +878,7 @@ class AppRepository(context: Context) {
             } else c
         }
         persist(current.copy(courses = updated))
+        }
     }
 
     /**
@@ -840,6 +892,7 @@ class AppRepository(context: Context) {
         newEndSection: Int,
         newLocation: String
     ): Boolean {
+        return synchronized(stateLock) {
         val current = _state.value
         val src = current.courses.firstOrNull { it.id == courseId } ?: return false
         if (weekNumber !in src.weeks) return false
@@ -924,7 +977,8 @@ class AppRepository(context: Context) {
                 } else current.settings
             )
         )
-        return true
+        true
+        }
     }
 
     fun applyHolidayShift(
@@ -934,6 +988,7 @@ class AppRepository(context: Context) {
         targetDay: Int,
         moveInsteadOfCopy: Boolean
     ): Int {
+        return synchronized(stateLock) {
         val current = _state.value
         val plan = planHolidayShift(
             courses = current.courses,
@@ -952,42 +1007,52 @@ class AppRepository(context: Context) {
                 settings = current.settings.copy(courseWeekMoves = plan.moves)
             )
         )
-        return plan.matchedCount
+        plan.matchedCount
+        }
     }
 
     // ==================== 作业 / 实验 DDL 管理 ====================
 
     fun upsertTask(task: TodoTaskItem) {
+        synchronized(stateLock) {
         val current = _state.value
         val list = current.tasks.toMutableList()
         val idx = list.indexOfFirst { it.id == task.id }
         if (idx >= 0) list[idx] = task else list.add(0, task)
         persist(current.copy(tasks = list))
+        }
     }
 
     fun toggleTaskDone(taskId: String) {
+        synchronized(stateLock) {
         val current = _state.value
         val list = current.tasks.map { if (it.id == taskId) it.copy(isDone = !it.isDone) else it }
         persist(current.copy(tasks = list))
+        }
     }
 
     fun deleteTask(taskId: String) {
+        synchronized(stateLock) {
         val current = _state.value
         persist(current.copy(tasks = current.tasks.filterNot { it.id == taskId }))
+        }
     }
 
     fun clearCompletedTasks(): Int {
+        return synchronized(stateLock) {
         val current = _state.value
         val removed = current.tasks.count { it.isDone }
         if (removed > 0) {
             persist(current.copy(tasks = current.tasks.filterNot { it.isDone }))
         }
-        return removed
+        removed
+        }
     }
 
     // ==================== 成绩与考试 ====================
 
     fun replaceSyncedGrades(grades: List<GradeItem>, levelExams: List<LevelExamItem> = emptyList()) {
+        synchronized(stateLock) {
         val current = _state.value
         val simulated = current.grades.filter { it.isSimulated }
         // 教务分项与用户手写备忘分字段保存；同步只更新 breakdown，userMemo 按稳定身份继承
@@ -1001,22 +1066,28 @@ class AppRepository(context: Context) {
                 settings = current.settings.copy(lastSyncTime = nowLabel, lastSyncEpochMs = syncEpochMs)
             )
         )
+        }
     }
 
     fun upsertGrade(grade: GradeItem) {
+        synchronized(stateLock) {
         val current = _state.value
         val list = current.grades.toMutableList()
         val idx = list.indexOfFirst { it.id == grade.id }
         if (idx >= 0) list[idx] = grade else list.add(0, grade)
         persist(current.copy(grades = list))
+        }
     }
 
     fun deleteGrade(gradeId: String) {
+        synchronized(stateLock) {
         val current = _state.value
         persist(current.copy(grades = current.grades.filterNot { it.id == gradeId }))
+        }
     }
 
     fun replaceSyncedExams(exams: List<ExamItem>) {
+        synchronized(stateLock) {
         val current = _state.value
         val manual = current.exams.filter { it.isManual }
         val pinnedKeys = current.exams
@@ -1054,9 +1125,11 @@ class AppRepository(context: Context) {
                 syncEvents = nextSyncEvents
             )
         )
+        }
     }
 
     fun toggleExamPin(examId: String): Boolean {
+        return synchronized(stateLock) {
         val current = _state.value
         var nextPinned = false
         val updated = current.exams.map { ex ->
@@ -1066,20 +1139,25 @@ class AppRepository(context: Context) {
             } else ex
         }
         persist(current.copy(exams = updated))
-        return nextPinned
+        nextPinned
+        }
     }
 
     fun upsertExam(exam: ExamItem) {
+        synchronized(stateLock) {
         val current = _state.value
         val list = current.exams.toMutableList()
         val idx = list.indexOfFirst { it.id == exam.id }
         if (idx >= 0) list[idx] = exam else list.add(0, exam)
         persist(current.copy(exams = list))
+        }
     }
 
     fun deleteExam(examId: String) {
+        synchronized(stateLock) {
         val current = _state.value
         persist(current.copy(exams = current.exams.filterNot { it.id == examId }))
+        }
     }
 
     // ==================== 课表分享码导入/导出（同班一键互传） ====================
@@ -1113,15 +1191,19 @@ class AppRepository(context: Context) {
     fun importScheduleShareCode(raw: String): Result<Int> {
         val parsed = parseScheduleShareCode(raw)
         val bundle = parsed.getOrElse { return Result.failure(it) }
-        val current = _state.value
-        val next = applyScheduleShareBundle(current, bundle)
-        saveSafetySnapshot("导入同班分享码")
-        suppressNextExamHistoryForTermSwitch = false
-        persist(next)
-        return Result.success(next.courses.size)
+        // 分享码解析在锁外；应用导入（替换课程/清空调课历史/保留学期档案）与安全快照在同一临界区
+        return synchronized(stateLock) {
+            val current = _state.value
+            val next = applyScheduleShareBundle(current, bundle)
+            saveSafetySnapshot("导入同班分享码")
+            suppressNextExamHistoryForTermSwitch = false
+            persist(next)
+            Result.success(next.courses.size)
+        }
     }
 
     fun loadDemoData() {
+        synchronized(stateLock) {
         val current = _state.value
         val campus = current.settings.campus
         val mondayThisWeek = LocalDate.now().with(DayOfWeek.MONDAY).minusWeeks(4)
@@ -1157,9 +1239,11 @@ class AppRepository(context: Context) {
                 syncEvents = emptyList()
             )
         )
+        }
     }
 
     fun clearAllAcademicData() {
+        synchronized(stateLock) {
         val current = _state.value
         saveSafetySnapshot("清空本地学术数据")
         suppressNextExamHistoryForTermSwitch = false
@@ -1177,6 +1261,7 @@ class AppRepository(context: Context) {
                 archivedTimetables = emptyList()
             )
         )
+        }
     }
 
     private fun nextColorForName(name: String, existing: List<CourseItem>): Int {
@@ -1350,16 +1435,25 @@ internal fun applyScheduleShareBundle(
 }
 
 /**
- * 本地快照迁移（版本号 < 3 时执行，幂等）：
- * 1. 旧版用户手写成绩备忘：把旧的 breakdown 快照进 legacyBreakdown，明显非教务格式的旧值直接回填 userMemo；
- * 2. 旧 CourseWeekMove 没有学期作用域：按快照当时的 settings（lastSyncYearCode/lastSyncSemesterCode/semesterStartDate）补齐，
- *    这样升级后第一次切到别的学期同步，旧调课不会被误套到新学期，也不会丢；
- * 3. 清理悬空的 rescheduleMoveId（如旧分享码导入后没有对应 move 的副本），降级为普通手工课。
- * 4. 保留 v2.3.0 的 showWeekend 迁移。
+ * 本地快照迁移（幂等）：
+ * A. settingsVersion < 3 时的旧数据迁移：
+ *   1. 旧版用户手写成绩备忘：把旧的 breakdown 快照进 legacyBreakdown，明显非教务格式的旧值直接回填 userMemo；
+ *   2. 旧 CourseWeekMove 没有学期作用域：按快照当时的 settings（lastSyncYearCode/lastSyncSemesterCode/semesterStartDate）补齐，
+ *      这样升级后第一次切到别的学期同步，旧调课不会被误套到新学期，也不会丢；
+ *   3. 清理悬空的 rescheduleMoveId（如旧分享码导入后没有对应 move 的副本），降级为普通手工课；
+ *   4. 保留 v2.3.0 的 showWeekend 迁移。
+ * B. 顶层 schemaVersion < SNAPSHOT_SCHEMA_VERSION 时只补 schemaVersion（不改 settingsVersion=3 的数据内容），
+ *    新增设置字段（应用锁/防截屏/锁屏隐私/简报时间/已读公告键）都有默认值，旧 JSON 解码时自动补齐。
  */
 internal fun migrateAppSnapshot(snapshot: AppDataSnapshot): AppDataSnapshot {
-    if (snapshot.settings.settingsVersion >= SNAPSHOT_SETTINGS_VERSION) return snapshot
+    val settingsNeedsMigration = snapshot.settings.settingsVersion < SNAPSHOT_SETTINGS_VERSION
+    val schemaNeedsMigration = snapshot.schemaVersion < SNAPSHOT_SCHEMA_VERSION
+    if (!settingsNeedsMigration && !schemaNeedsMigration) return snapshot
     val legacySettings = snapshot.settings
+    if (!settingsNeedsMigration) {
+        // 只需补顶层 schemaVersion：其余数据/设置原样保留（幂等）
+        return snapshot.copy(schemaVersion = SNAPSHOT_SCHEMA_VERSION)
+    }
     val legacyScope = legacySettings.termScope()
     val scopedMoves = legacySettings.courseWeekMoves.map { move ->
         if (move.hasTermScope()) move
@@ -1382,6 +1476,7 @@ internal fun migrateAppSnapshot(snapshot: AppDataSnapshot): AppDataSnapshot {
             showWeekend = if (legacySettings.settingsVersion < 2) true else legacySettings.showWeekend,
             settingsVersion = SNAPSHOT_SETTINGS_VERSION,
             courseWeekMoves = scopedMoves
-        )
+        ),
+        schemaVersion = SNAPSHOT_SCHEMA_VERSION
     )
 }
