@@ -143,7 +143,9 @@ fun SettingsScreen(
     onClearAllData: () -> Unit,
     onOpenCampusServices: () -> Unit = {},
     safetySnapshotSummary: String? = null,
-    onUndoLastBulkAction: () -> Unit = {}
+    onUndoLastBulkAction: () -> Unit = {},
+    autoBackupCount: Int = 0,
+    onOpenAutoBackup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -713,6 +715,11 @@ fun SettingsScreen(
             onUndoLastBulkAction = {
                 showWidgetsBackupSheet = false
                 onUndoLastBulkAction()
+            },
+            autoBackupCount = autoBackupCount,
+            onOpenAutoBackup = {
+                showWidgetsBackupSheet = false
+                onOpenAutoBackup()
             },
             onDismiss = { showWidgetsBackupSheet = false }
         )

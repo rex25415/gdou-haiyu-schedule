@@ -435,6 +435,8 @@ fun WidgetsBackupWorkbenchSheet(
     onRequestClearData: () -> Unit,
     undoSnapshotSummary: String? = null,
     onUndoLastBulkAction: () -> Unit = {},
+    autoBackupCount: Int = 0,
+    onOpenAutoBackup: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -685,6 +687,27 @@ fun WidgetsBackupWorkbenchSheet(
                     }
                     Text(
                         text = "在加载示例课表、清空数据、导入同班分享码或恢复全量备份前，会自动保存一份操作前快照；可在此一键撤销上一次批量覆盖。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilledTonalButton(
+                        onClick = onOpenAutoBackup,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "数据时光机 · $autoBackupCount 份自动快照",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "数据时光机保留最近 12 份自动快照（每日首次打开、批量覆盖前与手动备份）；可先看差异预览再恢复到任一版本，恢复前会自动另存当前状态。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

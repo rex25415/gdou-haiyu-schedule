@@ -9,6 +9,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,11 +62,15 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.rex25415.haiyu.schedule.BuildConfig
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_BEFORE_RESTORE
+import io.github.rex25415.haiyu.schedule.data.AutoBackupDiff
+import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.IcsExporter
 import io.github.rex25415.haiyu.schedule.data.ScheduleImageExporter
@@ -78,6 +83,7 @@ import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.ui.components.AppUpdateDialog
+import io.github.rex25415.haiyu.schedule.ui.components.AutoBackupSheet
 import io.github.rex25415.haiyu.schedule.ui.components.CampusServicesBottomSheet
 import io.github.rex25415.haiyu.schedule.ui.components.EphemeralGdouWebSheet
 import io.github.rex25415.haiyu.schedule.ui.components.FeedbackGuideDialog
@@ -85,6 +91,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
+import io.github.rex25415.haiyu.schedule.ui.components.formatAutoBackupTime
 import io.github.rex25415.haiyu.schedule.ui.screens.AcademicScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.ExternalAuthTrigger
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleScreen
@@ -121,6 +128,11 @@ private data class PendingBackupRestore(
     val summary: BackupContentSummary
 )
 
+private data class PendingAutoBackupRestore(
+    val info: AutoBackupInfo,
+    val diff: AutoBackupDiff
+)
+
 @Composable
 fun HaiyuApp(
     onRequestNotificationPermission: ((Boolean) -> Unit) -> Unit,
@@ -132,6 +144,7 @@ fun HaiyuApp(
     val nativeEngine = remember { GdouNativeSyncEngine() }
     val snapshot by repo.state.collectAsState()
     val safetySnapshotInfo by repo.safetySnapshotInfo.collectAsState()
+    val autoBackupInfo by repo.autoBackupInfo.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val tabSaveableStateHolder = rememberSaveableStateHolder()
@@ -169,6 +182,8 @@ fun HaiyuApp(
     var pendingNoticeForTask by remember { mutableStateOf<CampusNoticeItem?>(null) }
     var pendingBackupRestore by remember { mutableStateOf<PendingBackupRestore?>(null) }
     var showUndoSafetyConfirm by remember { mutableStateOf(false) }
+    var showAutoBackupSheet by remember { mutableStateOf(false) }
+    var pendingAutoBackupRestore by remember { mutableStateOf<PendingAutoBackupRestore?>(null) }
 
     // Root-owned sync lease: survives tab switches, is single-flight and generation-safe.
     fun beginHostSync(): Int? {
@@ -287,6 +302,17 @@ fun HaiyuApp(
         val due = System.currentTimeMillis() - st.lastUpdateCheckEpochMs >= AppUpdateManager.AUTO_CHECK_INTERVAL_MS
         if (st.autoCheckUpdates && due) {
             checkForUpdates(manual = false)
+        }
+    }
+
+    // 数据时光机：每日首次打开后在 IO 线程尝试留存一份当前状态；失败静默（repo 内记录日志），不阻塞首帧，不新增提醒/网络/权限
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            try {
+                repo.ensureDailyAutoBackupIfNeeded()
+            } catch (_: Exception) {
+                // 自动备份失败不影响正常使用
+            }
         }
     }
 
@@ -462,6 +488,72 @@ fun HaiyuApp(
             }.onFailure { err ->
                 showToast(err.message ?: "撤销失败，自动快照可能已被清理")
             }
+        }
+    }
+
+    fun requestAutoBackupRestore(info: AutoBackupInfo) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    repo.inspectAutoBackupDiff(info.id)
+                } catch (e: Exception) {
+                    Result.failure<AutoBackupDiff>(IllegalArgumentException("读取自动快照失败：${e.message ?: "未知错误"}"))
+                }
+            }
+            result.onSuccess { diff ->
+                pendingAutoBackupRestore = PendingAutoBackupRestore(info, diff)
+                // 先收起列表 sheet 再弹确认框，避免两个 Dialog 窗口叠放顺序不确定；取消时自动回到列表
+                showAutoBackupSheet = false
+            }.onFailure { err ->
+                showToast(err.message ?: "自动快照已损坏或已被淘汰")
+            }
+        }
+    }
+
+    fun applyRestoreAutoBackup(info: AutoBackupInfo) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    repo.restoreAutoBackup(info.id)
+                } catch (e: Exception) {
+                    Result.failure<String>(IllegalArgumentException("恢复自动快照失败：${e.message ?: "未知错误"}"))
+                }
+            }
+            result.onSuccess { summary ->
+                syncWidgetsAndReminders()
+                showToast(summary)
+            }.onFailure { err ->
+                showToast(err.message ?: "恢复自动快照失败")
+            }
+        }
+    }
+
+    fun deleteAutoBackup(info: AutoBackupInfo) {
+        scope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                try {
+                    repo.deleteAutoBackup(info.id)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            showToast(if (deleted) "已删除这份自动快照" else "删除失败：快照可能已被移除")
+        }
+    }
+
+    fun createAutoBackupNow() {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    repo.createManualAutoBackup()
+                } catch (e: Exception) {
+                    Result.failure<AutoBackupInfo>(IllegalArgumentException("立即备份失败：${e.message ?: "未知错误"}"))
+                }
+            }
+            // 收起 sheet 后再提示，避免 snackbar 被 ModalBottomSheet 窗口挡住；列表与「数据时光机 · N 份」同步刷新
+            showAutoBackupSheet = false
+            result.onSuccess { showToast("已保存一份自动快照") }
+                .onFailure { err -> showToast(err.message ?: "当前没有可备份的课表/成绩等数据") }
         }
     }
 
@@ -1087,7 +1179,9 @@ fun HaiyuApp(
                                 safetySnapshotSummary = safetySnapshotInfo?.let { info ->
                                     "${info.reason} · ${info.summaryText}"
                                 },
-                                onUndoLastBulkAction = { showUndoSafetyConfirm = true }
+                                onUndoLastBulkAction = { showUndoSafetyConfirm = true },
+                                autoBackupCount = autoBackupInfo.size,
+                                onOpenAutoBackup = { showAutoBackupSheet = true }
                             )
                         }
                         }
@@ -1356,6 +1450,56 @@ fun HaiyuApp(
                 dismissButton = {
                     TextButton(onClick = { showUndoSafetyConfirm = false }) { Text("取消") }
                 }
+            )
+        }
+
+        pendingAutoBackupRestore?.let { pending ->
+            val targetInfo = pending.info
+            val diff = pending.diff
+            AlertDialog(
+                onDismissRequest = {
+                    pendingAutoBackupRestore = null
+                    showAutoBackupSheet = true
+                },
+                title = { Text("从数据时光机恢复？") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "将把本机数据恢复到 ${formatAutoBackupTime(targetInfo.savedAtMs)} 保存的「${targetInfo.reason.ifBlank { "自动快照" }}」。"
+                        )
+                        Text(
+                            "恢复前会自动把当前状态另存为「$AUTO_BACKUP_REASON_BEFORE_RESTORE」，目标快照本身不会被删除。"
+                        )
+                        Text("恢复后会改变：", fontWeight = FontWeight.SemiBold)
+                        diff.highlightLines(limit = 6).forEach { line ->
+                            Text("· $line", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        pendingAutoBackupRestore = null
+                        showAutoBackupSheet = false
+                        cancelHostSync()
+                        applyRestoreAutoBackup(targetInfo)
+                    }) { Text("确认恢复") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        pendingAutoBackupRestore = null
+                        showAutoBackupSheet = true
+                    }) { Text("取消") }
+                }
+            )
+        }
+
+        if (showAutoBackupSheet) {
+            AutoBackupSheet(
+                backups = autoBackupInfo,
+                onCreateBackup = { createAutoBackupNow() },
+                onRequestRestore = { info -> requestAutoBackupRestore(info) },
+                onDeleteBackup = { info -> deleteAutoBackup(info) },
+                onDismiss = { showAutoBackupSheet = false }
             )
         }
 
