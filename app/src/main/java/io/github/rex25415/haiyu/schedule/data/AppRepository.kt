@@ -89,6 +89,12 @@ class AppRepository(context: Context) {
      */
     val persistError: StateFlow<String?> = _persistError.asStateFlow()
 
+    /**
+     * 全量同步里 replaceSyncedCourses 先于 replaceSyncedExams 执行：若课表刚切了学期，
+     * 紧接着的考试同步不应把旧学期的整批考试当成“移除+新增”，消费一次后复位。
+     */
+    private var suppressNextExamHistoryForTermSwitch = false
+
     private val _state = MutableStateFlow(loadInitialSnapshot())
     val state: StateFlow<AppDataSnapshot> = _state.asStateFlow()
 
@@ -406,6 +412,7 @@ class AppRepository(context: Context) {
                 )
             )
             saveSafetySnapshot("恢复全量备份")
+            suppressNextExamHistoryForTermSwitch = false
             persist(restored)
             Result.success(
                 "已恢复：课表 ${restored.courses.size} 条 · 实践 ${restored.practiceCourses.size} 条 · " +
@@ -634,6 +641,7 @@ class AppRepository(context: Context) {
         // Preserve user's local notes & attendance counts across re-syncs!
         val mergedCourses = mergeSyncedCourseMetadata(current.courses, courses)
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+        val syncEpochMs = System.currentTimeMillis()
         val detectedCampus = GdouCampus.fromIdOrNull(detectedCampusId)
         val nextSettings = current.settings.copy(
             campus = detectedCampus ?: current.settings.campus,
@@ -642,7 +650,8 @@ class AppRepository(context: Context) {
             academicYearLabel = academicYearLabel?.takeIf { it.isNotBlank() } ?: current.settings.academicYearLabel,
             lastSyncYearCode = yearCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncYearCode,
             lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode,
-            lastSyncTime = nowLabel
+            lastSyncTime = nowLabel,
+            lastSyncEpochMs = syncEpochMs
         )
         // 覆盖记录绑定学年/学期：只应用当前学期的记录，其他学期的原样保留（切回去仍可重建，不再被裁剪）
         val termScope = nextSettings.termScope()
@@ -653,18 +662,32 @@ class AppRepository(context: Context) {
         val moveApplied = applyCourseWeekMoves(mergedCourses, applicableMoves)
         val coloredCourses = assignStableCourseColors(moveApplied.syncedCourses + moveApplied.generatedCourses)
         val retainedMoves = otherTermMoves + moveApplied.activeMoves + moveApplied.inactiveMoves
+        val nextCourses = coloredCourses + manualCourses
+        // 「调课动态」：比较提交前的 effective 课表与本次提交后的新 effective 课表（覆盖副本与手工课不参与噪音检测）
+        suppressNextExamHistoryForTermSwitch = isTermSwitchForCourses(current, nextSettings)
+        val courseHistoryEvent = buildCourseSyncHistoryEvent(
+            previous = current,
+            nextCourses = nextCourses,
+            nextSettings = nextSettings,
+            epochMs = syncEpochMs,
+            nextPracticeCount = practiceCourses.size
+        )
+        val nextSyncEvents = if (courseHistoryEvent != null) {
+            appendSyncHistoryEvent(current.syncEvents, courseHistoryEvent)
+        } else current.syncEvents
         // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
         val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
         val cleanedGrades = current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) }
         val cleanedExams = current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) }
         persist(
             current.copy(
-                courses = coloredCourses + manualCourses,
+                courses = nextCourses,
                 practiceCourses = practiceCourses,
                 tasks = cleanedTasks,
                 grades = cleanedGrades,
                 exams = cleanedExams,
-                settings = nextSettings.copy(courseWeekMoves = retainedMoves)
+                settings = nextSettings.copy(courseWeekMoves = retainedMoves),
+                syncEvents = nextSyncEvents
             )
         )
         return detectedCampus
@@ -954,11 +977,12 @@ class AppRepository(context: Context) {
         // 教务分项与用户手写备忘分字段保存；同步只更新 breakdown，userMemo 按稳定身份继承
         val merged = mergeSyncedGrades(current.grades, grades)
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+        val syncEpochMs = System.currentTimeMillis()
         persist(
             current.copy(
                 grades = merged + simulated,
                 levelExams = if (levelExams.isNotEmpty()) levelExams else current.levelExams,
-                settings = current.settings.copy(lastSyncTime = nowLabel)
+                settings = current.settings.copy(lastSyncTime = nowLabel, lastSyncEpochMs = syncEpochMs)
             )
         )
     }
@@ -993,10 +1017,25 @@ class AppRepository(context: Context) {
             if (wasPinned) ex.copy(isPinned = true) else ex
         }
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+        val syncEpochMs = System.currentTimeMillis()
+        val nextExams = merged + manual
+        // 学期切换后的首次考试同步不把整批旧考试当“移除+新增”；消费掉 replaceSyncedCourses 留下的标记
+        val suppressExamHistory = suppressNextExamHistoryForTermSwitch
+        suppressNextExamHistoryForTermSwitch = false
+        val examHistoryEvent = buildExamSyncHistoryEvent(
+            previous = current,
+            nextExams = nextExams,
+            epochMs = syncEpochMs,
+            suppressForTermSwitch = suppressExamHistory
+        )
+        val nextSyncEvents = if (examHistoryEvent != null) {
+            appendSyncHistoryEvent(current.syncEvents, examHistoryEvent)
+        } else current.syncEvents
         persist(
             current.copy(
-                exams = merged + manual,
-                settings = current.settings.copy(lastSyncTime = nowLabel)
+                exams = nextExams,
+                settings = current.settings.copy(lastSyncTime = nowLabel, lastSyncEpochMs = syncEpochMs),
+                syncEvents = nextSyncEvents
             )
         )
     }
@@ -1061,6 +1100,7 @@ class AppRepository(context: Context) {
         val current = _state.value
         val next = applyScheduleShareBundle(current, bundle)
         saveSafetySnapshot("导入同班分享码")
+        suppressNextExamHistoryForTermSwitch = false
         persist(next)
         return Result.success(next.courses.size)
     }
@@ -1085,6 +1125,7 @@ class AppRepository(context: Context) {
             )
         )
         saveSafetySnapshot("加载示例课表")
+        suppressNextExamHistoryForTermSwitch = false
         persist(
             current.copy(
                 courses = GdouTimeRules.createDemoCourses(campus),
@@ -1096,7 +1137,8 @@ class AppRepository(context: Context) {
                     totalWeeks = 20,
                     academicYearLabel = "${campus.label}示例课表",
                     courseWeekMoves = emptyList()
-                )
+                ),
+                syncEvents = emptyList()
             )
         )
     }
@@ -1104,6 +1146,7 @@ class AppRepository(context: Context) {
     fun clearAllAcademicData() {
         val current = _state.value
         saveSafetySnapshot("清空本地学术数据")
+        suppressNextExamHistoryForTermSwitch = false
         persist(
             current.copy(
                 courses = emptyList(),
@@ -1112,7 +1155,8 @@ class AppRepository(context: Context) {
                 levelExams = emptyList(),
                 exams = emptyList(),
                 tasks = emptyList(),
-                settings = current.settings.copy(courseWeekMoves = emptyList())
+                settings = current.settings.copy(courseWeekMoves = emptyList()),
+                syncEvents = emptyList()
             )
         )
     }
@@ -1281,7 +1325,9 @@ internal fun applyScheduleShareBundle(
             totalWeeks = bundle.totalWeeks.coerceIn(1, 30),
             academicYearLabel = bundle.academicYearLabel.ifBlank { current.settings.academicYearLabel },
             courseWeekMoves = importedMoves
-        )
+        ),
+        // 导入的是别人的课表，不是本机同步历史；清空旧的“调课动态”，避免把两段无关课表的差异混进历史
+        syncEvents = emptyList()
     )
 }
 

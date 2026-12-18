@@ -262,7 +262,50 @@ data class AppDataSnapshot(
     val levelExams: List<LevelExamItem> = emptyList(),
     val exams: List<ExamItem> = emptyList(),
     val tasks: List<TodoTaskItem> = emptyList(),
-    val settings: AppSettings = AppSettings()
+    val settings: AppSettings = AppSettings(),
+    /**
+     * 「调课动态」历史：每次成功同步后检测到的真实课表/考试变更，按 epochMs 倒序、最新在前。
+     * 旧版本备份/JSON 没有该字段时按空列表解析；由 SyncChangeHistory 的纯函数裁剪，最多保留最近 30 次事件 / 200 条明细。
+     */
+    val syncEvents: List<SyncHistoryEvent> = emptyList()
+)
+
+/**
+ * 单条同步变化明细（课程新增/移除/地点/时间/周次/教师，考试新增/移除/时间/地点/座位，或学期切换）。
+ * kind 用字符串常量而非 enum，保证旧版本读取未来新增种类的备份时不会反序列化失败。
+ */
+@Serializable
+data class SyncHistoryChange(
+    val kind: String = "",
+    /** 目标类型：course / exam / term */
+    val targetType: String = "",
+    /** 课程名或考试名，用于明细标题 */
+    val title: String = "",
+    /** 单行中文变化说明，如 “上课地点：钟海楼0203 → 科技楼301” */
+    val detail: String = "",
+    val before: String = "",
+    val after: String = ""
+)
+
+/**
+ * 一次“有变化”的同步事件：课表变化、考试变化或学期切换。
+ * 纯展示数据，不含任何账号/密码信息，会随全量备份一起保存。
+ */
+@Serializable
+data class SyncHistoryEvent(
+    val id: String = "",
+    /** 服务端/本机完成这次同步的时刻（毫秒），UI 按它倒序展示 */
+    val epochMs: Long = 0L,
+    /** 来源：course / exam / term（见 SyncEventKinds） */
+    val kind: String = "",
+    val termLabel: String = "",
+    val yearCode: String = "",
+    val semesterCode: String = "",
+    /** 一句话摘要，如 “发现 2 项变化：地点变更 1、新增课程 1” */
+    val summary: String = "",
+    val changes: List<SyncHistoryChange> = emptyList(),
+    /** 明细是否因保留上限被裁剪（摘要里的总数仍是裁剪前的真实数量） */
+    val truncated: Boolean = false
 )
 
 /**
