@@ -1,4 +1,4 @@
-package io.github.rex25415.haiyu.schedule.ui.screens
+﻿package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,6 +71,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -100,17 +101,23 @@ import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
 import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
 import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
+import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.sync.TermOptionsPayload
+import io.github.rex25415.haiyu.schedule.sync.formatSyncFreshness
+import io.github.rex25415.haiyu.schedule.sync.hasSyncFreshnessRecord
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
+import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
+import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 data class ExternalAuthTrigger(
@@ -230,6 +237,15 @@ fun SyncPortalScreen(
     var showSingleSyncMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var diagnosticDialogText by remember { mutableStateOf<String?>(null) }
+    var showOffCampusGuide by rememberSaveable { mutableStateOf(false) }
+    // 离线新鲜度每分钟刷新一次即可（只驱动一处“N 分钟前”文案，开销可忽略）。
+    var freshnessNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            freshnessNowMs = System.currentTimeMillis()
+        }
+    }
 
     // Empty Classroom state
     var emptyClassroomResults by remember { mutableStateOf<List<EmptyClassroomItem>?>(null) }
@@ -248,6 +264,9 @@ fun SyncPortalScreen(
     var verifyJob by remember { mutableStateOf<Job?>(null) }
 
     val isLoggedIntoJw = sessionState == PortalSessionUiState.READY
+    val hasLocalData = courses.isNotEmpty() || gradesCount > 0 || examsCount > 0
+    val hasFreshnessRecord = hasSyncFreshnessRecord(settings.lastSyncEpochMs, settings.lastSyncTime)
+    val freshnessLabel = formatSyncFreshness(settings.lastSyncEpochMs, settings.lastSyncTime, freshnessNowMs)
 
     LaunchedEffect(isLoggedIntoJw) { onLoginStateChanged(isLoggedIntoJw) }
     DisposableEffect(Unit) {
@@ -259,24 +278,26 @@ fun SyncPortalScreen(
     }
 
     fun openDiagnosticDialog() {
-        diagnosticDialogText = buildString {
-            appendLine("同步架构：纯 Kotlin 原生 HTTPS 并发引擎（0 常驻 WebView）")
-            appendLine("当前通道：${activeChannel.label}")
-            appendLine("会话状态：$sessionState (${sessionLatencyMs ?: "-"}ms)")
-            appendLine(
-                "网络探测：" + when (networkProbe.state) {
-                    CampusNetworkState.PROBING -> "探测中"
-                    CampusNetworkState.ON_CAMPUS_DIRECT_READY -> "校园网直连可用（教务 ${networkProbe.jwLatencyMs ?: "-"}ms · 认证 ${networkProbe.authLatencyMs ?: "-"}ms）"
-                    CampusNetworkState.OFF_CAMPUS_ONLY -> "校外通道可用（WebVPN ${networkProbe.wfwLatencyMs ?: "-"}ms · 认证 ${networkProbe.authLatencyMs ?: "-"}ms）"
-                    CampusNetworkState.OFFLINE_OR_BLOCKED -> "网络暂未连通"
-                }
-            )
-            appendLine("当前学期：${settings.academicYearLabel} (${settings.lastSyncYearCode}/${settings.lastSyncSemesterCode})")
-            appendLine("已缓存菜单数：${nativeEngine.getCachedMenuEndpoints(activeChannel)?.dynamicLinks?.size ?: 0}")
-            nativeEngine.formatLastDiagnosticBrief()?.let { brief ->
-                appendLine("最近同步：$brief")
-            }
-        }
+        diagnosticDialogText = OffCampusAccessGuide.buildDiagnosticText(
+            channelLabel = activeChannel.label,
+            sessionStateLabel = when (sessionState) {
+                PortalSessionUiState.READY -> "已连接"
+                PortalSessionUiState.CHECKING -> "连接中"
+                PortalSessionUiState.NETWORK_ERROR -> "未连通"
+                PortalSessionUiState.NEEDS_AUTH -> "未登录"
+            },
+            sessionLatencyMs = sessionLatencyMs,
+            probe = networkProbe,
+            cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+            termLabel = settings.academicYearLabel,
+            yearCode = settings.lastSyncYearCode,
+            semesterCode = settings.lastSyncSemesterCode,
+            freshness = if (hasLocalData) freshnessLabel else "尚未同步",
+            cachedMenuCount = nativeEngine.getCachedMenuEndpoints(activeChannel)?.dynamicLinks?.size ?: 0,
+            lastDiagnosticBrief = nativeEngine.formatLastDiagnosticBrief(),
+            lastWebVpnDenied = lastWebVpnDenied,
+            sessionReady = sessionState == PortalSessionUiState.READY
+        )
     }
 
     lateinit var verifySessionNow: (
@@ -446,9 +467,9 @@ fun SyncPortalScreen(
                     activeChannel = outcome.channel
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     recordWebVpnDenied(outcome.isWebVpnDenied)
-                    lastAuthResumeUrl = outcome.resumeUrl
-                    sessionStatusHint = outcome.reason
-                    if (isScreenActive) {
+                    lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(outcome.isWebVpnDenied, outcome.resumeUrl)
+                    sessionStatusHint = OffCampusAccessGuide.deniedReason(outcome.reason, outcome.isWebVpnDenied)
+                    if (isScreenActive && !outcome.isWebVpnDenied) {
                         openAuthSheet(
                             channel = outcome.channel,
                             resumeUrl = outcome.resumeUrl,
@@ -457,7 +478,9 @@ fun SyncPortalScreen(
                         )
                     } else {
                         returnScheduleAfterQuickRefresh = false
-                        onShowMessage(outcome.reason)
+                        onShowMessage(
+                            if (outcome.isWebVpnDenied) OffCampusAccessGuide.DENIED_SHORT_REASON else outcome.reason
+                        )
                     }
                 }
                 is QuickRefreshNativeOutcome.Error -> {
@@ -481,11 +504,17 @@ fun SyncPortalScreen(
                     val expired = res.authExpired
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     recordWebVpnDenied(expired.isWebVpnDenied)
-                    lastAuthResumeUrl = expired.resumeUrl
-                    if (isScreenActive) {
+                    lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(expired.isWebVpnDenied, expired.resumeUrl)
+                    sessionStatusHint = OffCampusAccessGuide.deniedReason(
+                        "登录状态已过期，请重新验证后继续同步", expired.isWebVpnDenied
+                    )
+                    if (isScreenActive && !expired.isWebVpnDenied) {
                         openAuthSheet(activeChannel, expired.resumeUrl, isMfa = expired.isMfa)
                     } else {
-                        onShowMessage("登录状态已过期，请回教务页重新验证后重试")
+                        onShowMessage(
+                            if (expired.isWebVpnDenied) OffCampusAccessGuide.DENIED_SHORT_REASON
+                            else "登录状态已过期，请回教务页重新验证后重试"
+                        )
                     }
                     return@syncBlock
                 }
@@ -517,12 +546,15 @@ fun SyncPortalScreen(
                     syncStatusText = null
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     recordWebVpnDenied(opts.isWebVpnDenied)
-                    lastAuthResumeUrl = opts.resumeUrl
-                    sessionStatusHint = opts.message
-                    if (isScreenActive) {
+                    lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(opts.isWebVpnDenied, opts.resumeUrl)
+                    sessionStatusHint = OffCampusAccessGuide.deniedReason(opts.message, opts.isWebVpnDenied)
+                    if (isScreenActive && !opts.isWebVpnDenied) {
                         openAuthSheet(activeChannel, opts.resumeUrl, isMfa = opts.isMfa, autoActionAfter = mode)
                     } else {
-                        onShowMessage("登录状态已过期，请回教务页重新验证后重试")
+                        onShowMessage(
+                            if (opts.isWebVpnDenied) OffCampusAccessGuide.DENIED_SHORT_REASON
+                            else "登录状态已过期，请回教务页重新验证后重试"
+                        )
                     }
                 }
                 is NativeCallResult.EvalIntercept -> {
@@ -582,13 +614,15 @@ fun SyncPortalScreen(
                     is SessionCheckResult.NeedsAuth -> {
                         activeChannel = result.channel
                         sessionState = PortalSessionUiState.NEEDS_AUTH
-                        lastAuthResumeUrl = result.resumeUrl
+                        lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(result.isWebVpnDenied, result.resumeUrl)
                         recordWebVpnDenied(result.isWebVpnDenied)
-                        sessionStatusHint = result.reason
-                        val shouldContinueAuthFlow = openAuthIfNeeded || (
+                        sessionStatusHint = OffCampusAccessGuide.deniedReason(result.reason, result.isWebVpnDenied)
+                        // 注意：WebVPN「未在本地用户库注册」(isWebVpnDenied) 不再自动重开认证弹层——
+                        // 那是账号权限问题，重复登录不会变好；保留 NEEDS_AUTH + lastWebVpnDenied，直接展示
+                        // 更准确的资格说明与「了解校外访问资格」入口。MFA / 企业微信扫码换票仍继续认证流程。
+                        val shouldContinueAuthFlow = (openAuthIfNeeded && !result.isWebVpnDenied) || (
                             autoTriggerAction && (
                                 result.isMfa ||
-                                    result.isWebVpnDenied ||
                                     (result.channel == SyncChannel.WEBVPN &&
                                         nativeEngine.hasWebVpnTicketCookie() &&
                                         !nativeEngine.hasDirectCasTgc())
@@ -630,18 +664,26 @@ fun SyncPortalScreen(
             onConsumeExternalAuthTrigger()
             activeChannel = trig.channel
             lastWebVpnDenied = trig.isWebVpnDenied
-            lastAuthResumeUrl = trig.resumeUrl
+            lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(trig.isWebVpnDenied, trig.resumeUrl)
             returnScheduleAfterQuickRefresh = trig.autoQuickRefreshAfterLogin
             sessionState = PortalSessionUiState.NEEDS_AUTH
             if (trig.reason.isNotBlank()) {
-                sessionStatusHint = trig.reason
+                sessionStatusHint = OffCampusAccessGuide.deniedReason(trig.reason, trig.isWebVpnDenied)
             }
-            openAuthSheet(
-                channel = trig.channel,
-                resumeUrl = trig.resumeUrl,
-                isMfa = trig.isMfa,
-                autoActionAfter = if (trig.autoQuickRefreshAfterLogin) "quick" else null
-            )
+            if (trig.isWebVpnDenied) {
+                // 被 WebVPN 拒绝不是密码问题：不再自动弹认证页催重试，直接留在教务页展示
+                // lastWebVpnDenied 告警 + 「了解校外访问资格」入口。
+                activePortalMode = 0
+                returnScheduleAfterQuickRefresh = false
+                onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
+            } else {
+                openAuthSheet(
+                    channel = trig.channel,
+                    resumeUrl = trig.resumeUrl,
+                    isMfa = trig.isMfa,
+                    autoActionAfter = if (trig.autoQuickRefreshAfterLogin) "quick" else null
+                )
+            }
         }
     }
 
@@ -862,6 +904,14 @@ fun SyncPortalScreen(
                                         openDiagnosticDialog()
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("校外访问资格自查") },
+                                    leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showOffCampusGuide = true
+                                    }
+                                )
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = {
@@ -948,8 +998,14 @@ fun SyncPortalScreen(
                                     is NativeCallResult.AuthExpired -> if (emptyQueryGate.isCurrent(queryToken)) {
                                         sessionState = PortalSessionUiState.NEEDS_AUTH
                                         recordWebVpnDenied(res.isWebVpnDenied)
-                                        onShowMessage(res.message)
-                                        openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                        if (res.isWebVpnDenied) {
+                                            // 被拒 ≠ 密码错：切回教务同步页展示资格说明与自查入口，不自动重开认证。
+                                            activePortalMode = 0
+                                            onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
+                                        } else {
+                                            onShowMessage(res.message)
+                                            openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                        }
                                     }
                                     is NativeCallResult.EvalIntercept -> if (emptyQueryGate.isCurrent(queryToken)) {
                                         evalInterceptBanner = res.message
@@ -1011,8 +1067,13 @@ fun SyncPortalScreen(
                                         inspectedClassroom = null
                                         sessionState = PortalSessionUiState.NEEDS_AUTH
                                         recordWebVpnDenied(res.isWebVpnDenied)
-                                        onShowMessage(res.message)
-                                        openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                        if (res.isWebVpnDenied) {
+                                            activePortalMode = 0
+                                            onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
+                                        } else {
+                                            onShowMessage(res.message)
+                                            openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                        }
                                     }
                                     is NativeCallResult.EvalIntercept -> if (inspectRoomGate.isCurrent(inspectToken)) {
                                         inspectedClassroom = null
@@ -1140,7 +1201,11 @@ fun SyncPortalScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "暂未连通学校服务器，请检查流量或校园网认证（点此重测）",
+                                    text = if (activeChannel.isOffCampus) {
+                                        "暂未连通学校 WebVPN：请检查流量 / Wi-Fi 后重测；校外使用无需连接校园网"
+                                    } else {
+                                        "暂未连通学校服务器，请检查 Wi-Fi 或先完成校园网认证（点此重测）"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.weight(1f)
@@ -1151,6 +1216,46 @@ fun SyncPortalScreen(
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.size(16.dp)
                                 )
+                            }
+                        }
+                    }
+
+                    // Offline freshness strip: 本机已有同步数据时始终可见（含未登录 / 校外无权限态），
+                    // 让用户明确“不用反复重试登录，旧数据也能离线看”；时间每 60s 由 freshnessNowMs 驱动刷新。
+                    if (hasLocalData) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (hasFreshnessRecord) {
+                                            "离线可用 · 上次同步 $freshnessLabel"
+                                        } else {
+                                            "离线可用 · 上次同步时间未知"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = "数据已保存在本机，断网也能查看课表、成绩与考试。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
                             }
                         }
                     }
@@ -1286,7 +1391,7 @@ fun SyncPortalScreen(
                                                 text = if (activeChannel == SyncChannel.ON_CAMPUS) {
                                                     "校园网直连 · 校内宿舍/教学区推荐"
                                                 } else {
-                                                    "什么是校外 WebVPN？（需校园网账号）"
+                                                    "什么是校外 WebVPN？（看账号是否开通校园网 / VPN 权限）"
                                                 },
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
@@ -1294,14 +1399,25 @@ fun SyncPortalScreen(
                                             )
                                             Text(
                                                 text = if (activeChannel == SyncChannel.ON_CAMPUS) {
-                                                    "直连校内正方教务服务器，不经校外网关，响应最快；同步一次后课表即可长期离线查看。"
+                                                    "直连校内正方教务服务器，不经校外网关，响应最快；同步一次后数据会保存在本机，断网也能查看。"
                                                 } else {
-                                                    "学校官方免费校外网关，无需自备代理；注：学校仅对已开通校园网的学号放行 WebVPN。未办校园网的同学，回校连一次校园网走「校园网直连」刷新即可离线看课，或直接导入同班分享码。"
+                                                    "学校官方 WebVPN 网关：统一身份认证账号与校内相同，区别是账号是否开通校园网 / VPN 校外访问权限。已开通校园网的教职工和同学在校外可直接用统一认证或企业微信扫码登录；未开通校园网的同学可在「海大校园网」公众号 →「VPN服务」自助开通，或回校连一次校园网用「校园网直连」同步后离线查看，也可导入同班分享码。"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 lineHeight = 18.sp
                                             )
+                                            TextButton(
+                                                onClick = { showOffCampusGuide = true },
+                                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                                                modifier = Modifier.align(Alignment.Start)
+                                            ) {
+                                                Text(
+                                                    text = "了解校外访问资格 · 自查是否已开通校园网 / VPN 权限 ›",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
                                         }
                                     }
 
@@ -1316,7 +1432,7 @@ fun SyncPortalScreen(
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Text(
-                                                    text = "学校 WebVPN 提示「未在本地用户库注册」：你的学号密码没错，但学校一般只给开通了校园网的学号开校外权限。\n• 推荐：在校内连一下校园网并点「校园网直连」刷新一次，整学期课表即可永久离线保存；\n• 在校外可找同学发「海屿分享码」免登录导入（需补开 WebVPN 可询海大网管 0759-8203599）：",
+                                                    text = OffCampusAccessGuide.deniedNotice(hasLocalData),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                                     lineHeight = 18.sp
@@ -1366,6 +1482,18 @@ fun SyncPortalScreen(
                                                         Spacer(modifier = Modifier.width(4.dp))
                                                         Text("试企微扫码", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                                     }
+                                                }
+                                                TextButton(
+                                                    onClick = { showOffCampusGuide = true },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                                ) {
+                                                    Text(
+                                                        text = "了解校外访问资格（是否已开通校园网 / VPN 权限）›",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
                                                 }
                                             }
                                         }
@@ -1609,8 +1737,8 @@ fun SyncPortalScreen(
                                         }
 
                                         Text(
-                                            text = if (settings.lastSyncTime.isNotBlank()) {
-                                                "上次同步 ${settings.lastSyncTime}"
+                                            text = if (hasFreshnessRecord) {
+                                                "上次同步 $freshnessLabel"
                                             } else {
                                                 "尚未同步"
                                             },
@@ -1874,7 +2002,27 @@ fun SyncPortalScreen(
         AlertDialog(
             onDismissRequest = { diagnosticDialogText = null },
             title = { Text("教务引擎诊断信息") },
-            text = { Text(info, style = MaterialTheme.typography.bodySmall) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(info, style = MaterialTheme.typography.bodySmall)
+                    TextButton(
+                        onClick = {
+                            diagnosticDialogText = null
+                            showOffCampusGuide = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = "被 WebVPN 拒绝 / 看不懂？点此「校外访问资格自查」›",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1895,6 +2043,53 @@ fun SyncPortalScreen(
                     TextButton(onClick = { diagnosticDialogText = null }) { Text("关闭") }
                 }
             }
+        )
+    }
+
+    // Off-Campus Access Qualification Guide Dialog（校外访问资格自查；全部文案来自 OffCampusAccessGuide）
+    if (showOffCampusGuide) {
+        OffCampusGuideDialog(
+            hasLocalData = hasLocalData,
+            networkStatus = OffCampusAccessGuide.networkStatusLabel(
+                networkProbe.state,
+                networkProbe.isOnWifi,
+                NetworkChannelProbe.isCellularOnly(context)
+            ),
+            onDismiss = { showOffCampusGuide = false },
+            onCopyPhone = {
+                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(
+                    android.content.ClipData.newPlainText("haiyu_webvpn_phone", OffCampusAccessGuide.SERVICE_PHONE)
+                )
+                onShowMessage("已复制服务电话 ${OffCampusAccessGuide.SERVICE_PHONE}（App 不会自动拨号）")
+            },
+            onOpenWebVpn = {
+                showOffCampusGuide = false
+                lastAuthResumeUrl = OffCampusAccessGuide.WEBVPN_CAS_LOGIN_URL
+                if (sessionState == PortalSessionUiState.READY) {
+                    // 已连接时不要把 activeChannel 直接切到 WEBVPN 却不校验（取消登录会留下假的“已连接”）。
+                    // 走现有通道切换+强制校验；若 WebVPN 会话不可用，会落到未登录态并给出登录入口。
+                    switchChannel(SyncChannel.WEBVPN)
+                } else {
+                    manualChannelSelected = true
+                    openAuthSheet(
+                        channel = SyncChannel.WEBVPN,
+                        resumeUrl = OffCampusAccessGuide.WEBVPN_CAS_LOGIN_URL,
+                        autoActionAfter = "all"
+                    )
+                }
+            },
+            onOpenWebVpnInBrowser = {
+                val opened = AppUpdateManager.openUrlInBrowser(context, OffCampusAccessGuide.WEBVPN_CAS_LOGIN_URL)
+                if (!opened) {
+                    onShowMessage("未能打开系统浏览器，请手动访问 webvpn.gdou.edu.cn")
+                }
+            },
+            onOpenShareCode = {
+                showOffCampusGuide = false
+                onOpenShareCode()
+            },
+            primaryActionLabel = if (sessionState == PortalSessionUiState.READY) "切换到校外 WebVPN" else "去 WebVPN 登录"
         )
     }
 
@@ -2000,10 +2195,14 @@ fun SyncPortalScreen(
                                 val expired = outcome.authExpired
                                 if (expired != null) {
                                     sessionState = PortalSessionUiState.NEEDS_AUTH
-                                    lastAuthResumeUrl = expired.resumeUrl
-                                    sessionStatusHint = "登录状态已过期，请重新验证后继续同步"
+                                    lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(expired.isWebVpnDenied, expired.resumeUrl)
+                                    sessionStatusHint = if (expired.isWebVpnDenied) {
+                                        OffCampusAccessGuide.DENIED_REASON
+                                    } else {
+                                        "登录状态已过期，请重新验证后继续同步"
+                                    }
                                     recordWebVpnDenied(expired.isWebVpnDenied)
-                                    if (isScreenActive) {
+                                    if (isScreenActive && !expired.isWebVpnDenied) {
                                         openAuthSheet(
                                             channel = activeChannel,
                                             resumeUrl = expired.resumeUrl,
@@ -2011,7 +2210,10 @@ fun SyncPortalScreen(
                                             autoActionAfter = pendingSyncMode
                                         )
                                     } else {
-                                        onShowMessage("登录状态已过期，请回教务页重新验证后重试")
+                                        onShowMessage(
+                                            if (expired.isWebVpnDenied) OffCampusAccessGuide.DENIED_SHORT_REASON
+                                            else "登录状态已过期，请回教务页重新验证后重试"
+                                        )
                                     }
                                     return@syncBlock
                                 }
