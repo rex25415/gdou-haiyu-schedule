@@ -135,6 +135,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleToolboxBottomSheet
 import io.github.rex25415.haiyu.schedule.ui.components.SyncChangeCenterDialog
+import io.github.rex25415.haiyu.schedule.ui.components.TimetableArchiveSheet
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -334,6 +335,7 @@ fun ScheduleScreen(
     var showPracticeCoursesDialog by remember { mutableStateOf(false) }
     var showLoadDemoConfirm by remember { mutableStateOf(false) }
     var showSyncChangeCenter by remember { mutableStateOf(false) }
+    var showTimetableArchive by remember { mutableStateOf(false) }
 
     val weekPracticeCourses = remember(snapshot.practiceCourses, selectedWeek) {
         snapshot.practiceCourses.filter { it.weeks.isEmpty() || selectedWeek in it.weeks }
@@ -1939,6 +1941,8 @@ fun ScheduleScreen(
             onOpenCampusServices = onOpenCampusServices,
             recentChangeCount = latestSyncChangeCount,
             onOpenSyncChangeCenter = { showSyncChangeCenter = true },
+            archivedTimetableCount = snapshot.archivedTimetables.size,
+            onOpenTimetableArchive = { showTimetableArchive = true },
             onOpenPracticeCourses = { showPracticeCoursesDialog = true },
             onCopyWeekText = { onCopyWeekScheduleText(selectedWeek) },
             onDismiss = { showToolsMenu = false }
@@ -1949,6 +1953,13 @@ fun ScheduleScreen(
         SyncChangeCenterDialog(
             events = snapshot.syncEvents,
             onDismiss = { showSyncChangeCenter = false }
+        )
+    }
+
+    if (showTimetableArchive) {
+        TimetableArchiveSheet(
+            archives = snapshot.archivedTimetables,
+            onDismiss = { showTimetableArchive = false }
         )
     }
 

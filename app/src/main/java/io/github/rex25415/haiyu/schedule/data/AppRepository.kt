@@ -409,6 +409,12 @@ class AppRepository(context: Context) {
                 settings = migrated.settings.copy(
                     scheduleBgFileName = currentBg,
                     settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
+                ),
+                // 旧版本全量备份没有 archivedTimetables 字段（解码为空）：不要清空本机已有历史学期档案；
+                // 备份里带档案时跟随备份恢复。
+                archivedTimetables = resolveArchivedTimetablesForRestore(
+                    currentArchives = _state.value.archivedTimetables,
+                    backupArchives = migrated.archivedTimetables
                 )
             )
             saveSafetySnapshot("恢复全量备份")
@@ -675,6 +681,15 @@ class AppRepository(context: Context) {
         val nextSyncEvents = if (courseHistoryEvent != null) {
             appendSyncHistoryEvent(current.syncEvents, courseHistoryEvent)
         } else current.syncEvents
+        // 「历史学期课表」：真实切学期且旧课表有非示例/非纯手工内容时，先把旧学期 effective 课表留档再覆盖
+        val archiveOnTermSwitch = buildArchiveOnTermSwitch(
+            previous = current,
+            nextSettings = nextSettings,
+            nowMs = syncEpochMs
+        )
+        val nextArchivedTimetables = if (archiveOnTermSwitch != null) {
+            upsertArchivedTimetable(current.archivedTimetables, archiveOnTermSwitch)
+        } else current.archivedTimetables
         // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
         val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
         val cleanedGrades = current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) }
@@ -687,7 +702,8 @@ class AppRepository(context: Context) {
                 grades = cleanedGrades,
                 exams = cleanedExams,
                 settings = nextSettings.copy(courseWeekMoves = retainedMoves),
-                syncEvents = nextSyncEvents
+                syncEvents = nextSyncEvents,
+                archivedTimetables = nextArchivedTimetables
             )
         )
         return detectedCampus
@@ -1156,7 +1172,9 @@ class AppRepository(context: Context) {
                 exams = emptyList(),
                 tasks = emptyList(),
                 settings = current.settings.copy(courseWeekMoves = emptyList()),
-                syncEvents = emptyList()
+                syncEvents = emptyList(),
+                // 清空学业数据时一并清掉历史学期档案；操作前的自动快照（saveSafetySnapshot）可撤销恢复
+                archivedTimetables = emptyList()
             )
         )
     }

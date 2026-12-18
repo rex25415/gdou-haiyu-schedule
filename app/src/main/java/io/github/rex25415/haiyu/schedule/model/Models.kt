@@ -340,6 +340,7 @@ data class SyncHistoryEvent(
 fun AppDataSnapshot.hasRecoverableBackupContent(): Boolean =
     courses.isNotEmpty() || practiceCourses.isNotEmpty() || grades.isNotEmpty() ||
         levelExams.isNotEmpty() || exams.isNotEmpty() || tasks.isNotEmpty() ||
+        archivedTimetables.isNotEmpty() ||
         settings != AppSettings()
 
 /**
@@ -354,7 +355,9 @@ data class BackupContentSummary(
     val examCount: Int = 0,
     val taskCount: Int = 0,
     val courseWeekMoveCount: Int = 0,
-    /** 备份不含任何课表/实践/成绩/等级考/考试/作业 */
+    /** 历史学期课表档案数量 */
+    val archivedTimetableCount: Int = 0,
+    /** 备份不含任何课表/实践/成绩/等级考/考试/作业/历史课表档案 */
     val hasNoAcademicData: Boolean = false,
     /** 备份只剩个性化设置（无学业数据且设置非默认）；恢复它会清空本机全部学业数据 */
     val isSettingsOnly: Boolean = false,
@@ -371,13 +374,14 @@ data class BackupContentSummary(
             else "不含任何可恢复数据"
         }
         return "课表 $courseCount 条 · 实践 $practiceCourseCount 条 · 成绩 $gradeCount 门 · " +
-            "等级考 $levelExamCount 项 · 考试 $examCount 场 · 作业 $taskCount 项"
+            "等级考 $levelExamCount 项 · 考试 $examCount 场 · 作业 $taskCount 项" +
+            if (archivedTimetableCount > 0) " · 历史课表 $archivedTimetableCount 个学期" else ""
     }
 }
 
 fun AppDataSnapshot.backupContentSummary(): BackupContentSummary {
     val hasNoAcademic = courses.isEmpty() && practiceCourses.isEmpty() && grades.isEmpty() &&
-        levelExams.isEmpty() && exams.isEmpty() && tasks.isEmpty()
+        levelExams.isEmpty() && exams.isEmpty() && tasks.isEmpty() && archivedTimetables.isEmpty()
     return BackupContentSummary(
         courseCount = courses.size,
         practiceCourseCount = practiceCourses.size,
@@ -386,6 +390,7 @@ fun AppDataSnapshot.backupContentSummary(): BackupContentSummary {
         examCount = exams.size,
         taskCount = tasks.size,
         courseWeekMoveCount = settings.courseWeekMoves.size,
+        archivedTimetableCount = archivedTimetables.size,
         hasNoAcademicData = hasNoAcademic,
         isSettingsOnly = hasNoAcademic && settings != AppSettings(),
         isRecoverable = hasRecoverableBackupContent()
