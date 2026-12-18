@@ -88,6 +88,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -239,15 +240,16 @@ fun ScheduleScreen(
         }
     }
 
-    val pagerState = rememberPagerState(
-        initialPage = (actualCurrentWeek - 1).coerceIn(0, totalWeeks - 1),
-        pageCount = { totalWeeks }
-    )
     val scope = rememberCoroutineScope()
-    var isDayViewMode by remember { mutableStateOf(false) }
-    var selectedWeekState by remember(totalWeeks) {
+    var isDayViewMode by rememberSaveable { mutableStateOf(false) }
+    var selectedWeekState by rememberSaveable(totalWeeks) {
         mutableIntStateOf(actualCurrentWeek.coerceIn(1, totalWeeks))
     }
+    val pagerState = rememberPagerState(
+        initialPage = (selectedWeekState.coerceIn(1, totalWeeks) - 1).coerceIn(0, totalWeeks - 1),
+        pageCount = { totalWeeks }
+    )
+    var lastAlignedCurrentWeek by rememberSaveable { mutableIntStateOf(actualCurrentWeek) }
 
     fun jumpToWeek(targetWeek: Int) {
         val clamped = targetWeek.coerceIn(1, totalWeeks)
@@ -262,9 +264,21 @@ fun ScheduleScreen(
         }
     }
 
-    // Keep selectedWeekState & pagerState cleanly synchronized across Week Grid <-> Day View switches
-    LaunchedEffect(pagerState.currentPage, isDayViewMode) {
+    var pagerRestoreAligned by remember { mutableStateOf(false) }
+    // 进入页面（含切 Tab 后恢复）先把 pager 对齐到已保存的 selectedWeekState，
+    // 避免 rememberPagerState 的旧页先回写 selectedWeekState 把恢复的周次覆盖掉。
+    LaunchedEffect(Unit) {
         if (!isDayViewMode) {
+            val targetPage = (selectedWeekState - 1).coerceIn(0, totalWeeks - 1)
+            if (pagerState.currentPage != targetPage) {
+                pagerState.scrollToPage(targetPage)
+            }
+        }
+        pagerRestoreAligned = true
+    }
+    // Keep selectedWeekState & pagerState cleanly synchronized across Week Grid <-> Day View switches
+    LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned) {
+        if (pagerRestoreAligned && !isDayViewMode) {
             selectedWeekState = (pagerState.currentPage + 1).coerceIn(1, totalWeeks)
         }
     }
@@ -277,9 +291,12 @@ fun ScheduleScreen(
         }
     }
 
-    // Keep pager aligned if semesterStartDate changes externally
+    // 真实当前周发生变化（跨周/改学期）时才自动跟随；切 Tab 后恢复查看中的周次不被覆盖。
     LaunchedEffect(actualCurrentWeek) {
-        jumpToWeek(actualCurrentWeek)
+        if (lastAlignedCurrentWeek != actualCurrentWeek) {
+            lastAlignedCurrentWeek = actualCurrentWeek
+            jumpToWeek(actualCurrentWeek)
+        }
     }
     LaunchedEffect(weekRequestNonce) {
         if (weekRequestNonce > 0) {
@@ -289,12 +306,13 @@ fun ScheduleScreen(
     }
 
     val selectedWeek = selectedWeekState.coerceIn(1, totalWeeks)
-    var selectedDayOfWeek by remember { mutableIntStateOf(today.dayOfWeek.value) }
+    var selectedDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
     var showWeekPicker by remember { mutableStateOf(false) }
     var showToolsMenu by remember { mutableStateOf(false) }
     var showBellRefDialog by remember { mutableStateOf(false) }
     var showShareCodeDialog by remember { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseItem?>(null) }
+    var pendingDeleteCourse by remember { mutableStateOf<CourseItem?>(null) }
     var conflictSheetData by remember { mutableStateOf<Triple<Int, Int, List<CourseItem>>?>(null) }
     var showAllWeekConflictsSheet by remember { mutableStateOf(false) }
     var singleWeekShiftTarget by remember { mutableStateOf<Pair<CourseItem, Int>?>(null) }
@@ -309,6 +327,7 @@ fun ScheduleScreen(
     var selectedExamDetail by remember { mutableStateOf<ResolvedExamGridBlock?>(null) }
     var showAllWeekExamsSheet by remember { mutableStateOf(false) }
     var showPracticeCoursesDialog by remember { mutableStateOf(false) }
+    var showLoadDemoConfirm by remember { mutableStateOf(false) }
 
     val weekPracticeCourses = remember(snapshot.practiceCourses, selectedWeek) {
         snapshot.practiceCourses.filter { it.weeks.isEmpty() || selectedWeek in it.weeks }
@@ -547,7 +566,7 @@ fun ScheduleScreen(
                 selectedCampus = settings.campus,
                 onSelectCampus = onSelectCampus,
                 onJumpToSync = onJumpToSync,
-                onLoadDemoData = onLoadDemoData,
+                onLoadDemoData = { showLoadDemoConfirm = true },
                 onManualAdd = {
                     editingCourse = null
                     showAddCourseSheet = true
@@ -1586,7 +1605,7 @@ fun ScheduleScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            onDeleteCourse(currentDetail.id)
+                            pendingDeleteCourse = currentDetail
                             detailCourse = null
                         },
                         modifier = Modifier.weight(1f),
@@ -2162,6 +2181,51 @@ fun ScheduleScreen(
             }
         )
     }
+
+    if (showLoadDemoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLoadDemoConfirm = false },
+            title = { Text("用示例数据覆盖当前数据？") },
+            text = {
+                Text(
+                    "加载示例课表会替换现有的课程、成绩、考试与作业 DDL，并重置学期设置。" +
+                        "此操作不可撤销，建议先返回「设置 → 桌面小组件与数据备份」导出全量备份。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLoadDemoConfirm = false
+                        onLoadDemoData()
+                    }
+                ) { Text("仍要加载示例") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLoadDemoConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    pendingDeleteCourse?.let { course ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCourse = null },
+            title = { Text("删除这门课程？") },
+            text = {
+                Text("「${course.name.take(40)}」在本学期的所有周次与课堂笔记将从本机永久删除，无法恢复。若课程来自教务同步，重新同步课表可恢复。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteCourse = null
+                        onDeleteCourse(course.id)
+                    }
+                ) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCourse = null }) { Text("取消") }
+            }
+        )
+    }
 }
 
 /**
@@ -2226,4 +2290,3 @@ private fun LiveNextClassBannerHost(
         onConflictClick = onConflictClick
     )
 }
-

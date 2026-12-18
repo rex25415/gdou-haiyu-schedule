@@ -67,12 +67,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +108,9 @@ import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 data class ExternalAuthTrigger(
@@ -136,6 +141,11 @@ private enum class PortalSessionUiState {
 fun SyncPortalScreen(
     nativeEngine: GdouNativeSyncEngine,
     settings: AppSettings,
+    hostScope: CoroutineScope,
+    isSyncing: Boolean = false,
+    onHostSyncBegin: () -> Int? = { null },
+    onHostSyncEnd: (Int) -> Unit = {},
+    onHostSyncJobStarted: (Job) -> Unit = {},
     courses: List<CourseItem> = emptyList(),
     gradesCount: Int = 0,
     examsCount: Int = 0,
@@ -151,7 +161,6 @@ fun SyncPortalScreen(
         onDismissed: (wasFullBrowser: Boolean) -> Unit
     ) -> Unit,
     onLoginStateChanged: (Boolean) -> Unit,
-    onSyncStateChanged: (Boolean) -> Unit,
     onUpdateChannelPrefs: (preferOffCampus: Boolean, preferDesktopUa: Boolean, preferLegacyWfw: Boolean) -> Unit,
     onToggleFavoriteBuilding: (GdouCampus, String) -> Unit = { _, _ -> },
     onToggleFavoriteClassroom: (GdouCampus, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
@@ -180,9 +189,13 @@ fun SyncPortalScreen(
         )
     }
     var manualChannelSelected by remember { mutableStateOf(false) }
-    var activePortalMode by remember { mutableIntStateOf(requestedMode.coerceIn(0, 1)) }
+    var activePortalMode by rememberSaveable { mutableIntStateOf(requestedMode.coerceIn(0, 1)) }
+    var appliedModeRequestNonce by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(modeRequestNonce) {
-        if (modeRequestNonce > 0) activePortalMode = requestedMode.coerceIn(0, 1)
+        if (modeRequestNonce > 0 && modeRequestNonce != appliedModeRequestNonce) {
+            appliedModeRequestNonce = modeRequestNonce
+            activePortalMode = requestedMode.coerceIn(0, 1)
+        }
     }
 
     val initialSessionWarm = remember(activeChannel) { nativeEngine.isSessionWarm(activeChannel) }
@@ -207,7 +220,6 @@ fun SyncPortalScreen(
     }
     var probeTrigger by remember { mutableIntStateOf(0) }
 
-    var isSyncing by remember { mutableStateOf(false) }
     var syncStatusText by remember { mutableStateOf<String?>(null) }
     var pendingSyncMode by remember { mutableStateOf("all") }
     var pendingAutoActionAfterAuth by remember { mutableStateOf<String?>(null) } // "quick" | "all" | "courses" | "exams" | "empty_room" | null
@@ -224,11 +236,23 @@ fun SyncPortalScreen(
     var emptyClassroomSummary by remember { mutableStateOf("") }
     var inspectedClassroom by remember { mutableStateOf<ClassroomDaySchedule?>(null) }
     var isInspectingRoom by remember { mutableStateOf(false) }
+    var isQueryingEmptyRooms by remember { mutableStateOf(false) }
+    var isScreenActive by remember { mutableStateOf(true) }
+
+    val emptyQueryGate = remember { UiRequestGate() }
+    val inspectRoomGate = remember { UiRequestGate() }
+    val verifyGate = remember { UiRequestGate() }
+    val channelIntentGate = remember { UiRequestGate() }
+    var emptyQueryJob by remember { mutableStateOf<Job?>(null) }
+    var inspectRoomJob by remember { mutableStateOf<Job?>(null) }
+    var verifyJob by remember { mutableStateOf<Job?>(null) }
 
     val isLoggedIntoJw = sessionState == PortalSessionUiState.READY
 
     LaunchedEffect(isLoggedIntoJw) { onLoginStateChanged(isLoggedIntoJw) }
-    LaunchedEffect(isSyncing) { onSyncStateChanged(isSyncing) }
+    DisposableEffect(Unit) {
+        onDispose { isScreenActive = false }
+    }
 
     fun extractGradeSkipReason(summary: String): String? {
         return Regex("成绩跳过\\(([^)]+)\\)").find(summary)?.groupValues?.getOrNull(1)?.trim()
@@ -268,6 +292,25 @@ fun SyncPortalScreen(
         if (isDenied) {
             onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
         }
+    }
+
+    /**
+     * 长耗时同步统一跑在根级 scope 上：切 tab 不会取消任务，也不依赖本页是否仍被组合。
+     * 根侧通过与 [onHostSyncBegin]/[onHostSyncEnd] 配套的 generation 维护唯一 isSyncing。
+     */
+    fun launchHostSync(block: suspend () -> Unit) {
+        if (isSyncing) return
+        val token = onHostSyncBegin() ?: return
+        val job = hostScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                block()
+            } finally {
+                syncStatusText = null
+                onHostSyncEnd(token)
+            }
+        }
+        onHostSyncJobStarted(job)
+        job.start()
     }
 
     fun openAuthSheet(
@@ -353,8 +396,7 @@ fun SyncPortalScreen(
     fun runQuickRefreshInWorkbench(channel: SyncChannel = activeChannel) {
         if (isSyncing) return
         val previousCoursesSnapshot = courses
-        scope.launch {
-            isSyncing = true
+        launchHostSync {
             syncStatusText = "正在刷新课表并检查调课..."
             val outcome = nativeEngine.quickRefreshCourses(
                 context = context,
@@ -365,7 +407,6 @@ fun SyncPortalScreen(
                 preferLegacyWfw = false,
                 onProgress = { msg -> syncStatusText = msg }
             )
-            isSyncing = false
             syncStatusText = null
             when (outcome) {
                 is QuickRefreshNativeOutcome.Success -> {
@@ -397,7 +438,8 @@ fun SyncPortalScreen(
                     )
                     if (returnScheduleAfterQuickRefresh) {
                         returnScheduleAfterQuickRefresh = false
-                        onSyncFinishedJumpSchedule()
+                        // 用户已切离教务页时不要跨页强行把人拽回课表，结果已通过 toast 说明。
+                        if (isScreenActive) onSyncFinishedJumpSchedule()
                     }
                 }
                 is QuickRefreshNativeOutcome.NeedsLogin -> {
@@ -406,12 +448,17 @@ fun SyncPortalScreen(
                     recordWebVpnDenied(outcome.isWebVpnDenied)
                     lastAuthResumeUrl = outcome.resumeUrl
                     sessionStatusHint = outcome.reason
-                    openAuthSheet(
-                        channel = outcome.channel,
-                        resumeUrl = outcome.resumeUrl,
-                        isMfa = outcome.isMfa,
-                        autoActionAfter = "quick"
-                    )
+                    if (isScreenActive) {
+                        openAuthSheet(
+                            channel = outcome.channel,
+                            resumeUrl = outcome.resumeUrl,
+                            isMfa = outcome.isMfa,
+                            autoActionAfter = "quick"
+                        )
+                    } else {
+                        returnScheduleAfterQuickRefresh = false
+                        onShowMessage(outcome.reason)
+                    }
                 }
                 is QuickRefreshNativeOutcome.Error -> {
                     returnScheduleAfterQuickRefresh = false
@@ -425,18 +472,22 @@ fun SyncPortalScreen(
     fun startSyncFlow(mode: String) {
         if (isSyncing) return
         pendingSyncMode = mode
-        scope.launch {
+        launchHostSync syncBlock@{
             if (mode == "grades") {
-                isSyncing = true
                 syncStatusText = "正在同步历史成绩与绩点..."
                 val res = nativeEngine.syncModules(activeChannel, "grades", "", "", "") { syncStatusText = it }
-                isSyncing = false
                 syncStatusText = null
                 if (res.authExpired != null) {
+                    val expired = res.authExpired
                     sessionState = PortalSessionUiState.NEEDS_AUTH
-                    recordWebVpnDenied(res.authExpired.isWebVpnDenied)
-                    openAuthSheet(activeChannel, res.authExpired.resumeUrl, isMfa = res.authExpired.isMfa)
-                    return@launch
+                    recordWebVpnDenied(expired.isWebVpnDenied)
+                    lastAuthResumeUrl = expired.resumeUrl
+                    if (isScreenActive) {
+                        openAuthSheet(activeChannel, expired.resumeUrl, isMfa = expired.isMfa)
+                    } else {
+                        onShowMessage("登录状态已过期，请回教务页重新验证后重试")
+                    }
+                    return@syncBlock
                 }
                 if (res.evalInterceptMessage != null) evalInterceptBanner = res.evalInterceptMessage
                 val gOk = res.gradesResult as? NativeCallResult.Success
@@ -444,38 +495,42 @@ fun SyncPortalScreen(
                     onGradesSynced(gOk.data.grades, gOk.data.levelExams)
                     extractGradeSkipReason(res.summaryText)?.let { onGradeSkipReasonChanged(it) }
                     syncSuccessSummary = res.summaryText
+                    if (!isScreenActive) onShowMessage("成绩同步完成")
                 } else {
                     onShowMessage(res.errorText ?: "成绩同步失败")
                 }
-                return@launch
+                return@syncBlock
             }
 
-            isSyncing = true
             syncStatusText = "正在读取学年学期..."
             when (val opts = nativeEngine.fetchAcademicOptions(activeChannel)) {
                 is NativeCallResult.Success -> {
-                    isSyncing = false
                     syncStatusText = null
                     sessionState = PortalSessionUiState.READY
-                    termOptionsDialog = opts.data
+                    if (isScreenActive) {
+                        termOptionsDialog = opts.data
+                    } else {
+                        onShowMessage("已读取学年学期；请切回教务页重新发起指定学期同步")
+                    }
                 }
                 is NativeCallResult.AuthExpired -> {
-                    isSyncing = false
                     syncStatusText = null
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     recordWebVpnDenied(opts.isWebVpnDenied)
                     lastAuthResumeUrl = opts.resumeUrl
                     sessionStatusHint = opts.message
-                    openAuthSheet(activeChannel, opts.resumeUrl, isMfa = opts.isMfa, autoActionAfter = mode)
+                    if (isScreenActive) {
+                        openAuthSheet(activeChannel, opts.resumeUrl, isMfa = opts.isMfa, autoActionAfter = mode)
+                    } else {
+                        onShowMessage("登录状态已过期，请回教务页重新验证后重试")
+                    }
                 }
                 is NativeCallResult.EvalIntercept -> {
-                    isSyncing = false
                     syncStatusText = null
                     evalInterceptBanner = opts.message
                     onShowMessage(opts.message)
                 }
                 is NativeCallResult.Failure -> {
-                    isSyncing = false
                     syncStatusText = null
                     if (opts.isNetworkError && activeChannel == SyncChannel.ON_CAMPUS) {
                         probeTrigger++
@@ -487,71 +542,82 @@ fun SyncPortalScreen(
     }
 
     verifySessionNow = { channel, forceReverify, autoTriggerAction, openAuthIfNeeded, checkingHint ->
-        scope.launch {
-            val warmHit = !forceReverify && nativeEngine.isSessionWarm(channel)
-            if (!warmHit) {
-                sessionState = PortalSessionUiState.CHECKING
-                sessionStatusHint = checkingHint
-            }
-            val result = nativeEngine.establishOrVerifySession(channel, forceReverify = forceReverify)
-            isPostAuthConnecting = false
-            when (result) {
-                is SessionCheckResult.Ready -> {
-                    activeChannel = result.channel
-                    if (result.channel == SyncChannel.WEBVPN && (!settings.preferOffCampusChannel || settings.preferLegacyWfw)) {
-                        onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
-                    }
-                    sessionState = PortalSessionUiState.READY
-                    sessionLatencyMs = result.latencyMs
-                    lastWebVpnDenied = false
-                    sessionStatusHint = "连接正常"
-                    if (autoTriggerAction) {
-                        val pending = pendingAutoActionAfterAuth
-                        pendingAutoActionAfterAuth = null
-                        when (pending) {
-                            "quick" -> runQuickRefreshInWorkbench(result.channel)
-                            "empty_room" -> activePortalMode = 1
-                            "all", "courses", "exams" -> startSyncFlow(pending)
-                            else -> startSyncFlow("all")
+        // 最新一次校验才可回写状态；旧请求在 await 返回后会被直接丢弃。
+        val verifyToken = verifyGate.next()
+        verifyJob?.cancel()
+        verifyJob = scope.launch {
+            try {
+                val warmHit = !forceReverify && nativeEngine.isSessionWarm(channel)
+                if (!warmHit) {
+                    sessionState = PortalSessionUiState.CHECKING
+                    sessionStatusHint = checkingHint
+                }
+                val result = nativeEngine.establishOrVerifySession(channel, forceReverify = forceReverify)
+                if (!verifyGate.isCurrent(verifyToken)) return@launch
+                isPostAuthConnecting = false
+                when (result) {
+                    is SessionCheckResult.Ready -> {
+                        activeChannel = result.channel
+                        if (result.channel == SyncChannel.WEBVPN && (!settings.preferOffCampusChannel || settings.preferLegacyWfw)) {
+                            onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
                         }
-                    } else {
-                        // Silently warm academic year/semester picker in background -> 0ms instant open on tap!
-                        scope.launch { nativeEngine.prefetchAcademicOptionsQuietly(result.channel) }
+                        sessionState = PortalSessionUiState.READY
+                        sessionLatencyMs = result.latencyMs
+                        lastWebVpnDenied = false
+                        sessionStatusHint = "连接正常"
+                        if (autoTriggerAction) {
+                            val pending = pendingAutoActionAfterAuth
+                            pendingAutoActionAfterAuth = null
+                            when (pending) {
+                                "quick" -> runQuickRefreshInWorkbench(result.channel)
+                                "empty_room" -> activePortalMode = 1
+                                "all", "courses", "exams" -> startSyncFlow(pending)
+                                else -> startSyncFlow("all")
+                            }
+                        } else {
+                            // Silently warm academic year/semester picker in background -> 0ms instant open on tap!
+                            scope.launch { nativeEngine.prefetchAcademicOptionsQuietly(result.channel) }
+                        }
                     }
-                }
-                is SessionCheckResult.NeedsAuth -> {
-                    activeChannel = result.channel
-                    sessionState = PortalSessionUiState.NEEDS_AUTH
-                    lastAuthResumeUrl = result.resumeUrl
-                    recordWebVpnDenied(result.isWebVpnDenied)
-                    sessionStatusHint = result.reason
-                    val shouldContinueAuthFlow = openAuthIfNeeded || (
-                        autoTriggerAction && (
-                            result.isMfa ||
-                                result.isWebVpnDenied ||
-                                (result.channel == SyncChannel.WEBVPN &&
-                                    nativeEngine.hasWebVpnTicketCookie() &&
-                                    !nativeEngine.hasDirectCasTgc())
+                    is SessionCheckResult.NeedsAuth -> {
+                        activeChannel = result.channel
+                        sessionState = PortalSessionUiState.NEEDS_AUTH
+                        lastAuthResumeUrl = result.resumeUrl
+                        recordWebVpnDenied(result.isWebVpnDenied)
+                        sessionStatusHint = result.reason
+                        val shouldContinueAuthFlow = openAuthIfNeeded || (
+                            autoTriggerAction && (
+                                result.isMfa ||
+                                    result.isWebVpnDenied ||
+                                    (result.channel == SyncChannel.WEBVPN &&
+                                        nativeEngine.hasWebVpnTicketCookie() &&
+                                        !nativeEngine.hasDirectCasTgc())
+                                )
                             )
-                        )
-                    if (shouldContinueAuthFlow) {
-                        openAuthSheet(
-                            channel = result.channel,
-                            resumeUrl = result.resumeUrl,
-                            isMfa = result.isMfa,
-                            autoActionAfter = pendingAutoActionAfterAuth ?: "all"
-                        )
-                    } else {
+                        if (shouldContinueAuthFlow) {
+                            openAuthSheet(
+                                channel = result.channel,
+                                resumeUrl = result.resumeUrl,
+                                isMfa = result.isMfa,
+                                autoActionAfter = pendingAutoActionAfterAuth ?: "all"
+                            )
+                        } else {
+                            returnScheduleAfterQuickRefresh = false
+                        }
+                    }
+                    is SessionCheckResult.NetworkError -> {
+                        sessionState = PortalSessionUiState.NETWORK_ERROR
+                        sessionStatusHint = result.message
                         returnScheduleAfterQuickRefresh = false
+                        if (channel == SyncChannel.ON_CAMPUS) {
+                            probeTrigger++
+                        }
                     }
                 }
-                is SessionCheckResult.NetworkError -> {
-                    sessionState = PortalSessionUiState.NETWORK_ERROR
-                    sessionStatusHint = result.message
-                    returnScheduleAfterQuickRefresh = false
-                    if (channel == SyncChannel.ON_CAMPUS) {
-                        probeTrigger++
-                    }
+            } finally {
+                if (verifyGate.isCurrent(verifyToken)) {
+                    isPostAuthConnecting = false
+                    verifyJob = null
                 }
             }
         }
@@ -594,12 +660,15 @@ fun SyncPortalScreen(
 
     // Lightweight background network probe (invalidates instantly when Wi-Fi / Cellular / VPN changes)
     LaunchedEffect(probeTrigger) {
+        val probeIntent = channelIntentGate.current()
         val probe = NetworkChannelProbe.probeCached(
             context = context,
             maxAgeMs = 45_000L,
             forceRefresh = probeTrigger > 0
         )
         networkProbe = probe
+        // 用户在探测期间手动选过通道时，旧的自动降级/恢复结果不得再改通道与发起校验。
+        if (!channelIntentGate.isCurrent(probeIntent)) return@LaunchedEffect
         if (sessionState != PortalSessionUiState.READY) {
             if (NetworkChannelProbe.shouldAutoFallbackToOffCampus(activeChannel.isOffCampus, probe.state)) {
                 activeChannel = SyncChannel.WEBVPN
@@ -621,10 +690,12 @@ fun SyncPortalScreen(
     }
 
     fun switchChannel(target: SyncChannel, persistChoice: Boolean = true) {
+        val intentToken = channelIntentGate.next()
         if (target == SyncChannel.ON_CAMPUS) {
             scope.launch {
                 val probe = NetworkChannelProbe.probeCached(context, forceRefresh = true)
                 networkProbe = probe
+                if (!channelIntentGate.isCurrent(intentToken)) return@launch
                 when (probe.state) {
                     CampusNetworkState.OFF_CAMPUS_ONLY -> {
                         manualChannelSelected = false
@@ -841,7 +912,7 @@ fun SyncPortalScreen(
                     settings = settings,
                     courses = courses,
                     isLoggedIntoJw = isLoggedIntoJw,
-                    isQuerying = isSyncing,
+                    isQuerying = isQueryingEmptyRooms,
                     results = emptyClassroomResults,
                     summary = emptyClassroomSummary,
                     inspectedSchedule = inspectedClassroom,
@@ -851,101 +922,119 @@ fun SyncPortalScreen(
                         openAuthSheet(activeChannel, autoActionAfter = "empty_room")
                     },
                     onExecuteQuery = { campusKeyword, weekNumber, dayOfWeek, startSection, endSection, buildingKeyword ->
-                        scope.launch {
-                            isSyncing = true
-                            syncStatusText = "正在查询${campusKeyword}校区空教室..."
-                            when (
-                                val res = nativeEngine.queryEmptyClassrooms(
-                                    channel = activeChannel,
-                                    campusKeyword = campusKeyword,
-                                    weekNumber = weekNumber,
-                                    dayOfWeek = dayOfWeek,
-                                    startSection = startSection,
-                                    endSection = endSection,
-                                    buildingKeyword = buildingKeyword,
-                                    fallbackAcademicYear = settings.lastSyncYearCode,
-                                    fallbackSemesterCode = settings.lastSyncSemesterCode
-                                )
-                            ) {
-                                is NativeCallResult.Success -> {
-                                    emptyClassroomResults = res.data.rooms
-                                    emptyClassroomSummary = res.data.summary
+                        // 新的筛选/点击总是使上一笔查询失效并取消它，旧响应不可覆盖新条件的结果。
+                        val queryToken = emptyQueryGate.next()
+                        emptyQueryJob?.cancel()
+                        isQueryingEmptyRooms = true
+                        emptyQueryJob = scope.launch {
+                            try {
+                                when (
+                                    val res = nativeEngine.queryEmptyClassrooms(
+                                        channel = activeChannel,
+                                        campusKeyword = campusKeyword,
+                                        weekNumber = weekNumber,
+                                        dayOfWeek = dayOfWeek,
+                                        startSection = startSection,
+                                        endSection = endSection,
+                                        buildingKeyword = buildingKeyword,
+                                        fallbackAcademicYear = settings.lastSyncYearCode,
+                                        fallbackSemesterCode = settings.lastSyncSemesterCode
+                                    )
+                                ) {
+                                    is NativeCallResult.Success -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                        emptyClassroomResults = res.data.rooms
+                                        emptyClassroomSummary = res.data.summary
+                                    }
+                                    is NativeCallResult.AuthExpired -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                        sessionState = PortalSessionUiState.NEEDS_AUTH
+                                        recordWebVpnDenied(res.isWebVpnDenied)
+                                        onShowMessage(res.message)
+                                        openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                    }
+                                    is NativeCallResult.EvalIntercept -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                        evalInterceptBanner = res.message
+                                        onShowMessage(res.message)
+                                    }
+                                    is NativeCallResult.Failure -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                        onShowMessage(res.message)
+                                    }
                                 }
-                                is NativeCallResult.AuthExpired -> {
-                                    sessionState = PortalSessionUiState.NEEDS_AUTH
-                                    recordWebVpnDenied(res.isWebVpnDenied)
-                                    onShowMessage(res.message)
-                                    openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
-                                }
-                                is NativeCallResult.EvalIntercept -> {
-                                    evalInterceptBanner = res.message
-                                    onShowMessage(res.message)
-                                }
-                                is NativeCallResult.Failure -> {
-                                    onShowMessage(res.message)
+                            } finally {
+                                if (emptyQueryGate.isCurrent(queryToken)) {
+                                    isQueryingEmptyRooms = false
+                                    emptyQueryJob = null
                                 }
                             }
-                            isSyncing = false
-                            syncStatusText = null
                         }
                     },
                     onInspectRoomDay = { campus, weekNumber, dayOfWeek, buildingName, roomName, seats, roomType ->
-                        scope.launch {
-                            isInspectingRoom = true
-                            inspectedClassroom = ClassroomDaySchedule(
-                                campus = campus,
-                                building = buildingName,
-                                roomName = roomName,
-                                weekNumber = weekNumber,
-                                dayOfWeek = dayOfWeek,
-                                seats = seats,
-                                roomType = roomType,
-                                slots = emptyList()
-                            )
-                            when (
-                                val res = nativeEngine.inspectRoomDaySchedule(
-                                    channel = activeChannel,
-                                    campusKeyword = campus.label.removeSuffix("校区"),
-                                    weekNumber = weekNumber,
-                                    dayOfWeek = dayOfWeek,
-                                    buildingName = buildingName,
-                                    roomName = roomName,
-                                    fallbackAcademicYear = settings.lastSyncYearCode,
-                                    fallbackSemesterCode = settings.lastSyncSemesterCode
-                                )
-                            ) {
-                                is NativeCallResult.Success -> {
-                                    inspectedClassroom = ClassroomDaySchedule(
-                                        campus = campus,
-                                        building = res.data.building.ifBlank { buildingName },
-                                        roomName = res.data.roomName.ifBlank { roomName },
-                                        weekNumber = res.data.weekNumber,
-                                        dayOfWeek = res.data.dayOfWeek,
-                                        seats = res.data.seats.ifBlank { seats },
-                                        roomType = res.data.roomType.ifBlank { roomType },
-                                        slots = res.data.slots
+                        val inspectToken = inspectRoomGate.next()
+                        inspectRoomJob?.cancel()
+                        isInspectingRoom = true
+                        inspectedClassroom = ClassroomDaySchedule(
+                            campus = campus,
+                            building = buildingName,
+                            roomName = roomName,
+                            weekNumber = weekNumber,
+                            dayOfWeek = dayOfWeek,
+                            seats = seats,
+                            roomType = roomType,
+                            slots = emptyList()
+                        )
+                        inspectRoomJob = scope.launch {
+                            try {
+                                when (
+                                    val res = nativeEngine.inspectRoomDaySchedule(
+                                        channel = activeChannel,
+                                        campusKeyword = campus.label.removeSuffix("校区"),
+                                        weekNumber = weekNumber,
+                                        dayOfWeek = dayOfWeek,
+                                        buildingName = buildingName,
+                                        roomName = roomName,
+                                        fallbackAcademicYear = settings.lastSyncYearCode,
+                                        fallbackSemesterCode = settings.lastSyncSemesterCode
                                     )
+                                ) {
+                                    is NativeCallResult.Success -> if (inspectRoomGate.isCurrent(inspectToken)) {
+                                        inspectedClassroom = ClassroomDaySchedule(
+                                            campus = campus,
+                                            building = res.data.building.ifBlank { buildingName },
+                                            roomName = res.data.roomName.ifBlank { roomName },
+                                            weekNumber = res.data.weekNumber,
+                                            dayOfWeek = res.data.dayOfWeek,
+                                            seats = res.data.seats.ifBlank { seats },
+                                            roomType = res.data.roomType.ifBlank { roomType },
+                                            slots = res.data.slots
+                                        )
+                                    }
+                                    is NativeCallResult.AuthExpired -> if (inspectRoomGate.isCurrent(inspectToken)) {
+                                        inspectedClassroom = null
+                                        sessionState = PortalSessionUiState.NEEDS_AUTH
+                                        recordWebVpnDenied(res.isWebVpnDenied)
+                                        onShowMessage(res.message)
+                                        openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                    }
+                                    is NativeCallResult.EvalIntercept -> if (inspectRoomGate.isCurrent(inspectToken)) {
+                                        inspectedClassroom = null
+                                        onShowMessage(res.message)
+                                    }
+                                    is NativeCallResult.Failure -> if (inspectRoomGate.isCurrent(inspectToken)) {
+                                        inspectedClassroom = null
+                                        onShowMessage(res.message)
+                                    }
                                 }
-                                is NativeCallResult.AuthExpired -> {
-                                    inspectedClassroom = null
-                                    sessionState = PortalSessionUiState.NEEDS_AUTH
-                                    recordWebVpnDenied(res.isWebVpnDenied)
-                                    onShowMessage(res.message)
-                                    openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
-                                }
-                                is NativeCallResult.EvalIntercept -> {
-                                    inspectedClassroom = null
-                                    onShowMessage(res.message)
-                                }
-                                is NativeCallResult.Failure -> {
-                                    inspectedClassroom = null
-                                    onShowMessage(res.message)
+                            } finally {
+                                if (inspectRoomGate.isCurrent(inspectToken)) {
+                                    isInspectingRoom = false
+                                    inspectRoomJob = null
                                 }
                             }
-                            isInspectingRoom = false
                         }
                     },
                     onDismissInspectedRoom = {
+                        inspectRoomGate.invalidate()
+                        inspectRoomJob?.cancel()
+                        inspectRoomJob = null
                         isInspectingRoom = false
                         inspectedClassroom = null
                     },
@@ -1749,7 +1838,9 @@ fun SyncPortalScreen(
         }
 
         // Floating Sync Progress Pill (sync mode only — EmptyClassroomPane renders its own inline spinner!)
-        if (isSyncing && syncStatusText != null && activePortalMode == 0) {
+        // 任务由根级 scope 托管：切回教务页时局部进度文案可能已丢失，但 isSyncing 仍为 true，
+        // 这里用兜底文案保证重新进入时仍能看到“正在同步”的明确反馈。
+        if (isSyncing && activePortalMode == 0) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.inverseSurface,
@@ -1769,7 +1860,7 @@ fun SyncPortalScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = syncStatusText!!,
+                        text = syncStatusText ?: "正在同步，请稍候...",
                         color = MaterialTheme.colorScheme.inverseOnSurface,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -1892,8 +1983,7 @@ fun SyncPortalScreen(
                         termOptionsDialog = null
                         if (yOpt != null && sOpt != null) {
                             val label = "${yOpt.text} ${sOpt.text}"
-                            scope.launch {
-                                isSyncing = true
+                            launchHostSync syncBlock@{
                                 syncStatusText = "正在同步 $label 数据..."
                                 val outcome = nativeEngine.syncModules(
                                     channel = activeChannel,
@@ -1903,19 +1993,27 @@ fun SyncPortalScreen(
                                     termLabel = label,
                                     onProgress = { msg -> syncStatusText = msg }
                                 )
-                                isSyncing = false
                                 syncStatusText = null
 
-                                if (outcome.authExpired != null && outcome.summaryText.isBlank()) {
+                                // 引擎即使带回部分成功分页，只要登录态已过期，也必须先走续期提示，
+                                // 不能把半套数据当成功展示或静默丢弃登录提示。
+                                val expired = outcome.authExpired
+                                if (expired != null) {
                                     sessionState = PortalSessionUiState.NEEDS_AUTH
-                                    recordWebVpnDenied(outcome.authExpired.isWebVpnDenied)
-                                    openAuthSheet(
-                                        channel = activeChannel,
-                                        resumeUrl = outcome.authExpired.resumeUrl,
-                                        isMfa = outcome.authExpired.isMfa,
-                                        autoActionAfter = pendingSyncMode
-                                    )
-                                    return@launch
+                                    lastAuthResumeUrl = expired.resumeUrl
+                                    sessionStatusHint = "登录状态已过期，请重新验证后继续同步"
+                                    recordWebVpnDenied(expired.isWebVpnDenied)
+                                    if (isScreenActive) {
+                                        openAuthSheet(
+                                            channel = activeChannel,
+                                            resumeUrl = expired.resumeUrl,
+                                            isMfa = expired.isMfa,
+                                            autoActionAfter = pendingSyncMode
+                                        )
+                                    } else {
+                                        onShowMessage("登录状态已过期，请回教务页重新验证后重试")
+                                    }
+                                    return@syncBlock
                                 }
 
                                 (outcome.coursesResult as? NativeCallResult.Success)?.data?.let { c ->
@@ -1942,6 +2040,7 @@ fun SyncPortalScreen(
                                 if (outcome.summaryText.isNotBlank()) {
                                     extractGradeSkipReason(outcome.summaryText)?.let { onGradeSkipReasonChanged(it) }
                                     syncSuccessSummary = outcome.summaryText
+                                    if (!isScreenActive) onShowMessage("同步完成，数据已离线保存")
                                 } else {
                                     onShowMessage(outcome.errorText ?: "同步未获取到有效数据")
                                 }
@@ -2036,6 +2135,27 @@ private fun SyncOverviewMetricTile(
                 maxLines = 1
             )
         }
+    }
+}
+
+/**
+ * 单调递增的请求代次（纯 Kotlin，便于 JVM 单测）：
+ * 只有持有最新 token 的协程可以回写状态；[invalidate] 用于关闭弹层/退出时使在途响应作废。
+ */
+internal class UiRequestGate {
+    private var generation = 0
+
+    fun current(): Int = generation
+
+    fun next(): Int {
+        generation += 1
+        return generation
+    }
+
+    fun isCurrent(token: Int): Boolean = token == generation
+
+    fun invalidate() {
+        generation += 1
     }
 }
 

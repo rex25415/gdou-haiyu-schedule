@@ -690,7 +690,7 @@ fun EmptyClassroomPane(
                                                     if (queryWeek > 1) {
                                                         val nextW = queryWeek - 1
                                                         queryWeek = nextW
-                                                        if (isLoggedIntoJw && results != null) {
+                                                        if (isLoggedIntoJw) {
                                                             triggerFullCampusQuery(weekNum = nextW)
                                                         }
                                                     }
@@ -712,7 +712,7 @@ fun EmptyClassroomPane(
                                                     if (queryWeek < settings.totalWeeks) {
                                                         val nextW = queryWeek + 1
                                                         queryWeek = nextW
-                                                        if (isLoggedIntoJw && results != null) {
+                                                        if (isLoggedIntoJw) {
                                                             triggerFullCampusQuery(weekNum = nextW)
                                                         }
                                                     }
@@ -739,7 +739,7 @@ fun EmptyClassroomPane(
                                             .clickable {
                                                 val changed = queryDay != d
                                                 queryDay = d
-                                                if (changed && isLoggedIntoJw && results != null) {
+                                                if (changed && isLoggedIntoJw) {
                                                     triggerFullCampusQuery(dayNum = d)
                                                 }
                                             }

@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +88,7 @@ import io.github.rex25415.haiyu.schedule.ui.screens.ExternalAuthTrigger
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.SettingsScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.SyncPortalScreen
+import io.github.rex25415.haiyu.schedule.ui.screens.UiRequestGate
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTheme
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
@@ -94,6 +96,8 @@ import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
 import io.github.rex25415.haiyu.schedule.update.UpdateCheckResult
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -108,9 +112,14 @@ private data class ActiveWebSheetSession(
     val onDismissed: (wasFullBrowser: Boolean) -> Unit
 )
 
+private data class PendingBackupRestore(
+    val rawJson: String,
+    val displayName: String?
+)
+
 @Composable
 fun HaiyuApp(
-    onRequestNotificationPermission: ((() -> Unit)?) -> Unit,
+    onRequestNotificationPermission: ((Boolean) -> Unit) -> Unit,
     onSystemBarThemeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -120,10 +129,13 @@ fun HaiyuApp(
     val snapshot by repo.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val tabSaveableStateHolder = rememberSaveableStateHolder()
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var isJwLoggedIn by remember { mutableStateOf(false) }
     var isJwSyncing by remember { mutableStateOf(false) }
+    val syncRequestGate = remember { UiRequestGate() }
+    var activeSyncJob by remember { mutableStateOf<Job?>(null) }
     var externalAuthTrigger by remember { mutableStateOf(ExternalAuthTrigger()) }
     var academicRequestedSubTab by rememberSaveable { mutableIntStateOf(-1) }
     var academicSubTabNonce by rememberSaveable { mutableIntStateOf(0) }
@@ -145,6 +157,27 @@ fun HaiyuApp(
     var showGlobalFeedbackDialog by remember { mutableStateOf(false) }
     var feedbackSyncContext by remember { mutableStateOf<String?>(null) }
     var pendingNoticeForTask by remember { mutableStateOf<CampusNoticeItem?>(null) }
+    var pendingBackupRestore by remember { mutableStateOf<PendingBackupRestore?>(null) }
+
+    // Root-owned sync lease: survives tab switches, is single-flight and generation-safe.
+    fun beginHostSync(): Int? {
+        if (isJwSyncing) return null
+        isJwSyncing = true
+        return syncRequestGate.next()
+    }
+
+    fun endHostSync(token: Int) {
+        if (!syncRequestGate.isCurrent(token)) return
+        isJwSyncing = false
+        activeSyncJob = null
+    }
+
+    fun cancelHostSync() {
+        syncRequestGate.invalidate()
+        isJwSyncing = false
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+    }
 
     // Zero-permission legacy package (cn.gdou.haiyu.schedule <= v2.7.0) detection off the UI thread!
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -255,6 +288,8 @@ fun HaiyuApp(
     fun importShareCode(raw: String, jumpToSchedule: Boolean = false) {
         val result = repo.importScheduleShareCode(raw)
         result.onSuccess { count ->
+            // 新导入的课表不应被后台仍在跑的同步结果覆盖。
+            cancelHostSync()
             syncWidgetsAndReminders()
             if (jumpToSchedule) currentTab = 0
             showToast("导入成功：已导入 $count 条课程并同步校历")
@@ -334,18 +369,37 @@ fun HaiyuApp(
 
     fun importFullBackupUri(uri: Uri) {
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val readResult: Result<String> = withContext(Dispatchers.IO) {
                 try {
-                    val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: return@withContext Result.failure<String>(IllegalArgumentException("无法读取所选备份文件"))
+                    input.use { stream ->
                         val bytes = stream.readBytes()
                         if (bytes.size > 5 * 1024 * 1024) {
-                            return@withContext Result.failure<String>(IllegalArgumentException("备份文件过大（超过 5MB）"))
+                            Result.failure<String>(IllegalArgumentException("备份文件过大（超过 5MB）"))
+                        } else {
+                            Result.success(bytes.toString(Charsets.UTF_8))
                         }
-                        bytes.toString(Charsets.UTF_8)
-                    } ?: return@withContext Result.failure<String>(IllegalArgumentException("无法读取所选备份文件"))
-                    repo.importFullBackupJson(raw)
+                    }
                 } catch (e: Exception) {
-                    Result.failure(IllegalArgumentException("读取备份失败：${e.message ?: "未知错误"}"))
+                    Result.failure<String>(IllegalArgumentException("读取备份失败：${e.message ?: "未知错误"}"))
+                }
+            }
+            readResult.onSuccess { raw ->
+                pendingBackupRestore = PendingBackupRestore(raw, uri.lastPathSegment)
+            }.onFailure { err ->
+                showToast(err.message ?: "读取备份失败")
+            }
+        }
+    }
+
+    fun applyFullBackupRestore(rawJson: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    repo.importFullBackupJson(rawJson)
+                } catch (e: Exception) {
+                    Result.failure(IllegalArgumentException("备份恢复失败：${e.message ?: "未知错误"}"))
                 }
             }
             result.onSuccess { summary ->
@@ -379,8 +433,7 @@ fun HaiyuApp(
 
     // Zero-WebView Native Background Quick Refresh (0ms UI jank, ~0MB extra RAM!)
     fun triggerQuickRefreshSchedule() {
-        if (isJwSyncing) return
-        isJwSyncing = true
+        val syncToken = beginHostSync() ?: return
         showToast("正在快速刷新课表...")
         val snap = snapshot
         val preferred = when (nativeEngine.lastReadyChannel) {
@@ -388,68 +441,73 @@ fun HaiyuApp(
             SyncChannel.WEBVPN -> SyncChannel.WEBVPN
             else -> if (snap.settings.preferOffCampusChannel) SyncChannel.WEBVPN else SyncChannel.ON_CAMPUS
         }
-        scope.launch {
-            val outcome = nativeEngine.quickRefreshCourses(
-                context = context,
-                preferredChannel = preferred,
-                savedYear = snap.settings.lastSyncYearCode,
-                savedSem = snap.settings.lastSyncSemesterCode,
-                savedTermLabel = snap.settings.academicYearLabel,
-                preferLegacyWfw = false
-            )
-            isJwSyncing = false
-            when (outcome) {
-                is QuickRefreshNativeOutcome.Success -> {
-                    isJwLoggedIn = true
-                    if (outcome.channel == SyncChannel.WEBVPN && (!snap.settings.preferOffCampusChannel || snap.settings.preferLegacyWfw)) {
-                        repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val outcome = nativeEngine.quickRefreshCourses(
+                    context = context,
+                    preferredChannel = preferred,
+                    savedYear = snap.settings.lastSyncYearCode,
+                    savedSem = snap.settings.lastSyncSemesterCode,
+                    savedTermLabel = snap.settings.academicYearLabel,
+                    preferLegacyWfw = false
+                )
+                when (outcome) {
+                    is QuickRefreshNativeOutcome.Success -> {
+                        isJwLoggedIn = true
+                        if (outcome.channel == SyncChannel.WEBVPN && (!snap.settings.preferOffCampusChannel || snap.settings.preferLegacyWfw)) {
+                            repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+                        }
+                        val diff = GdouNativeSyncEngine.summarizeCourseRefreshDiff(
+                            previousCourses = snap.courses,
+                            nextCourses = outcome.courses,
+                            practiceCount = outcome.practiceCourses.size
+                        )
+                        val detected = repo.replaceSyncedCourses(
+                            courses = outcome.courses,
+                            semesterStartDate = outcome.startDate,
+                            totalWeeks = outcome.totalWeeks,
+                            academicYearLabel = outcome.termLabel,
+                            yearCode = outcome.yearCode,
+                            semesterCode = outcome.semesterCode,
+                            detectedCampusId = outcome.detectedCampusId,
+                            practiceCourses = outcome.practiceCourses
+                        )
+                        syncWidgetsAndReminders()
+                        val campusChanged = detected != null && detected != snap.settings.campus
+                        showToast(
+                            if (campusChanged) "${diff.message} · 已切换「${detected!!.label}」作息"
+                            else diff.message
+                        )
                     }
-                    val diff = GdouNativeSyncEngine.summarizeCourseRefreshDiff(
-                        previousCourses = snap.courses,
-                        nextCourses = outcome.courses,
-                        practiceCount = outcome.practiceCourses.size
-                    )
-                    val detected = repo.replaceSyncedCourses(
-                        courses = outcome.courses,
-                        semesterStartDate = outcome.startDate,
-                        totalWeeks = outcome.totalWeeks,
-                        academicYearLabel = outcome.termLabel,
-                        yearCode = outcome.yearCode,
-                        semesterCode = outcome.semesterCode,
-                        detectedCampusId = outcome.detectedCampusId,
-                        practiceCourses = outcome.practiceCourses
-                    )
-                    syncWidgetsAndReminders()
-                    val campusChanged = detected != null && detected != snap.settings.campus
-                    showToast(
-                        if (campusChanged) "${diff.message} · 已切换「${detected!!.label}」作息"
-                        else diff.message
-                    )
-                }
-                is QuickRefreshNativeOutcome.NeedsLogin -> {
-                    isJwLoggedIn = false
-                    if (outcome.isWebVpnDenied) {
-                        repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+                    is QuickRefreshNativeOutcome.NeedsLogin -> {
+                        isJwLoggedIn = false
+                        if (outcome.isWebVpnDenied) {
+                            repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+                        }
+                        externalAuthTrigger = ExternalAuthTrigger(
+                            nonce = externalAuthTrigger.nonce + 1,
+                            channel = outcome.channel,
+                            resumeUrl = outcome.resumeUrl,
+                            reason = outcome.reason,
+                            isMfa = outcome.isMfa,
+                            isWebVpnDenied = outcome.isWebVpnDenied,
+                            autoQuickRefreshAfterLogin = true
+                        )
+                        syncRequestedMode = 0
+                        syncModeNonce++
+                        currentTab = 1
+                        showToast(outcome.reason)
                     }
-                    externalAuthTrigger = ExternalAuthTrigger(
-                        nonce = externalAuthTrigger.nonce + 1,
-                        channel = outcome.channel,
-                        resumeUrl = outcome.resumeUrl,
-                        reason = outcome.reason,
-                        isMfa = outcome.isMfa,
-                        isWebVpnDenied = outcome.isWebVpnDenied,
-                        autoQuickRefreshAfterLogin = true
-                    )
-                    syncRequestedMode = 0
-                    syncModeNonce++
-                    currentTab = 1
-                    showToast(outcome.reason)
+                    is QuickRefreshNativeOutcome.Error -> {
+                        showToast(outcome.message)
+                    }
                 }
-                is QuickRefreshNativeOutcome.Error -> {
-                    showToast(outcome.message)
-                }
+            } finally {
+                endHostSync(syncToken)
             }
         }
+        activeSyncJob = job
+        job.start()
     }
 
     HaiyuTheme(
@@ -518,6 +576,7 @@ fun HaiyuApp(
                         animationSpec = tween(durationMillis = 150),
                         label = "mainTabTransition"
                     ) { tab ->
+                        tabSaveableStateHolder.SaveableStateProvider(key = tab) {
                         when (tab) {
                         1 -> SyncPortalScreen(
                             nativeEngine = nativeEngine,
@@ -525,6 +584,11 @@ fun HaiyuApp(
                             courses = snapshot.courses,
                             gradesCount = snapshot.grades.size,
                             examsCount = snapshot.exams.size,
+                            hostScope = scope,
+                            isSyncing = isJwSyncing,
+                            onHostSyncBegin = { beginHostSync() },
+                            onHostSyncEnd = { token -> endHostSync(token) },
+                            onHostSyncJobStarted = { job -> activeSyncJob = job },
                             requestedMode = syncRequestedMode,
                             modeRequestNonce = syncModeNonce,
                             autoStartSyncOnEnter = pendingAutoSyncOnEnter,
@@ -539,7 +603,6 @@ fun HaiyuApp(
                                 )
                             },
                             onLoginStateChanged = { isJwLoggedIn = it },
-                            onSyncStateChanged = { isJwSyncing = it },
                             onUpdateChannelPrefs = { offCampus, desktopUa, legacyWfw ->
                                 repo.updateSettings {
                                     it.copy(
@@ -631,6 +694,7 @@ fun HaiyuApp(
                                     showToast("已切换至${campus.label}作息规则")
                                 },
                                 onLoadDemoData = {
+                                    cancelHostSync()
                                     repo.loadDemoData()
                                     syncWidgetsAndReminders()
                                     showToast("已加载${snapshot.settings.campus.label}示例课表、作业、成绩与考场")
@@ -882,16 +946,31 @@ fun HaiyuApp(
                                     showToast(msg)
                                 },
                                 onToggleReminder = { enabled ->
-                                    if (enabled) onRequestNotificationPermission(null)
-                                    repo.updateSettings { it.copy(reminderEnabled = enabled) }
-                                    ClassReminderScheduler.rescheduleNextReminder(context)
-                                    showToast(if (enabled) "已开启课前与考前精准提醒" else "已关闭提醒")
+                                    if (!enabled) {
+                                        repo.updateSettings { it.copy(reminderEnabled = false) }
+                                        ClassReminderScheduler.rescheduleNextReminder(context)
+                                        showToast("已关闭提醒")
+                                    } else {
+                                        onRequestNotificationPermission { granted ->
+                                            repo.updateSettings { it.copy(reminderEnabled = granted) }
+                                            ClassReminderScheduler.rescheduleNextReminder(context)
+                                            if (granted) {
+                                                showToast("已开启课前与考前精准提醒")
+                                            } else {
+                                                showToast("未授予通知权限，无法开启提醒；请在系统设置中允许「海屿空间」发送通知后重试")
+                                            }
+                                        }
+                                    }
                                 },
                                 onTestNotification = {
                                     // Android 13+ 先在系统弹窗拿到通知权限，再真正发通知；不能先发后授权导致静默丢失
-                                    onRequestNotificationPermission {
-                                        ClassReminderScheduler.sendTestNotification(context)
-                                        showToast("已发送测试通知，请查看手机通知栏")
+                                    onRequestNotificationPermission { granted ->
+                                        if (granted) {
+                                            ClassReminderScheduler.sendTestNotification(context)
+                                            showToast("已发送测试通知，请查看手机通知栏")
+                                        } else {
+                                            showToast("未授予通知权限，无法发送测试通知")
+                                        }
                                     }
                                 },
                                 onRefreshWidget = {
@@ -913,25 +992,28 @@ fun HaiyuApp(
                                 onCopyShareCode = { copyShareCode(it) },
                                 onImportShareCode = { importShareCode(it) },
                                 onLoadDemoData = {
+                                    cancelHostSync()
                                     repo.loadDemoData()
                                     syncWidgetsAndReminders()
                                     showToast("已加载示例数据")
                                 },
                                 onLogoutJwSession = {
+                                    cancelHostSync()
                                     nativeEngine.clearAllCookiesAndCache()
                                     try { WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
                                     repo.updateSettings { it.copy(preferLegacyWfw = false) }
                                     isJwLoggedIn = false
-                                    isJwSyncing = false
                                     showToast("已彻底退出教务账号并清除浏览器缓存")
                                 },
                                 onClearAllData = {
+                                    cancelHostSync()
                                     repo.clearAllAcademicData()
                                     syncWidgetsAndReminders()
                                     showToast("已清空所有本地课表、作业、成绩与考场")
                                 },
                                 onOpenCampusServices = { showCampusServicesSheet = true }
                             )
+                        }
                         }
                     }
                 }
@@ -1122,6 +1204,31 @@ fun HaiyuApp(
                     }
                 },
                 onDismiss = { showGlobalFeedbackDialog = false }
+            )
+        }
+
+        pendingBackupRestore?.let { pending ->
+            val displayName = pending.displayName?.takeIf { it.isNotBlank() }?.take(48)
+            AlertDialog(
+                onDismissRequest = { pendingBackupRestore = null },
+                title = { Text("从备份恢复并覆盖本机数据？") },
+                text = {
+                    Text(
+                        "将从${if (displayName != null) "「$displayName」" else "所选备份文件"}恢复课表、作业 DDL、成绩、考试与设置，并替换本机现有数据。此操作不可撤销，建议先导出当前全量备份。"
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            pendingBackupRestore = null
+                            cancelHostSync()
+                            applyFullBackupRestore(pending.rawJson)
+                        }
+                    ) { Text("确认恢复") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingBackupRestore = null }) { Text("取消") }
+                }
             )
         }
 
