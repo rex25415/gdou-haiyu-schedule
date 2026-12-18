@@ -1287,7 +1287,7 @@ fun HaiyuApp(
                         if (settingsOnlyWarning != null) {
                             append(settingsOnlyWarning).append('\n')
                         }
-                        append("此操作不可撤销，建议先导出当前全量备份。")
+                        append("建议先导出当前全量备份；确认后会先保存操作前快照，可在「设置 → 桌面小组件与数据备份」撤销上一次批量覆盖。")
                     })
                 },
                 confirmButton = {
