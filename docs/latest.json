@@ -1,16 +1,16 @@
 {
-  "tagName": "v3.7.1",
-  "versionName": "3.7.1",
-  "title": "海屿空间 v3.7.1",
-  "apkFileName": "HaiyuSchedule-GDOU-v3.7.1.apk",
-  "apkSizeBytes": 2180485,
-  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.7.1/HaiyuSchedule-GDOU-v3.7.1.apk",
-  "expectedSha256": "4775d206dc95e0aecc99df75bc56f258be1e1427e210935e56071902d7f70646",
-  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.7.1",
+  "tagName": "v3.8.0",
+  "versionName": "3.8.0",
+  "title": "海屿空间 v3.8.0",
+  "apkFileName": "HaiyuSchedule-GDOU-v3.8.0.apk",
+  "apkSizeBytes": 2328885,
+  "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.8.0/HaiyuSchedule-GDOU-v3.8.0.apk",
+  "expectedSha256": "a124ac34acd834db232a43c5f6ac4dc14cfa363c16110aa8bbac3900d370647d",
+  "htmlUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.8.0",
   "mirrorPrefixes": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://ghproxy.net/"
   ],
-  "releaseNotes": "💬 致各位海大同学：海屿空间 v3.7.1 是一次以「数据可信 + 同步可靠」为核心的专项更新，覆盖安装自动保留全部课表、成绩与设置：\n\n- 🗓️ 单周调课/调休不再被同步“复活”：本地覆盖层在每次刷新后保留你的调整，不再出现同一周两份同名课\n- 📝 成绩「我的备注」独立保存，重新同步不再覆盖；教务分项以最新为准\n- 🛡️ 同步与查空教室 fail-closed：分页后续页失败、校历缺失、单间教室部分时段失败都不再用半截数据覆盖或误判；退出登录后在途响应不会写回 Cookie；静默续期保留 MFA / WebVPN 提示\n- 🔔 提醒更准：同一时刻多条 DDL / 多场考试合并提醒，放假倒数日不再当考试提醒；Android 13+ 测试通知授权后再发送；冷启动、新加或手动刷新小组件自动补排闹钟\n- 📚 学期边界自愈：首页快刷自动识别新学期默认学年学期，校历缺失不再沿用旧起点；加载示例课表先确认；仅等级考/实践时也能看到入口"
+  "releaseNotes": "💬 海屿空间 v3.8.0 来了！这次我们把「隐私安全、数据韧性、每天顺不顺手、同步快不快」一起补上；覆盖安装自动保留全部课表、成绩、笔记与设置。\n\n- 🔐 隐私安全大升级：应用锁（系统锁屏/生物识别，0/1/5 分钟宽限）、防截屏与最近任务保护、锁屏通知隐私、成绩遮罩；新增 .hyenc 密码加密全量备份（忘记密码无法找回）。\n- 🛟 数据不怕丢：数据时光机自动保留最近 12 份快照（每日首次打开、批量覆盖前、手动），恢复前先看数量/课程/考试差异并自动另存当前状态；同步自动记录调课动态、切学期自动留存历史课表。\n- 📅 每天更顺手：今日/本周议程把课程、考试、DDL 排成时间轴；DDL 2.0 支持截止时间、优先级、提前提醒、搜索筛选与延后1天；超过 7 天未同步会提醒；每日简报时间 5 档可调。\n- 🔔 公告与导出：教务公告按你的课程/教师/教学班匹配「与你相关 / 可能相关」，新公告标「新」并在入口红点；成绩与课表支持 CSV 导出。\n- 🚀 校外与同步更快：新增校外访问资格自查与离线新鲜度；乐观 cookie 快刷跳过前置校验、options 与课表并行、并发单飞与跨进程端点缓存。冷启动首页快刷实测约 1.45 秒（此前约 2.34 秒，单次样本，校园网有波动）。\n- 🧱 底层更稳：本地数据写入统一串行化防覆盖、顶层 schemaVersion 迁移、小组件/提醒副作用去抖、生命周期感知收集、本地崩溃日志（只存本机，反馈时附带）。\n- ✅ 359 项 JVM 单测全绿（35 个套件）、Android Lint 0 Errors；Android 15 模拟器完成应用锁、防截屏、加密备份、数据时光机、DDL/议程/CSV 与性能回归。"
 }
