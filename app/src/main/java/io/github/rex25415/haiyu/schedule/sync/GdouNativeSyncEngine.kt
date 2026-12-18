@@ -12,7 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -35,6 +37,8 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 enum class SyncChannel(val id: String, val label: String) {
     WEBVPN("webvpn", "校外 WebVPN"),
@@ -344,6 +348,52 @@ class GdouNativeSyncEngine(
 
     internal fun currentSessionEpoch(): Long = sessionEpoch.get()
 
+    /**
+     * 操作级会话代次：由顶层同步入口（syncModules / quickRefreshCourses / fetchAcademicOptions / 查空教室 等）
+     * 写入协程上下文，操作内所有子协程、循环和 HTTP 调用共享同一个起始 epoch。
+     * - 单次请求校验只能作废「退出时恰好已在途」的那一跳；
+     * - 操作级校验保证退出登录后，同一操作后续的补发/翻页/重试/候选端点请求也立即作废，
+     *   不会重新抓取新的 sessionEpoch 继续发请求、写 Cookie 或提交已算好的结果；
+     * - 嵌套入口复用外层元素，不重新捕获，避免外层操作被退出后内层调用又获得新代次。
+     */
+    private class SyncOperationEpoch(val epoch: Long) :
+        AbstractCoroutineContextElement(SyncOperationEpoch) {
+        companion object Key : CoroutineContext.Key<SyncOperationEpoch>
+    }
+
+    /** 取得当前操作代次；不在 [SyncOperationEpoch] 上下文中时退化为当前会话代次（便于单测直接调用内部实现）。 */
+    private suspend fun operationEpoch(): Long =
+        currentCoroutineContext()[SyncOperationEpoch]?.epoch ?: sessionEpoch.get()
+
+    /**
+     * 安装/复用操作级 epoch，并在操作返回前再次确认代次未变：退出登录（clearAllCookiesAndCache）后，
+     * 即使结果已经算好，也返回 [onAborted] 指定的“已取消”结果，绝不把旧账号数据交给上层落库。
+     */
+    private suspend fun <T> runSyncOperation(onAborted: () -> T, block: suspend () -> T): T {
+        val existing = currentCoroutineContext()[SyncOperationEpoch]
+        val opEpoch = existing?.epoch ?: sessionEpoch.get()
+        val result = if (existing != null) {
+            block()
+        } else {
+            withContext(SyncOperationEpoch(opEpoch)) { block() }
+        }
+        return if (sessionEpoch.get() != opEpoch) onAborted() else result
+    }
+
+    private fun abortedHttpOutcome(url: String): HttpOutcome =
+        HttpOutcome(0, url, "", "", networkError = true, errorDetail = "会话已退出，请求已作废")
+
+    private fun clearEmptyRoomCaches(channel: SyncChannel? = null) {
+        if (channel == null) {
+            emptyRoomCtxCache.clear()
+            emptyRoomQueryCache.clear()
+        } else {
+            val prefix = "${channel.name}|"
+            emptyRoomCtxCache.keys.removeIf { it.startsWith(prefix) }
+            emptyRoomQueryCache.keys.removeIf { it.startsWith(prefix) }
+        }
+    }
+
     private fun casLoginEndpoint(): String = casLoginBaseOverride?.trimEnd('/') ?: GdouSyncScript.URL_AUTH_SERVER
     private fun webVpnRootUrl(): String = webVpnHostOverride?.trimEnd('/') ?: "https://webvpn.gdou.edu.cn"
     private fun wfwRootUrl(): String = wfwHostOverride?.trimEnd('/') ?: "https://wfw.gdou.edu.cn"
@@ -417,9 +467,9 @@ class GdouNativeSyncEngine(
      * - 校外 4G/5G 可直连 authserver.gdou.edu.cn，无需经过 WebVPN 或 wfw 代理；
      * - 彻底绕开 wfw 代理吞掉 302 跳转并改写 service 参数的历史死循环，同时打通校园网 <-> 5G 零密码漫游！
      */
-    private fun mintCasServiceTicket(serviceUrl: String, timeoutMs: Int = 8_000): CasTicketMintResult {
+    private suspend fun mintCasServiceTicket(serviceUrl: String, timeoutMs: Int = 8_000): CasTicketMintResult {
         val reqUrl = "${casLoginEndpoint()}?service=${urlEncode(serviceUrl)}"
-        val epochAtStart = sessionEpoch.get()
+        val epochAtStart = operationEpoch()
         if (!isAllowedRequestUrl(reqUrl)) {
             return CasTicketMintResult.NetworkError("拦截了非官方统一认证地址")
         }
@@ -562,6 +612,16 @@ class GdouNativeSyncEngine(
         channel: SyncChannel,
         forceReverify: Boolean = false,
         allowAutoWfwFailover: Boolean = true
+    ): SessionCheckResult = runSyncOperation(
+        onAborted = { SessionCheckResult.NetworkError(channel, "会话已退出，请求已作废") }
+    ) {
+        establishOrVerifySessionInternal(channel, forceReverify, allowAutoWfwFailover)
+    }
+
+    private suspend fun establishOrVerifySessionInternal(
+        channel: SyncChannel,
+        forceReverify: Boolean = false,
+        allowAutoWfwFailover: Boolean = true
     ): SessionCheckResult = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
         engineLog(msg = "verifyStart ch=${channel.name} force=$forceReverify failover=$allowAutoWfwFailover ${cookieFlagsSummary()}")
@@ -666,7 +726,7 @@ class GdouNativeSyncEngine(
 
         // Headless CAS ST renewal if JW JSESSIONID (or outer WebVPN ticket) expired while first-party CASTGC is still valid
         val initialExpired = !resp.networkError && !resp.isMfa && !resp.isWebVpnDenied &&
-            (resp.authExpired || isAuthExpiredStatus(resp.statusCode) || isAuthExpiredHtml(resp.body))
+            (isAuthExpiredHttpOutcome(resp) || isAuthExpiredHtml(resp.body))
         if (initialExpired && casBridgeEnabled() && hasDirectCasTgc()) {
             engineLog(msg = "verifyInitialExpired ch=${channel.name} code=${resp.statusCode} final=${sanitizeUrlForLog(resp.finalUrl)} -> casRenew")
             when (channel) {
@@ -805,7 +865,7 @@ class GdouNativeSyncEngine(
                 isMfa = true
             )
         }
-        if (resp.authExpired || isAuthExpiredStatus(resp.statusCode) || isAuthExpiredHtml(resp.body)) {
+        if (isAuthExpiredHttpOutcome(resp) || isAuthExpiredHtml(resp.body)) {
             if (channel == SyncChannel.WEBVPN) {
                 val vpnHost = GdouSyncScript.extractHostLower(webVpnRootUrl())
                 val finalHost = GdouSyncScript.extractHostLower(resp.finalUrl)
@@ -922,6 +982,15 @@ class GdouNativeSyncEngine(
     suspend fun fetchAcademicOptions(
         channel: SyncChannel,
         forceRefresh: Boolean = false
+    ): NativeCallResult<TermOptionsPayload> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        fetchAcademicOptionsInternal(channel, forceRefresh)
+    }
+
+    private suspend fun fetchAcademicOptionsInternal(
+        channel: SyncChannel,
+        forceRefresh: Boolean = false
     ): NativeCallResult<TermOptionsPayload> = withSilentCasRetry(
         channel = channel,
         isRetryableAuthExpired = { res ->
@@ -944,14 +1013,17 @@ class GdouNativeSyncEngine(
             var authOutcome: NativeCallResult.AuthExpired? = null
             var evalHint: String? = null
             var sawNetworkError = false
+            var sawHttpFailure = false
+            var httpFailureHint = ""
 
             for (ep in eps) {
+                currentCoroutineContext().ensureActive()
                 val resp = executeHttp(buildJwUrl(channel, ep), "GET", channel)
                 if (resp.networkError) {
                     sawNetworkError = true
                     continue
                 }
-                if (resp.isWebVpnDenied || resp.isMfa || resp.authExpired || isAuthExpiredStatus(resp.statusCode)) {
+                if (isAuthExpiredHttpOutcome(resp)) {
                     invalidateSessionCache(channel)
                     authOutcome = NativeCallResult.AuthExpired(
                         resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
@@ -961,6 +1033,25 @@ class GdouNativeSyncEngine(
                         isMfa = resp.isMfa,
                         isWebVpnDenied = resp.isWebVpnDenied
                     )
+                    continue
+                }
+                if (resp.statusCode !in 200..299) {
+                    // 403/404 等非认证失败是端点级错误：继续试下一个候选，不能当登录过期清会话缓存，
+                    // 全部候选都失败时再把“未开放/无权限”等映射结果交给 UI，而不是误报 fallback 成功。
+                    sawHttpFailure = true
+                    if (httpFailureHint.isEmpty()) {
+                        httpFailureHint = classifyNonJsonHtml(
+                            resp.body,
+                            "教务服务响应异常（HTTP ${resp.statusCode}），请稍后重试"
+                        )
+                    }
+                    continue
+                }
+                if (resp.body.isBlank()) {
+                    sawHttpFailure = true
+                    if (httpFailureHint.isEmpty()) {
+                        httpFailureHint = classifyNonJsonHtml(resp.body, "教务返回了空页面，请稍后重试")
+                    }
                     continue
                 }
                 if (resp.body.isNotBlank() && isEvalInterceptHtml(resp.body)) {
@@ -1005,6 +1096,11 @@ class GdouNativeSyncEngine(
             if (sawNetworkError) {
                 return@withContext NativeCallResult.Failure("网络波动或暂未连通学校教务，请检查网络或切换通道", isNetworkError = true)
             }
+            if (sawHttpFailure) {
+                return@withContext NativeCallResult.Failure(
+                    httpFailureHint.ifBlank { "教务服务响应异常，请稍后重试" }
+                )
+            }
             // Fallback heuristic options if server omitted select dropdowns while authenticated
             val defY = getDefaultAcademicYear()
             val isFirst = isDefaultFirstSemester()
@@ -1035,6 +1131,8 @@ class GdouNativeSyncEngine(
         if (cached != null && !cached.second.isFallback && System.currentTimeMillis() - cached.first < 10 * 60_000L) return
         try {
             fetchAcademicOptions(channel, forceRefresh = false)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Throwable) {}
     }
 
@@ -1048,13 +1146,24 @@ class GdouNativeSyncEngine(
         semesterCode: String,
         termLabel: String,
         onProgress: (String) -> Unit = {}
+    ): FullSyncNativeOutcome = runSyncOperation(
+        onAborted = { FullSyncNativeOutcome(errorText = "会话已退出，本次同步已取消") }
+    ) {
+        syncModulesInternal(channel, mode, academicYear, semesterCode, termLabel, onProgress)
+    }
+
+    private suspend fun syncModulesInternal(
+        channel: SyncChannel,
+        mode: String,
+        academicYear: String,
+        semesterCode: String,
+        termLabel: String,
+        onProgress: (String) -> Unit = {}
     ): FullSyncNativeOutcome = withSilentCasRetry(
         channel = channel,
         isRetryableAuthExpired = { out ->
-            out.authExpired != null &&
-                out.summaryText.isBlank() &&
-                !out.authExpired.isMfa &&
-                !out.authExpired.isWebVpnDenied
+            val expired = out.authExpired
+            expired != null && !expired.isMfa && !expired.isWebVpnDenied
         },
         mapRenewNeedsAuth = { renewalNeedsAuthToFullSync(channel, it) }
     ) {
@@ -1155,6 +1264,8 @@ class GdouNativeSyncEngine(
                     gradesResult = gRes,
                     examsResult = eRes,
                     summaryText = "同步完成：" + summary.joinToString(" · "),
+                    errorText = if (authExpired != null) failures.firstOrNull() else null,
+                    authExpired = authExpired,
                     evalInterceptMessage = evalMsg
                 )
             }
@@ -1219,6 +1330,22 @@ class GdouNativeSyncEngine(
      * 会话过期自动纯 HTTP 跟 CAS 302 静默续期。
      */
     suspend fun quickRefreshCourses(
+        context: Context?,
+        preferredChannel: SyncChannel,
+        savedYear: String,
+        savedSem: String,
+        savedTermLabel: String,
+        preferLegacyWfw: Boolean = false,
+        onProgress: (String) -> Unit = {}
+    ): QuickRefreshNativeOutcome = runSyncOperation(
+        onAborted = { QuickRefreshNativeOutcome.Error("会话已退出，本次刷新已取消") }
+    ) {
+        quickRefreshCoursesInternal(
+            context, preferredChannel, savedYear, savedSem, savedTermLabel, preferLegacyWfw, onProgress
+        )
+    }
+
+    private suspend fun quickRefreshCoursesInternal(
         context: Context?,
         preferredChannel: SyncChannel,
         savedYear: String,
@@ -1366,6 +1493,16 @@ class GdouNativeSyncEngine(
         channel: SyncChannel,
         academicYear: String,
         semesterCode: String
+    ): NativeCallResult<SyncedCoursesNativeResult> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        syncCoursesAndCalendarInternal(channel, academicYear, semesterCode)
+    }
+
+    private suspend fun syncCoursesAndCalendarInternal(
+        channel: SyncChannel,
+        academicYear: String,
+        semesterCode: String
     ): NativeCallResult<SyncedCoursesNativeResult> = withContext(Dispatchers.IO) {
         val formBody = "xnm=${urlEncode(academicYear)}&xqm=${urlEncode(semesterCode)}&kzlx=ck&xsdm=&kclbdm="
         var (kbResp, semInfo) = coroutineScope {
@@ -1393,6 +1530,7 @@ class GdouNativeSyncEngine(
                 addAll(discovered.scheduleDataEps)
             }
             for (ep in retryEps) {
+                currentCoroutineContext().ensureActive()
                 val retried = executeHttp(buildJwUrl(channel, ep), "POST", channel, formBody = formBody, expectJson = true)
                 val t = retried.body.trim()
                 if ((retried.statusCode in 200..299 && (t.startsWith("{") || t.startsWith("["))) ||
@@ -1404,7 +1542,7 @@ class GdouNativeSyncEngine(
             }
         }
 
-        if (kbResp.isWebVpnDenied || kbResp.isMfa || kbResp.authExpired || isAuthExpiredStatus(kbResp.statusCode)) {
+        if (isAuthExpiredHttpOutcome(kbResp)) {
             invalidateSessionCache(channel)
             return@withContext NativeCallResult.AuthExpired(
                 resumeUrl = resolveInteractiveResumeUrl(channel, kbResp.finalUrl),
@@ -1515,6 +1653,9 @@ class GdouNativeSyncEngine(
         val maxWeek = merged.flatMap { it.weeks }.maxOrNull() ?: 16
         val totalWeeks = maxOf(maxWeek, semInfo?.second ?: 20)
         lastVerifiedAt[channel] = System.currentTimeMillis()
+        // 课程同步成功即视为确认了（可能已变化的）当前学年学期：清空空教室上下文/结果缓存，
+        // 避免开学换学期后仍用旧 xnm/xqm 的上下文和旧空闲教室结果。
+        clearEmptyRoomCaches(channel)
         NativeCallResult.Success(
             SyncedCoursesNativeResult(
                 courses = merged,
@@ -1527,6 +1668,11 @@ class GdouNativeSyncEngine(
     }
 
     suspend fun syncGradesAndLevelExams(channel: SyncChannel): NativeCallResult<SyncedGradesNativeResult> =
+        runSyncOperation(onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }) {
+            syncGradesAndLevelExamsInternal(channel)
+        }
+
+    private suspend fun syncGradesAndLevelExamsInternal(channel: SyncChannel): NativeCallResult<SyncedGradesNativeResult> =
         withContext(Dispatchers.IO) {
             coroutineScope {
                 suspend fun queryGradesOnce(ep: String, xnmVal: String, xqmVal: String): PaginatedOutcome {
@@ -1606,6 +1752,7 @@ class GdouNativeSyncEngine(
                 var authOutcome: NativeCallResult.AuthExpired? = null
 
                 for (ep in endpoints) {
+                    currentCoroutineContext().ensureActive()
                     val res = queryGradesOnce(ep, "", "")
                     if (!res.ok) {
                         if (res.authExpired || res.isMfa || res.isWebVpnDenied) {
@@ -1645,15 +1792,55 @@ class GdouNativeSyncEngine(
                     val yearResults = (0 until 6).map { offset ->
                         async { queryGradesOnce(ep, (curY - offset).toString(), "") }
                     }.awaitAll()
+                    var yearAuthOutcome: NativeCallResult.AuthExpired? = null
+                    var yearFailureHint = ""
+                    var yearFailed = false
                     val seen = HashSet<String>()
                     val collected = mutableListOf<GradeItem>()
                     for (r in yearResults) {
-                        if (r.ok && r.items.isNotEmpty()) {
+                        currentCoroutineContext().ensureActive()
+                        if (!r.ok) {
+                            // 近 6 学年是并行补查：任何一年失败都不能当“该年无成绩”静默跳过，否则残缺列表会被当成
+                            // 全量成功提交，上层 replaceSyncedGrades 会据此覆盖并丢弃本地缺失年份的历史成绩。
+                            if (r.authExpired || r.isMfa || r.isWebVpnDenied) {
+                                if (yearAuthOutcome == null) {
+                                    yearAuthOutcome = NativeCallResult.AuthExpired(
+                                        resumeUrl = resolveInteractiveResumeUrl(channel, r.resumeUrl),
+                                        message = if (r.isMfa) "需要完成二次验证" else "登录状态已过期，请重新登录",
+                                        isMfa = r.isMfa,
+                                        isWebVpnDenied = r.isWebVpnDenied
+                                    )
+                                }
+                            } else {
+                                yearFailed = true
+                                if (yearFailureHint.isEmpty()) {
+                                    yearFailureHint = when {
+                                        r.isEvalIntercept && r.htmlHint.isNotBlank() -> r.htmlHint
+                                        r.status > 0 -> "HTTP ${r.status}"
+                                        r.networkError -> "网络中断"
+                                        else -> "教务返回异常"
+                                    }
+                                }
+                            }
+                            continue
+                        }
+                        if (r.items.isNotEmpty()) {
                             for (g in mapGradeItems(r.items)) {
                                 val key = "${g.academicYear}|${g.semester}|${g.courseName}|${g.score}|${g.examNature}"
                                 if (seen.add(key)) collected.add(g)
                             }
                         }
+                    }
+                    if (yearAuthOutcome != null) {
+                        lvDef.cancel()
+                        invalidateSessionCache(channel)
+                        return@coroutineScope yearAuthOutcome
+                    }
+                    if (yearFailed) {
+                        lvDef.cancel()
+                        return@coroutineScope NativeCallResult.Failure(
+                            "近 6 学年成绩查询有年份未成功（$yearFailureHint），已取消本次成绩更新以免覆盖历史成绩，请稍后重试"
+                        )
                     }
                     if (collected.isNotEmpty()) {
                         return@coroutineScope NativeCallResult.Success(SyncedGradesNativeResult(collected, lvDef.await()))
@@ -1671,6 +1858,16 @@ class GdouNativeSyncEngine(
         }
 
     suspend fun syncExams(
+        channel: SyncChannel,
+        academicYear: String,
+        semesterCode: String
+    ): NativeCallResult<List<ExamItem>> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        syncExamsInternal(channel, academicYear, semesterCode)
+    }
+
+    private suspend fun syncExamsInternal(
         channel: SyncChannel,
         academicYear: String,
         semesterCode: String
@@ -1763,6 +1960,7 @@ class GdouNativeSyncEngine(
         var authOutcome: NativeCallResult.AuthExpired? = null
 
         for (ep in endpoints) {
+            currentCoroutineContext().ensureActive()
             val (res, exams) = queryExamsOnce(ep, academicYear, semesterCode)
             if (!res.ok) {
                 if (res.authExpired || res.isMfa || res.isWebVpnDenied) {
@@ -1821,6 +2019,25 @@ class GdouNativeSyncEngine(
         buildingKeyword: String,
         fallbackAcademicYear: String = "",
         fallbackSemesterCode: String = ""
+    ): NativeCallResult<EmptyClassroomQueryNativeResult> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        queryEmptyClassroomsInternal(
+            channel, campusKeyword, weekNumber, dayOfWeek, startSection, endSection,
+            buildingKeyword, fallbackAcademicYear, fallbackSemesterCode
+        )
+    }
+
+    private suspend fun queryEmptyClassroomsInternal(
+        channel: SyncChannel,
+        campusKeyword: String,
+        weekNumber: Int,
+        dayOfWeek: Int,
+        startSection: Int,
+        endSection: Int,
+        buildingKeyword: String,
+        fallbackAcademicYear: String = "",
+        fallbackSemesterCode: String = ""
     ): NativeCallResult<EmptyClassroomQueryNativeResult> = withSilentCasRetry(
         channel = channel,
         isRetryableAuthExpired = { res ->
@@ -1835,7 +2052,6 @@ class GdouNativeSyncEngine(
         val s1 = startSection.coerceIn(1, 12)
         val s2 = endSection.coerceIn(s1, 12)
         val bKw = buildingKeyword.trim()
-        val queryCacheKey = "${channel.name}|${campusKeyword.trim()}|$w|$d|$s1|$s2"
 
         fun formatRoomResult(allMatchedMap: Map<String, EmptyClassroomItem>, fromCache: Boolean): NativeCallResult.Success<EmptyClassroomQueryNativeResult> {
             val rooms = if (bKw.isEmpty()) {
@@ -1864,11 +2080,6 @@ class GdouNativeSyncEngine(
             )
         }
 
-        val cachedRooms = emptyRoomQueryCache[queryCacheKey]
-        if (cachedRooms != null && System.currentTimeMillis() - cachedRooms.first < 3 * 60_000L) {
-            return@withContext formatRoomResult(cachedRooms.second, fromCache = true)
-        }
-
         val ctxRes = resolveEmptyRoomQueryContext(channel, campusKeyword, fallbackAcademicYear, fallbackSemesterCode)
         val ctx = when (ctxRes) {
             is NativeCallResult.Success -> ctxRes.data
@@ -1878,6 +2089,13 @@ class GdouNativeSyncEngine(
                 recordDiagnostic("查空教室", channel, queryStartMs, false, ctxRes.message)
                 return@withContext ctxRes
             }
+        }
+        // 结果缓存必须绑定实际解析出的学年/学期/校区上下文：只按周次/星期/节次做 key 会把上学期
+        // （或旧 fallback 上下文）下算出的空闲教室复用给新学期。
+        val queryCacheKey = "${channel.name}|${campusKeyword.trim()}|${ctx.xnm}|${ctx.xqm}|${ctx.xqhId}|$w|$d|$s1|$s2"
+        val cachedRooms = emptyRoomQueryCache[queryCacheKey]
+        if (cachedRooms != null && System.currentTimeMillis() - cachedRooms.first < 3 * 60_000L) {
+            return@withContext formatRoomResult(cachedRooms.second, fromCache = true)
         }
 
         val zcdMask = 1L shl (w - 1)
@@ -1895,6 +2113,7 @@ class GdouNativeSyncEngine(
         // Sequential per-block fetch avoids Struts2 session clash on cdjy_cxKxcdlb when intersecting 1-4 / 5-8
         val blockResults = mutableListOf<List<JsonObject>>()
         for ((bs, be) in blocks) {
+            currentCoroutineContext().ensureActive()
             val res = fetchEmptyRoomBlock(channel, ctx, zcdMask, d, bs, be, "")
             if (!res.ok) {
                 if (res.authExpired || res.isMfa || res.isWebVpnDenied) {
@@ -1943,6 +2162,24 @@ class GdouNativeSyncEngine(
         roomName: String,
         fallbackAcademicYear: String = "",
         fallbackSemesterCode: String = ""
+    ): NativeCallResult<RoomDayScheduleNativeResult> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        inspectRoomDayScheduleInternal(
+            channel, campusKeyword, weekNumber, dayOfWeek, buildingName, roomName,
+            fallbackAcademicYear, fallbackSemesterCode
+        )
+    }
+
+    private suspend fun inspectRoomDayScheduleInternal(
+        channel: SyncChannel,
+        campusKeyword: String,
+        weekNumber: Int,
+        dayOfWeek: Int,
+        buildingName: String,
+        roomName: String,
+        fallbackAcademicYear: String = "",
+        fallbackSemesterCode: String = ""
     ): NativeCallResult<RoomDayScheduleNativeResult> = withSilentCasRetry(
         channel = channel,
         isRetryableAuthExpired = { res ->
@@ -1976,6 +2213,7 @@ class GdouNativeSyncEngine(
         var switchedToFull = false
 
         for ((idx, pair) in dayBlocks.withIndex()) {
+            currentCoroutineContext().ensureActive()
             var res = fetchEmptyRoomBlock(channel, ctx, zcdMask, d, pair.first, pair.second, activeKw)
             if (!res.ok && activeKw.isNotEmpty()) {
                 activeKw = ""
@@ -1996,6 +2234,7 @@ class GdouNativeSyncEngine(
 
         if (activeKw.isNotEmpty() && !switchedToFull && results.all { it != null && it.isEmpty() }) {
             for ((idx, pair) in dayBlocks.withIndex()) {
+                currentCoroutineContext().ensureActive()
                 val res = fetchEmptyRoomBlock(channel, ctx, zcdMask, d, pair.first, pair.second, "")
                 if (res.authExpired || res.isMfa || res.isWebVpnDenied) {
                     invalidateSessionCache(channel)
@@ -2079,7 +2318,7 @@ class GdouNativeSyncEngine(
         fallbackYear: String,
         fallbackSem: String
     ): NativeCallResult<EmptyRoomCtx> {
-        val cacheKey = "${channel.name}|${campusKeyword.trim()}"
+        val cacheKey = "${channel.name}|${campusKeyword.trim()}|${fallbackYear.trim()}|${fallbackSem.trim()}"
         val cached = emptyRoomCtxCache[cacheKey]
         if (cached != null && System.currentTimeMillis() - cached.first < 10 * 60_000L) {
             return NativeCallResult.Success(cached.second)
@@ -2094,7 +2333,7 @@ class GdouNativeSyncEngine(
             else -> ""
         }
         val resp = executeHttp(buildJwUrl(channel, "/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"), "GET", channel)
-        if (resp.isWebVpnDenied || resp.isMfa || resp.authExpired || isAuthExpiredStatus(resp.statusCode)) {
+        if (isAuthExpiredHttpOutcome(resp)) {
             invalidateSessionCache(channel)
             return NativeCallResult.AuthExpired(
                 resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
@@ -2103,29 +2342,75 @@ class GdouNativeSyncEngine(
                 isWebVpnDenied = resp.isWebVpnDenied
             )
         }
-        if (resp.statusCode in 200..299 && resp.body.isNotBlank() && !isAuthExpiredHtml(resp.body)) {
-            val html = resp.body
-            val dmCx = parseSelectOptionsFromHtml(html, "dm_cx")
-            val dmVal = dmCx.selectedValue
-            if (dmVal.contains("-")) {
-                val parts = dmVal.split("-")
-                if (parts[0].isNotBlank()) xnm = parts[0].trim()
-                if (parts.getOrNull(1)?.isNotBlank() == true) xqm = parts[1].trim()
+        // 不允许网络失败/非 2xx/空页/被网关改写的未知页沿用旧 fallback 学年学期继续查：
+        // 那会得到空或错误学期的教室列表并缓存下来，用户只看到“共 0 间”却没有任何错误提示。
+        if (resp.networkError) {
+            return NativeCallResult.Failure(
+                "网络波动或暂未连通学校教务，未能确认空教室查询的学年学期，请检查网络后重试",
+                isNetworkError = true
+            )
+        }
+        if (resp.statusCode !in 200..299) {
+            return NativeCallResult.Failure(
+                "空教室查询页请求失败（HTTP ${resp.statusCode}），未能确认学年学期，请稍后重试",
+                isNetworkError = true
+            )
+        }
+        if (resp.body.isBlank()) {
+            return NativeCallResult.Failure(
+                "空教室查询页返回为空，未能确认学年学期，请稍后重试",
+                isNetworkError = true
+            )
+        }
+        if (isAuthExpiredHtml(resp.body)) {
+            invalidateSessionCache(channel)
+            return NativeCallResult.AuthExpired(
+                resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
+                message = "教务登录态已过期，请重新登录后再查询空教室"
+            )
+        }
+        val html = resp.body
+        var termSignal = false
+        val dmCx = parseSelectOptionsFromHtml(html, "dm_cx")
+        val dmVal = dmCx.selectedValue
+        if (dmVal.contains("-")) {
+            val parts = dmVal.split("-")
+            if (parts[0].isNotBlank()) {
+                xnm = parts[0].trim()
+                termSignal = true
             }
-            val xnmSel = parseSelectOptionsFromHtml(html, "xnm").selectedValue
-            val xqmSel = parseSelectOptionsFromHtml(html, "xqm").selectedValue
-            if (xnmSel.isNotBlank()) xnm = xnmSel
-            if (xqmSel.isNotBlank()) xqm = xqmSel
-
-            val xqSel = parseSelectOptionsFromHtml(html, "xqh_id")
-            if (xqSel.options.isNotEmpty()) {
-                val matched = xqSel.options.firstOrNull { campusKeyword.isNotBlank() && it.text.contains(campusKeyword) }
-                if (matched != null) xqhId = matched.value
-                else if (xqhId.isEmpty()) xqhId = xqSel.options.first().value
+            if (parts.getOrNull(1)?.isNotBlank() == true) {
+                xqm = parts[1].trim()
+                termSignal = true
             }
         }
+        val xnmSel = parseSelectOptionsFromHtml(html, "xnm").selectedValue
+        val xqmSel = parseSelectOptionsFromHtml(html, "xqm").selectedValue
+        if (xnmSel.isNotBlank()) {
+            xnm = xnmSel
+            termSignal = true
+        }
+        if (xqmSel.isNotBlank()) {
+            xqm = xqmSel
+            termSignal = true
+        }
+        val xqSel = parseSelectOptionsFromHtml(html, "xqh_id")
+        if (xqSel.options.isNotEmpty()) {
+            val matched = xqSel.options.firstOrNull { campusKeyword.isNotBlank() && it.text.contains(campusKeyword) }
+            if (matched != null) xqhId = matched.value
+            else if (xqhId.isEmpty()) xqhId = xqSel.options.first().value
+        }
+        if (!termSignal && xqSel.options.isEmpty()) {
+            // 200 但既没有认证提示也没有任何预期选择器：不能拿本地 fallback 上下文当“成功”去查。
+            return NativeCallResult.Failure(
+                classifyNonJsonHtml(resp.body, "空教室查询页未返回可用的学年学期信息，请稍后重试")
+            )
+        }
         val resolved = EmptyRoomCtx(xnm, xqm, xqhId)
-        emptyRoomCtxCache[cacheKey] = System.currentTimeMillis() to resolved
+        // 只有页面显式给出学年/学期才缓存上下文；fallback 值（可能来自旧 settings）不再被缓存 10 分钟。
+        if (termSignal) {
+            emptyRoomCtxCache[cacheKey] = System.currentTimeMillis() to resolved
+        }
         return NativeCallResult.Success(resolved)
     }
 
@@ -2165,6 +2450,7 @@ class GdouNativeSyncEngine(
             add("/cjcx/djkscx_cxXsDjksxxIndex.html?doType=query&gnmkdm=N358115")
         }
         for (ep in eps) {
+            currentCoroutineContext().ensureActive()
             val res = fetchPaginatedJwItems(
                 channel = channel,
                 ep = ep,
@@ -2250,7 +2536,7 @@ class GdouNativeSyncEngine(
             formBody = buildFormForPage(1),
             expectJson = true
         )
-        if (resp1.isWebVpnDenied || resp1.isMfa || resp1.authExpired || isAuthExpiredStatus(resp1.statusCode)) {
+        if (isAuthExpiredHttpOutcome(resp1)) {
             return PaginatedOutcome(
                 ok = false,
                 status = resp1.statusCode,
@@ -2299,6 +2585,7 @@ class GdouNativeSyncEngine(
         if (totalPage > 1) {
             val limit = minOf(totalPage, cap)
             for (pageNo in 2..limit) {
+                currentCoroutineContext().ensureActive()
                 val respN = executeHttp(
                     urlStr = buildJwUrl(channel, ep),
                     method = "POST",
@@ -2306,7 +2593,7 @@ class GdouNativeSyncEngine(
                     formBody = buildFormForPage(pageNo),
                     expectJson = true
                 )
-                if (respN.isWebVpnDenied || respN.isMfa || respN.authExpired || isAuthExpiredStatus(respN.statusCode)) {
+                if (isAuthExpiredHttpOutcome(respN)) {
                     return PaginatedOutcome(
                         ok = false,
                         status = respN.statusCode,
@@ -2424,6 +2711,24 @@ class GdouNativeSyncEngine(
     }
 
     /**
+     * 登录态过期判定（统一入口）：
+     * - 重定向/最终页已确认落到 CAS 登录、MFA、WebVPN denied，或 401/901 时，直接算过期；
+     * - 403 不再一律算过期：只有响应体出现认证表单/强认证提示，或最终 URL 落在 authserver/cas/login/
+     *   二次验证路径（风控/统一认证）等可靠证据时才判过期。
+     * - 其余 403（模块未开放、无权限、猜测端点不存在）是端点级业务错误，交给 classifyNonJsonHtml 映射，
+     *   并应继续探测下一个候选端点，不能清空会话缓存或逼用户重复登录。
+     */
+    private fun isAuthExpiredHttpOutcome(resp: HttpOutcome): Boolean {
+        if (resp.authExpired || resp.isMfa || resp.isWebVpnDenied) return true
+        if (isAuthExpiredStatus(resp.statusCode)) return true
+        if (resp.statusCode != 403) return false
+        if (resp.body.isNotBlank() && isAuthExpiredHtml(resp.body)) return true
+        val lower = resp.finalUrl.lowercase(Locale.US)
+        if (lower.contains("/authserver/") || lower.contains("/cas/login")) return true
+        return GdouSyncScript.isMfaUrl(lower)
+    }
+
+    /**
      * 核心原生 HTTP 执行器：
      * - 手动跟随 302 重定向以精确保存/传递每一跳 Cookie
      * - 自动处理 http 广海域名 -> https 升级与 WebVPN /http/<auth_hex>/ -> /https/<auth_hex>/
@@ -2441,11 +2746,13 @@ class GdouNativeSyncEngine(
     ): HttpOutcome {
         var lastOutcome: HttpOutcome? = null
         val cap = maxAttempts.coerceIn(1, 3)
-        val epochAtStart = sessionEpoch.get()
+        val opEpoch = operationEpoch()
         for (attempt in 0 until cap) {
-            val outcome = executeHttpOnce(urlStr, method, channel, formBody, expectJson, timeoutMs)
+            currentCoroutineContext().ensureActive()
+            if (sessionEpoch.get() != opEpoch) return abortedHttpOutcome(urlStr)
+            val outcome = executeHttpOnce(urlStr, method, channel, formBody, expectJson, timeoutMs, opEpoch)
             lastOutcome = outcome
-            if (sessionEpoch.get() != epochAtStart) return outcome
+            if (sessionEpoch.get() != opEpoch) return abortedHttpOutcome(urlStr)
             val transient5xx = outcome.statusCode in listOf(502, 503, 504) ||
                 (outcome.statusCode == 500 && urlStr.contains("/sso/jziotlogin", ignoreCase = true))
             if (!transient5xx && !outcome.networkError) return outcome
@@ -2471,15 +2778,15 @@ class GdouNativeSyncEngine(
         return lastOutcome ?: HttpOutcome(0, urlStr, "", "", networkError = true, errorDetail = "网络请求失败")
     }
 
-    private fun executeHttpOnce(
+    private suspend fun executeHttpOnce(
         startUrl: String,
         initialMethod: String,
         channel: SyncChannel,
         formBody: String?,
         expectJson: Boolean,
-        timeoutMs: Int
+        timeoutMs: Int,
+        opEpoch: Long
     ): HttpOutcome {
-        val epochAtStart = sessionEpoch.get()
         var currentUrl = startUrl
         var currentMethod = initialMethod
         var currentBody = formBody
@@ -2518,7 +2825,8 @@ class GdouNativeSyncEngine(
         }
 
         for (hop in 0 until 12) {
-            if (sessionEpoch.get() != epochAtStart) {
+            currentCoroutineContext().ensureActive()
+            if (sessionEpoch.get() != opEpoch) {
                 return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "会话已退出，请求已作废")
             }
             if (!isAllowedRequestUrl(currentUrl)) {
@@ -2593,7 +2901,7 @@ class GdouNativeSyncEngine(
                 connectCompleted = true
 
                 val code = conn.responseCode
-                if (sessionEpoch.get() != epochAtStart) {
+                if (sessionEpoch.get() != opEpoch) {
                     return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "会话已退出，请求已作废")
                 }
                 val setCookies = extractSetCookieHeaders(conn)
@@ -3042,7 +3350,11 @@ class GdouNativeSyncEngine(
             return EVAL_INTERCEPT_RE.containsMatchIn(p.visibleText)
         }
 
-        fun isAuthExpiredStatus(status: Int): Boolean = status == 401 || status == 403 || status == 901
+        /**
+         * 401/901 是明确的未认证/会话失效；403 还可能是模块级无权限，必须由 [isAuthExpiredHttpOutcome]
+         * 结合响应体（认证表单/强认证提示）或最终 URL（authserver / cas/login / MFA）再判断。
+         */
+        fun isAuthExpiredStatus(status: Int): Boolean = status == 401 || status == 901
 
         fun isAuthExpiredHtml(rawText: String?): Boolean {
             if (isStrongAuthExpiredHtml(rawText)) return true
