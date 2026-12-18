@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,23 +18,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AssignmentTurnedIn
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,12 +68,20 @@ import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
+import io.github.rex25415.haiyu.schedule.model.TaskListFilter
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.filterAndSortTasks
+import io.github.rex25415.haiyu.schedule.model.formatTaskDueDateTime
+import io.github.rex25415.haiyu.schedule.model.isTaskOverdue
+import io.github.rex25415.haiyu.schedule.model.normalizeTaskPriority
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
+import io.github.rex25415.haiyu.schedule.model.postponeTaskOneDay
+import io.github.rex25415.haiyu.schedule.model.taskPriorityLabel
+import io.github.rex25415.haiyu.schedule.model.taskReminderSummary
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.gradesTabTitle
 import kotlinx.coroutines.delay
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
@@ -248,7 +263,7 @@ fun AcademicScreen(
             when (tabIndex) {
                 0 -> TasksContent(
                     tasks = snapshot.tasks,
-                    today = nowDateTime.toLocalDate(),
+                    now = nowDateTime,
                     onAddClick = {
                         editingTask = null
                         showAddTaskDialog = true
@@ -260,6 +275,9 @@ fun AcademicScreen(
                     onToggleDone = onToggleTaskDone,
                     onDeleteTask = { id ->
                         pendingDeleteTask = snapshot.tasks.firstOrNull { it.id == id }
+                    },
+                    onPostponeTask = { task ->
+                        postponeTaskOneDay(task)?.let(onAddTask)
                     },
                     onClearCompleted = { showClearCompletedConfirm = true }
                 )
@@ -418,11 +436,12 @@ fun AcademicScreen(
 @Composable
 private fun TasksContent(
     tasks: List<TodoTaskItem>,
-    today: LocalDate,
+    now: LocalDateTime,
     onAddClick: () -> Unit,
     onEditTask: (TodoTaskItem) -> Unit,
     onToggleDone: (String) -> Unit,
     onDeleteTask: (String) -> Unit,
+    onPostponeTask: (TodoTaskItem) -> Unit,
     onClearCompleted: () -> Unit
 ) {
     if (tasks.isEmpty()) {
@@ -458,15 +477,15 @@ private fun TasksContent(
         return
     }
 
+    val today = now.toLocalDate()
+    var taskQuery by remember { mutableStateOf("") }
+    var taskFilter by remember { mutableStateOf(TaskListFilter.ALL) }
     val pendingCount = remember(tasks) { tasks.count { !it.isDone } }
     val doneCount = remember(tasks) { tasks.count { it.isDone } }
-
-    val sortedTasks = remember(tasks) {
-        tasks.sortedWith(
-            compareBy<TodoTaskItem> { it.isDone }
-                .thenBy { it.dueDate.ifBlank { "9999-12-31" } }
-        )
+    val filteredTasks = remember(tasks, taskQuery, taskFilter, now) {
+        filterAndSortTasks(tasks, taskQuery, taskFilter, now)
     }
+    val hasActiveTaskFilter = taskQuery.isNotBlank() || taskFilter != TaskListFilter.ALL
 
     LazyColumn(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 84.dp),
@@ -497,21 +516,93 @@ private fun TasksContent(
             }
         }
 
-        items(sortedTasks, key = { it.id }) { task ->
-            val dueDateObj = remember(task.dueDate) {
-                try {
-                    if (task.dueDate.isNotBlank()) LocalDate.parse(task.dueDate) else null
-                } catch (_: Exception) {
-                    null
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = taskQuery,
+                    onValueChange = { taskQuery = it },
+                    label = { Text("搜索任务（标题 / 课程 / 备注）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TaskListFilter.entries.forEach { option ->
+                        val selected = taskFilter == option
+                        FilterChip(
+                            selected = selected,
+                            onClick = { taskFilter = option },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            } else null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            label = {
+                                Text(
+                                    option.label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
+                    }
                 }
             }
+        }
+
+        if (filteredTasks.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("没有符合条件的任务", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "换个关键词或筛选条件再试试。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hasActiveTaskFilter) {
+                        TextButton(
+                            onClick = {
+                                taskQuery = ""
+                                taskFilter = TaskListFilter.ALL
+                            }
+                        ) { Text("清除搜索与筛选") }
+                    }
+                }
+            }
+        } else {
+            items(filteredTasks, key = { it.id }) { task ->
+            val dueDateObj = remember(task.dueDate) { parseTaskDueDate(task.dueDate) }
             val daysLeft = remember(dueDateObj, today) {
                 dueDateObj?.let { ChronoUnit.DAYS.between(today, it) }
             }
+            val overdue = isTaskOverdue(task, now)
+            val priority = normalizeTaskPriority(task.priority)
             val (badgeText, badgeBg, badgeFg) = when {
                 task.isDone -> Triple("已完成", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
                 daysLeft == null -> Triple("无期限", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
-                daysLeft < 0L -> Triple("逾期${-daysLeft}天", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                overdue && daysLeft < 0L -> Triple("逾期${-daysLeft}天", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                overdue -> Triple("已逾期", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                 daysLeft == 0L -> Triple("今天截止", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                 daysLeft == 1L -> Triple("明天截止", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
                 daysLeft <= 3L -> Triple("剩${daysLeft}天", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
@@ -547,36 +638,93 @@ private fun TasksContent(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (task.courseName.isNotBlank()) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.weight(1f, fill = false)
-                                ) {
-                                    Text(
-                                        text = task.courseName.take(12),
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
+                        if (task.courseName.isNotBlank() || priority > 0) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (task.courseName.isNotBlank()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    ) {
+                                        Text(
+                                            text = task.courseName.take(12),
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                if (priority > 0) {
+                                    val isUrgent = priority == TodoTaskItem.PRIORITY_URGENT
+                                    val priorityContainer = if (isUrgent) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    }
+                                    val priorityContent = if (isUrgent) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    }
+                                    Surface(
+                                        color = priorityContainer,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Flag,
+                                                contentDescription = null,
+                                                tint = priorityContent,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(2.dp))
+                                            Text(
+                                                text = taskPriorityLabel(priority),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                color = priorityContent
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            if (task.dueDate.isNotBlank()) {
-                                Text(
-                                    text = task.dueDate,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        }
+                        val dueLabel = formatTaskDueDateTime(task, now)
+                        if (dueLabel.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = dueLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (overdue) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (overdue) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        val reminderLabel = taskReminderSummary(task.reminderMinutesBefore)
+                        if (reminderLabel != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "提醒：$reminderLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (task.note.isNotBlank()) {
                             Spacer(modifier = Modifier.height(3.dp))
@@ -587,6 +735,15 @@ private fun TasksContent(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        if (!task.isDone && dueDateObj != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            TextButton(
+                                onClick = { onPostponeTask(task) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                            ) {
+                                Text("延后1天", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.width(6.dp))
@@ -627,6 +784,7 @@ private fun TasksContent(
                         )
                     }
                 }
+            }
             }
         }
     }

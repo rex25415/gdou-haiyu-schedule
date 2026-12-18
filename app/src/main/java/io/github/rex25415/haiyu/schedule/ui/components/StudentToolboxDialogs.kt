@@ -64,6 +64,9 @@ import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.normalizeTaskPriority
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import java.time.Instant
 import java.time.LocalDate
@@ -387,7 +390,10 @@ fun QuickAddTaskDialog(
     initialNote: String = "",
     dialogTitleOverride: String? = null,
     onDismiss: () -> Unit,
-    onSave: (TodoTaskItem) -> Unit
+    onSave: (TodoTaskItem) -> Unit,
+    initialDueTime: String = "",
+    initialPriority: Int = TodoTaskItem.PRIORITY_NORMAL,
+    initialReminderMinutesBefore: Int = TodoTaskItem.REMINDER_LEGACY_DEFAULT
 ) {
     val today = remember { LocalDate.now() }
     val fmt = remember { DateTimeFormatter.ISO_LOCAL_DATE }
@@ -406,6 +412,22 @@ fun QuickAddTaskDialog(
     var note by remember(existingTask, initialNote) {
         mutableStateOf(existingTask?.note ?: initialNote)
     }
+    var dueTime by remember(existingTask, initialDueTime) {
+        mutableStateOf(existingTask?.dueTime ?: initialDueTime)
+    }
+    var priority by remember(existingTask, initialPriority) {
+        mutableStateOf(normalizeTaskPriority(existingTask?.priority ?: initialPriority))
+    }
+    var reminderMinutesBefore by remember(existingTask, initialReminderMinutesBefore) {
+        val raw = existingTask?.reminderMinutesBefore ?: initialReminderMinutesBefore
+        mutableStateOf(
+            when {
+                raw >= 0 -> raw
+                raw == TodoTaskItem.REMINDER_NONE -> TodoTaskItem.REMINDER_NONE
+                else -> TodoTaskItem.REMINDER_LEGACY_DEFAULT
+            }
+        )
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
 
@@ -416,6 +438,23 @@ fun QuickAddTaskDialog(
             "3天后" to today.plusDays(3).format(fmt),
             "下周" to today.plusDays(7).format(fmt)
         )
+    }
+    val dueTimeFormatInvalid = dueTime.trim().isNotEmpty() && parseTaskDueTime(dueTime) == null
+    val reminderNeedsTimeFallback = reminderMinutesBefore >= 0 && parseTaskDueTime(dueTime) == null
+    val priorityChoices = listOf(
+        TodoTaskItem.PRIORITY_NORMAL to "普通",
+        TodoTaskItem.PRIORITY_IMPORTANT to "重要",
+        TodoTaskItem.PRIORITY_URGENT to "紧急"
+    )
+    val reminderChoices = buildList {
+        add("默认" to TodoTaskItem.REMINDER_LEGACY_DEFAULT)
+        add("不提醒" to TodoTaskItem.REMINDER_NONE)
+        add("提前1小时" to 60)
+        add("提前1天" to 1440)
+        if (reminderMinutesBefore >= 0 && reminderMinutesBefore != 60 && reminderMinutesBefore != 1440) {
+            val customLabel = if (reminderMinutesBefore == 0) "截止时提醒" else "提前${reminderMinutesBefore}分钟"
+            add(customLabel to reminderMinutesBefore)
+        }
     }
 
     AlertDialog(
@@ -528,11 +567,85 @@ fun QuickAddTaskDialog(
                 }
                 OutlinedTextField(
                     value = dueDate,
-                    onValueChange = { dueDate = it },
+                    onValueChange = { dueDate = it; errorMsg = null },
                     label = { Text("截止日期 (YYYY-MM-DD)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = dueTime,
+                    onValueChange = { dueTime = it; errorMsg = null },
+                    label = { Text("截止时间（可选 HH:mm，例如 23:59）") },
+                    singleLine = true,
+                    isError = dueTimeFormatInvalid,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "不设时间" to "",
+                        "23:59" to "23:59",
+                        "12:00" to "12:00",
+                        "20:00" to "20:00"
+                    ).forEach { (label, value) ->
+                        TaskOptionChip(
+                            label = label,
+                            selected = dueTime.trim() == value,
+                            onClick = {
+                                dueTime = value
+                                errorMsg = null
+                            }
+                        )
+                    }
+                }
+                if (dueTimeFormatInvalid) {
+                    Text(
+                        text = "截止时间格式应为 HH:mm（24 小时制，例如 23:59）",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 11.sp
+                    )
+                }
+                Text("优先级", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    priorityChoices.forEach { (value, label) ->
+                        TaskOptionChip(
+                            label = label,
+                            selected = normalizeTaskPriority(priority) == value,
+                            onClick = { priority = value }
+                        )
+                    }
+                }
+                Text("提前提醒", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    reminderChoices.forEach { (label, value) ->
+                        TaskOptionChip(
+                            label = label,
+                            selected = reminderMinutesBefore == value,
+                            onClick = { reminderMinutesBefore = value }
+                        )
+                    }
+                }
+                if (reminderNeedsTimeFallback) {
+                    Text(
+                        text = "提示：未设置有效截止时间，将按当天 09:00 计算提醒时间。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -549,23 +662,37 @@ fun QuickAddTaskDialog(
             Button(
                 onClick = {
                     val trimmed = title.trim()
-                    if (trimmed.isEmpty()) {
-                        errorMsg = "请先填写作业/任务内容"
-                    } else {
+                    val cleanDate = dueDate.trim()
+                    val cleanTime = dueTime.trim()
+                    errorMsg = when {
+                        trimmed.isEmpty() -> "请先填写作业/任务内容"
+                        cleanDate.isNotEmpty() && parseTaskDueDate(cleanDate) == null ->
+                            "截止日期格式应为 YYYY-MM-DD，例如 2026-12-20"
+                        cleanTime.isNotEmpty() && parseTaskDueTime(cleanTime) == null ->
+                            "截止时间格式应为 HH:mm（24 小时制，例如 23:59）"
+                        else -> null
+                    }
+                    if (errorMsg == null) {
                         val saved = if (existingTask != null) {
                             existingTask.copy(
                                 title = trimmed,
                                 courseName = courseName.trim(),
-                                dueDate = dueDate.trim(),
+                                dueDate = cleanDate,
                                 note = note.trim(),
-                                isDemo = false
+                                isDemo = false,
+                                dueTime = cleanTime,
+                                priority = normalizeTaskPriority(priority),
+                                reminderMinutesBefore = reminderMinutesBefore
                             )
                         } else {
                             TodoTaskItem(
                                 title = trimmed,
                                 courseName = courseName.trim(),
-                                dueDate = dueDate.trim(),
-                                note = note.trim()
+                                dueDate = cleanDate,
+                                note = note.trim(),
+                                dueTime = cleanTime,
+                                priority = normalizeTaskPriority(priority),
+                                reminderMinutesBefore = reminderMinutesBefore
                             )
                         }
                         onSave(saved)
@@ -607,6 +734,35 @@ fun QuickAddTaskDialog(
             DatePicker(state = state)
         }
     }
+}
+
+@Composable
+private fun TaskOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        leadingIcon = if (selected) {
+            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+        } else null,
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+        ),
+        label = {
+            Text(
+                label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    )
 }
 
 /**

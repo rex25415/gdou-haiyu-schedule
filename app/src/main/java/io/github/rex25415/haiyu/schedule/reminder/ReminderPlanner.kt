@@ -7,8 +7,9 @@ import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import java.time.DayOfWeek
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -95,22 +96,20 @@ internal fun planNextClassReminder(
 
 /**
  * 选出下一组同一触发时刻的待办 DDL，而不是只留最早那一条。
- * 晚上 20:00（截止前一天）或当天 09:00（若前一天 20:00 已过）提醒。
+ *
+ * 提醒策略：
+ * - `reminderMinutesBefore == -2`：不提醒；
+ * - `>= 0`：以 `dueDate + dueTime` 为截止时刻，提前 N 分钟触发；dueTime 为空/非法时按当天 09:00 计算；
+ *   触发时刻必须晚于 now（已逾期或提醒点已过都不再排）；
+ * - 其余负值（含旧默认 -1）：沿用旧版“前晚 20:00 / 当天 09:00”。旧任务（dueTime 为空）行为完全不变；
+ *   若新任务带有效 dueTime，则只保留早于截止时刻的旧默认触发点，避免截止后补发提醒。
  */
 internal fun planNextDdlReminder(tasks: List<TodoTaskItem>, now: LocalDateTime): DdlReminderBatch? {
     val candidates = tasks.asSequence()
-        .filter { !it.isDone && it.dueDate.isNotBlank() }
+        .filterNot { it.isDone }
         .mapNotNull { task ->
-            val due = try { LocalDate.parse(task.dueDate.trim()) } catch (_: Exception) { null }
-                ?: return@mapNotNull null
-            val eve = LocalDateTime.of(due.minusDays(1), LocalTime.of(20, 0))
-            val morning = LocalDateTime.of(due, LocalTime.of(9, 0))
-            val chosen = when {
-                eve.isAfter(now) -> eve
-                morning.isAfter(now) -> morning
-                else -> null
-            } ?: return@mapNotNull null
-            chosen to task
+            val trigger = resolveDdlReminderTrigger(task, now) ?: return@mapNotNull null
+            trigger to task
         }
         .toList()
     val earliest = candidates.minOfOrNull { it.first } ?: return null
@@ -118,6 +117,46 @@ internal fun planNextDdlReminder(tasks: List<TodoTaskItem>, now: LocalDateTime):
         triggerAt = earliest,
         tasks = candidates.filter { it.first == earliest }.map { it.second }
     )
+}
+
+/**
+ * 单个待办的下一次提醒时刻；不合格（已完成、日期非法、不提醒、已逾期、提醒点已过）返回 null。
+ * 纯函数，供 [planNextDdlReminder] 与单测共用。
+ */
+internal fun resolveDdlReminderTrigger(task: TodoTaskItem, now: LocalDateTime): LocalDateTime? {
+    if (task.isDone) return null
+    val dueDate = parseTaskDueDate(task.dueDate) ?: return null
+    val dueTime = parseTaskDueTime(task.dueTime)
+    val reminderMinutes = task.reminderMinutesBefore
+    if (reminderMinutes == TodoTaskItem.REMINDER_NONE) return null
+
+    if (reminderMinutes >= 0) {
+        // 选了自定义提前量但没有有效 dueTime 时，统一按当天 09:00 作为兜底截止时刻。
+        val effectiveDueAt = LocalDateTime.of(dueDate, dueTime ?: LocalTime.of(9, 0))
+        val triggerAt = try {
+            effectiveDueAt.minusMinutes(reminderMinutes.toLong())
+        } catch (_: Exception) {
+            return null
+        }
+        return triggerAt.takeIf { it.isAfter(now) }
+    }
+
+    val eve = LocalDateTime.of(dueDate.minusDays(1), LocalTime.of(20, 0))
+    val morning = LocalDateTime.of(dueDate, LocalTime.of(9, 0))
+    if (dueTime != null) {
+        val dueAt = LocalDateTime.of(dueDate, dueTime)
+        if (!dueAt.isAfter(now)) return null
+        return when {
+            eve.isAfter(now) && eve.isBefore(dueAt) -> eve
+            morning.isAfter(now) && morning.isBefore(dueAt) -> morning
+            else -> null
+        }
+    }
+    return when {
+        eve.isAfter(now) -> eve
+        morning.isAfter(now) -> morning
+        else -> null
+    }
 }
 
 /**
