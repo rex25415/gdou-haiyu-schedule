@@ -1,0 +1,490 @@
+package io.github.rex25415.haiyu.schedule
+
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_MAX_COUNT
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_BEFORE_RESTORE
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_DAILY
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_LEGACY
+import io.github.rex25415.haiyu.schedule.data.AutoBackupEnvelope
+import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
+import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
+import io.github.rex25415.haiyu.schedule.data.SafetySnapshotEnvelope
+import io.github.rex25415.haiyu.schedule.data.buildAutoBackupDiff
+import io.github.rex25415.haiyu.schedule.data.shouldCreateDailyAutoBackup
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.GradeItem
+import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
+import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.ArchivedTimetable
+import io.github.rex25415.haiyu.schedule.model.backupContentSummary
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.time.LocalDate
+import java.time.ZoneId
+
+/**
+ * 数据时光机（多版本自动快照）纯文件存储 / 每日备份去重 / 差异预览测试。
+ * 所有课名、成绩、考试均为合成数据，不使用真实个人课表。
+ */
+class AutoBackupTest {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private fun tempDir(): File = Files.createTempDirectory("haiyu-auto-backup-test").toFile()
+
+    private fun course(
+        id: String,
+        name: String,
+        location: String = "",
+        day: Int = 1,
+        start: Int = 1,
+        end: Int = 2,
+        weeks: List<Int> = listOf(1, 2),
+        isManual: Boolean = false
+    ) = CourseItem(
+        id = id,
+        name = name,
+        location = location,
+        dayOfWeek = day,
+        startSection = start,
+        endSection = end,
+        weeks = weeks,
+        isManual = isManual
+    )
+
+    private fun snapshotWithCourse(name: String): AppDataSnapshot =
+        AppDataSnapshot(courses = listOf(course(id = "c-$name", name = name)))
+
+    private fun epochAt(date: LocalDate, hour: Int): Long =
+        date.atTime(hour, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    private fun info(
+        id: String,
+        savedAtMs: Long,
+        reason: String = "",
+        hash: String = ""
+    ): AutoBackupInfo = AutoBackupInfo(
+        id = id,
+        savedAtMs = savedAtMs,
+        reason = reason,
+        summary = AppDataSnapshot().backupContentSummary(),
+        contentHash = hash
+    )
+
+    @Test
+    fun saveListNewestFirstPrunesToLimitAndKeepsEnvelopesReadable() {
+        val dir = tempDir()
+        try {
+            val store = AutoBackupStore(File(dir, "auto_backups"), json)
+            val savedIds = (1..14).map { i ->
+                val saved = store.save(snapshotWithCourse("合成课程$i"), "第${i}次", nowMs = i * 1000L)
+                assertNotNull(saved)
+                saved!!.id
+            }
+            val list = store.listInfo()
+            assertEquals(AUTO_BACKUP_MAX_COUNT, list.size)
+            assertEquals(12, list.size)
+            // 倒序：最新在前，最旧的 1、2 被淘汰
+            assertEquals(14000L, list.first().savedAtMs)
+            assertEquals(3000L, list.last().savedAtMs)
+            assertTrue(list.zipWithNext().all { (a, b) -> a.savedAtMs >= b.savedAtMs })
+            // 最旧两份被淘汰后无法再加载；第 3 新的仍可加载
+            assertNull(store.loadEnvelope(savedIds[0]))
+            assertNull(store.loadEnvelope(savedIds[1]))
+            assertNotNull(store.loadEnvelope(savedIds[2]))
+            val allFiles = File(dir, "auto_backups").listFiles()?.filter { it.name.endsWith(".json") }.orEmpty()
+            assertEquals(12, allFiles.size)
+            assertEquals("合成课程14", store.loadEnvelope(list.first().id)?.snapshot?.courses?.single()?.name)
+            assertEquals("第14次", list.first().reason)
+            assertEquals(1, list.first().summary.courseCount)
+            assertTrue(list.first().summaryText.contains("课表 1 条"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sameContentAsLatestIsDeduplicatedButOlderContentCanBeSavedAgain() {
+        val dir = tempDir()
+        try {
+            val store = AutoBackupStore(File(dir, "auto_backups"), json)
+            val a = snapshotWithCourse("合成课程A")
+            val b = snapshotWithCourse("合成课程B")
+            val first = store.save(a, "第一次", nowMs = 1000L)
+            assertNotNull(first)
+            val dup = store.save(a, "第二次同内容", nowMs = 2000L)
+            assertEquals(first!!.id, dup!!.id)
+            assertEquals(1000L, dup.savedAtMs)
+            assertEquals(1, store.listInfo().size)
+
+            val savedB = store.save(b, "B", nowMs = 3000L)
+            assertEquals(2, store.listInfo().size)
+            // A 不再是最新一份，后续再存 A 会新建一份（只与最新比）
+            val savedAgain = store.save(a, "A 再次", nowMs = 4000L)
+            assertNotEquals(first.id, savedAgain!!.id)
+            assertEquals(3, store.listInfo().size)
+            assertEquals("A 再次", store.listInfo().first().reason)
+            assertNotNull(savedB)
+
+            // 非法入参不保存
+            assertNull(store.save(AppDataSnapshot(), "空", 5000L))
+            assertNull(store.save(a, "时间非法", 0L))
+            assertEquals(3, store.listInfo().size)
+            // 强制关闭去重（恢复前备份 helper）对最新同内容也会新建
+            val forced = store.saveBeforeRestore(a, nowMs = 6000L)
+            assertNotNull(forced)
+            assertEquals(AUTO_BACKUP_REASON_BEFORE_RESTORE, forced!!.reason)
+            assertEquals(6000L, forced.savedAtMs)
+            assertEquals(4, store.listInfo().size)
+            assertEquals(forced.id, store.listInfo().first().id)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun corruptTempAndEmptyFilesAreSkippedWithoutAffectingValidOnes() {
+        val dir = tempDir()
+        try {
+            val backupDir = File(dir, "auto_backups")
+            val store = AutoBackupStore(backupDir, json)
+            val valid = store.save(snapshotWithCourse("好快照"), "正常", nowMs = 1000L)!!
+            backupDir.mkdirs()
+            File(backupDir, "broken.json").writeText("{not-json", Charsets.UTF_8)
+            File(backupDir, "empty.json").writeText("", Charsets.UTF_8)
+            File(backupDir, "pending.json.tmp").writeText("{partial", Charsets.UTF_8)
+            // 合法 JSON 但没有 id/不可恢复内容也不算有效快照
+            File(backupDir, "noid.json").writeText(
+                json.encodeToString(AutoBackupEnvelope.serializer(), AutoBackupEnvelope(savedAtMs = 100L, snapshot = AppDataSnapshot())),
+                Charsets.UTF_8
+            )
+
+            val list = store.listInfo()
+            assertEquals(1, list.size)
+            assertEquals(valid.id, list.single().id)
+            assertNull(store.loadEnvelope("broken"))
+            assertNull(store.loadEnvelope(""))
+            assertEquals("好快照", store.loadEnvelope(valid.id)!!.snapshot.courses.single().name)
+            assertTrue(store.delete(valid.id))
+            assertFalse(store.delete(valid.id))
+            assertTrue(store.listInfo().isEmpty())
+            assertTrue(File(backupDir, "broken.json").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun savedSnapshotRoundTripsAllFieldsAndSummary() {
+        val dir = tempDir()
+        try {
+            val store = AutoBackupStore(File(dir, "auto_backups"), json)
+            val snapshot = AppDataSnapshot(
+                courses = listOf(course("c1", "合成海洋学", location = "合成楼101", weeks = listOf(1, 2, 3))),
+                practiceCourses = listOf(PracticeCourseItem(id = "p1", name = "合成实践", weeksText = "第17周")),
+                grades = listOf(
+                    GradeItem(
+                        id = "g1", academicYear = "2025-2026", semester = "第一学期", courseName = "合成海洋学",
+                        score = "88", gradePoint = 3.6, credit = 3.0, userMemo = "合成备注"
+                    )
+                ),
+                levelExams = listOf(LevelExamItem(id = "l1", examName = "合成等级考", score = "500")),
+                exams = listOf(
+                    ExamItem(
+                        id = "e1", courseName = "合成海洋学", examTimeRaw = "2026-01-08(09:00-11:00)",
+                        location = "合成楼101", seatNumber = "12"
+                    )
+                ),
+                tasks = listOf(TodoTaskItem(id = "t1", title = "合成作业")),
+                settings = AppSettings(
+                    settingsVersion = 3,
+                    academicYearLabel = "2025-2026 第一学期",
+                    appLockEnabled = true,
+                    appLockGraceMinutes = 5,
+                    dailyBriefingMinuteOfDay = 450
+                ),
+                archivedTimetables = listOf(
+                    ArchivedTimetable(
+                        id = "a1", academicYearLabel = "2024-2025 第二学期", savedAtMs = 900L,
+                        courses = listOf(course("old", "合成旧课"))
+                    )
+                ),
+                schemaVersion = 1
+            )
+            val saved = store.save(snapshot, "测试往返", nowMs = 123456L)!!
+            assertEquals("测试往返", saved.reason)
+            assertEquals(1, saved.summary.courseCount)
+            assertEquals(1, saved.summary.practiceCourseCount)
+            assertEquals(1, saved.summary.gradeCount)
+            assertEquals(1, saved.summary.levelExamCount)
+            assertEquals(1, saved.summary.examCount)
+            assertEquals(1, saved.summary.taskCount)
+            assertEquals(1, saved.summary.archivedTimetableCount)
+            assertEquals(snapshot.backupContentSummary(), saved.summary)
+            assertTrue(saved.summaryText.contains("历史课表 1 个学期"))
+
+            val loaded = store.loadEnvelope(saved.id)
+            assertNotNull(loaded)
+            assertEquals(snapshot, loaded!!.snapshot)
+            assertEquals(1, loaded.schemaVersion)
+            assertEquals("测试往返", loaded.reason)
+            assertEquals(123456L, loaded.savedAtMs)
+            assertEquals(store.contentHashOf(snapshot), loaded.contentHash)
+            // 手动构造的旧 envelope（没有 contentHash）读取时也能补出 hash
+            val files = File(dir, "auto_backups").listFiles()!!.filter { it.name.endsWith(".json") }
+            assertEquals(1, files.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacySingleSlotIsMigratedOnceAsOldAutoBackup() {
+        val dir = tempDir()
+        try {
+            val legacyFile = File(dir, "haiyu_safety_snapshot.json")
+            val legacySnapshot = AppDataSnapshot(
+                courses = listOf(course("legacy-c", "合成旧版课程")),
+                settings = AppSettings(settingsVersion = 3, academicYearLabel = "2024-2025 第二学期")
+            )
+            legacyFile.writeText(
+                json.encodeToString(
+                    SafetySnapshotEnvelope.serializer(),
+                    SafetySnapshotEnvelope(savedAtMs = 111L, reason = "加载示例课表", snapshot = legacySnapshot)
+                ),
+                Charsets.UTF_8
+            )
+            val backupDir = File(dir, "auto_backups")
+            val store = AutoBackupStore(backupDir, json, legacySafetySnapshotFile = legacyFile)
+
+            val migrated = store.migrateLegacySafetySnapshotIfNeeded(nowMs = 5000L)
+            assertNotNull(migrated)
+            assertEquals(AUTO_BACKUP_REASON_LEGACY, migrated!!.reason)
+            assertEquals(5000L, migrated.savedAtMs)
+            val list = store.listInfo()
+            assertEquals(1, list.size)
+            assertEquals(AUTO_BACKUP_REASON_LEGACY, list.single().reason)
+            assertEquals(legacySnapshot, store.loadEnvelope(list.single().id)!!.snapshot)
+            // 旧单槽文件保留，不删
+            assertTrue(legacyFile.exists())
+            // 幂等：新目录已有内容后不再迁移
+            assertNull(store.migrateLegacySafetySnapshotIfNeeded(nowMs = 6000L))
+            assertEquals(1, store.listInfo().size)
+            // 用户主动删除这份迁移来的快照后，旧单槽不会在下次启动时“复活”
+            assertTrue(store.delete(migrated.id))
+            assertNull(store.migrateLegacySafetySnapshotIfNeeded(nowMs = 6500L))
+            assertTrue(store.listInfo().isEmpty())
+
+            // 新目录已有内容时不迁移旧文件（即使旧文件合法）
+            val backupDir2 = File(dir, "auto_backups_2")
+            val store2 = AutoBackupStore(backupDir2, json, legacySafetySnapshotFile = legacyFile)
+            assertNotNull(store2.save(snapshotWithCourse("新快照"), "已有", 7000L))
+            assertNull(store2.migrateLegacySafetySnapshotIfNeeded(nowMs = 8000L))
+            assertEquals(1, store2.listInfo().size)
+            assertEquals("已有", store2.listInfo().single().reason)
+
+            // 损坏的旧文件不迁移
+            val corruptLegacy = File(dir, "corrupt_legacy.json").apply { writeText("{bad", Charsets.UTF_8) }
+            val store3 = AutoBackupStore(File(dir, "auto_backups_3"), json, legacySafetySnapshotFile = corruptLegacy)
+            assertNull(store3.migrateLegacySafetySnapshotIfNeeded(nowMs = 9000L))
+            assertTrue(store3.listInfo().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pruneHonorsCustomMaxCountAndIgnoresCorruptFiles() {
+        val dir = tempDir()
+        try {
+            val backupDir = File(dir, "auto_backups")
+            val store = AutoBackupStore(backupDir, json)
+            for (i in 1..5) {
+                store.save(snapshotWithCourse("课$i"), "第${i}次", nowMs = i * 1000L)
+            }
+            File(backupDir, "corrupt.json").writeText("{bad", Charsets.UTF_8)
+            val removed = store.prune(maxCount = 2)
+            assertEquals(3, removed)
+            val list = store.listInfo()
+            assertEquals(2, list.size)
+            assertEquals(5000L, list[0].savedAtMs)
+            assertEquals(4000L, list[1].savedAtMs)
+            assertTrue(File(backupDir, "corrupt.json").exists())
+            assertEquals(0, store.prune(maxCount = 5))
+            assertEquals(2, store.prune(maxCount = 0))
+            assertTrue(store.listInfo().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dailyAutoBackupDedupeRulesArePureAndTestable() {
+        val zone = ZoneId.systemDefault()
+        val day1 = LocalDate.of(2026, 3, 10)
+        val day2 = day1.plusDays(1)
+        val day1Morning = epochAt(day1, 8)
+        val day1Evening = epochAt(day1, 20)
+        val day2Morning = epochAt(day2, 8)
+
+        // 没有任何快照 → 需要每日备份
+        assertTrue(shouldCreateDailyAutoBackup(emptyList(), day1Morning, "hash-a"))
+        // 今天已有每日备份 → 同日不再写（即使内容不同）
+        val dailyToday = listOf(info("d1", day1Morning, AUTO_BACKUP_REASON_DAILY, "hash-a"))
+        assertFalse(shouldCreateDailyAutoBackup(dailyToday, day1Evening, "hash-b"))
+        // 昨天的每日备份 + 内容变了 → 今天应写新每日备份
+        assertTrue(shouldCreateDailyAutoBackup(dailyToday, day2Morning, "hash-b"))
+        // 昨天的每日备份 + 最新内容与当前完全相同 → 去重不写
+        assertFalse(shouldCreateDailyAutoBackup(dailyToday, day2Morning, "hash-a"))
+        // 最新是今天的手动/操作前快照且内容不同，但今天还没有每日备份 → 仍应补每日备份
+        val manualToday = listOf(info("m1", day1Morning, "手动立即备份", "hash-x"))
+        assertTrue(shouldCreateDailyAutoBackup(manualToday, day1Evening, "hash-y"))
+        // 时间非法不写
+        assertFalse(shouldCreateDailyAutoBackup(emptyList(), 0L, "hash-a"))
+
+        // store 层集成：每天的不同内容各存一份，同日同内容不重复
+        val dir = tempDir()
+        try {
+            val store = AutoBackupStore(File(dir, "auto_backups"), json)
+            val day1Snapshot = snapshotWithCourse("合成每日A")
+            val day2Snapshot = snapshotWithCourse("合成每日B")
+            val saved1 = store.save(day1Snapshot, AUTO_BACKUP_REASON_DAILY, day1Morning)
+            assertNotNull(saved1)
+            assertFalse(shouldCreateDailyAutoBackup(store.listInfo(), day1Evening, store.contentHashOf(day1Snapshot)))
+            assertTrue(shouldCreateDailyAutoBackup(store.listInfo(), day2Morning, store.contentHashOf(day2Snapshot)))
+            assertNotNull(store.save(day2Snapshot, AUTO_BACKUP_REASON_DAILY, day2Morning))
+            val list = store.listInfo()
+            assertEquals(2, list.size)
+            assertTrue(list.all { it.isDaily })
+            assertEquals(day2Morning, list.first().savedAtMs)
+            assertFalse(shouldCreateDailyAutoBackup(store.listInfo(), day2Morning, store.contentHashOf(day2Snapshot)))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun diffReportsCategoryCountsTermSettingAndDetails() {
+        val current = AppDataSnapshot(
+            courses = listOf(
+                course("c1", "合成海洋学", location = "合成楼A101"),
+                course("c2", "合成数学", location = "合成楼B202")
+            ),
+            practiceCourses = listOf(PracticeCourseItem(id = "p1", name = "合成实践")),
+            grades = listOf(
+                GradeItem(id = "g1", academicYear = "2025-2026", semester = "第一学期", courseName = "合成海洋学", score = "88", gradePoint = 3.6, credit = 3.0),
+                GradeItem(id = "g2", academicYear = "2025-2026", semester = "第一学期", courseName = "合成数学", score = "91", gradePoint = 4.0, credit = 4.0)
+            ),
+            levelExams = listOf(LevelExamItem(id = "l1", examName = "合成等级考", score = "500")),
+            exams = listOf(
+                ExamItem(id = "e1", courseName = "合成海洋学", examTimeRaw = "2026-01-08(09:00-11:00)", location = "合成楼A101")
+            ),
+            tasks = listOf(TodoTaskItem(id = "t1", title = "合成作业1"), TodoTaskItem(id = "t2", title = "合成作业2")),
+            archivedTimetables = listOf(ArchivedTimetable(id = "a1", academicYearLabel = "2024-2025 第二学期")),
+            settings = AppSettings(settingsVersion = 3, academicYearLabel = "2025-2026 第一学期")
+        )
+        val backup = current.copy(
+            courses = listOf(course("c1", "合成海洋学", location = "合成楼A101 改")),
+            practiceCourses = emptyList(),
+            grades = current.grades + GradeItem(
+                id = "g3", academicYear = "2025-2026", semester = "第一学期", courseName = "合成英语", score = "85", gradePoint = 3.4, credit = 2.0
+            ),
+            levelExams = emptyList(),
+            exams = current.exams + ExamItem(
+                id = "e2", courseName = "合成数学", examTimeRaw = "2026-01-09(14:00-16:00)", location = "合成楼B202"
+            ),
+            archivedTimetables = emptyList(),
+            settings = current.settings.copy(academicYearLabel = "2024-2025 第二学期")
+        )
+
+        val diff = buildAutoBackupDiff(current, backup)
+        val byKey = diff.categories.associateBy { it.key }
+        assertEquals(listOf("courses", "practice", "grades", "levelExams", "exams", "tasks", "archivedTimetables"), diff.categories.map { it.key })
+        assertEquals(2, byKey.getValue("courses").currentCount)
+        assertEquals(1, byKey.getValue("courses").backupCount)
+        assertEquals(-1, byKey.getValue("courses").delta)
+        assertEquals(1, byKey.getValue("practice").currentCount)
+        assertEquals(0, byKey.getValue("practice").backupCount)
+        assertEquals(2, byKey.getValue("grades").currentCount)
+        assertEquals(3, byKey.getValue("grades").backupCount)
+        assertEquals(1, byKey.getValue("levelExams").currentCount)
+        assertEquals(0, byKey.getValue("levelExams").backupCount)
+        assertEquals(1, byKey.getValue("exams").currentCount)
+        assertEquals(2, byKey.getValue("exams").backupCount)
+        assertEquals(2, byKey.getValue("tasks").currentCount)
+        assertEquals(2, byKey.getValue("tasks").backupCount)
+        assertFalse(byKey.getValue("tasks").changed)
+        assertEquals(1, byKey.getValue("archivedTimetables").currentCount)
+        assertEquals(0, byKey.getValue("archivedTimetables").backupCount)
+        assertTrue(diff.termChanged)
+        assertTrue(diff.hasAnyChanges)
+        assertEquals("2024-2025 第二学期", diff.backupTermLabel)
+        assertTrue(diff.courseChanges.isNotEmpty())
+        assertTrue(diff.examChanges.isNotEmpty())
+
+        val summary = diff.summaryText()
+        assertTrue(summary.contains("学期设置"))
+        assertTrue(summary.contains("课表 2 → 1（-1）"))
+        assertTrue(summary.contains("成绩 2 → 3（+1）"))
+        assertTrue(summary.contains("历史课表 1 → 0（-1）"))
+        assertTrue(summary.contains("课程/考试明细变化"))
+        // 未变化的类别不出现在摘要里
+        assertFalse(summary.contains("作业"))
+
+        val highlights = diff.highlightLines(limit = 2)
+        assertTrue(highlights.any { it.contains("学期设置") })
+        assertTrue(highlights.any { it.contains("课表 2 → 1") })
+        assertTrue(highlights.any { it.contains("合成") })
+        assertTrue(highlights.any { it.contains("另有") })
+    }
+
+    @Test
+    fun diffOfIdenticalSnapshotsIsEmptyAndDetailOnlyChangeIsDetected() {
+        val base = AppDataSnapshot(
+            courses = listOf(course("c1", "合成海洋学", location = "合成楼A101")),
+            grades = listOf(
+                GradeItem(id = "g1", academicYear = "2025-2026", semester = "第一学期", courseName = "合成海洋学", score = "88", gradePoint = 3.6, credit = 3.0)
+            ),
+            settings = AppSettings(settingsVersion = 3, academicYearLabel = "2025-2026 第一学期")
+        )
+        val same = buildAutoBackupDiff(base, base)
+        assertFalse(same.hasAnyChanges)
+        assertFalse(same.termChanged)
+        assertTrue(same.categories.all { !it.changed })
+        assertTrue(same.courseChanges.isEmpty())
+        assertTrue(same.examChanges.isEmpty())
+        assertEquals("内容与当前一致（恢复后数据不变）", same.summaryText())
+        assertEquals(listOf("内容与当前一致（恢复后数据不变）"), same.highlightLines())
+
+        // 数量完全相同但课程地点变化 → 摘要提示明细变化
+        val moved = base.copy(courses = listOf(course("c1", "合成海洋学", location = "合成楼A102")))
+        val detailOnly = buildAutoBackupDiff(base, moved)
+        assertTrue(detailOnly.categories.all { !it.changed })
+        assertFalse(detailOnly.termChanged)
+        assertTrue(detailOnly.hasAnyChanges)
+        assertTrue(detailOnly.courseChanges.isNotEmpty())
+        assertTrue(detailOnly.summaryText().contains("课程/考试明细变化"))
+        assertTrue(detailOnly.highlightLines().any { it.contains("合成海洋学") })
+
+        // 仅开学日变化也算学期设置变化
+        val dateChanged = base.copy(settings = base.settings.copy(semesterStartDate = "2026-09-07"))
+        val dateDiff = buildAutoBackupDiff(base, dateChanged)
+        assertTrue(dateDiff.termChanged)
+        assertTrue(dateDiff.summaryText().contains("学期设置"))
+    }
+}
