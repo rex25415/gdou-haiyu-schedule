@@ -107,6 +107,7 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
 import io.github.rex25415.haiyu.schedule.update.UpdateCheckResult
+import io.github.rex25415.haiyu.schedule.util.CrashLog
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
@@ -281,6 +282,13 @@ fun HaiyuApp(
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
         }
+    }
+
+    fun feedbackContextWithCrash(base: String?): String? {
+        val crash = CrashLog.readForFeedback(context)
+        return listOfNotNull(base?.takeIf { it.isNotBlank() }, crash)
+            .joinToString("\n\n")
+            .ifBlank { null }
     }
 
     // 本地落盘失败时不再完全静默：存储空间不足等情况下及时告知用户“刚才的修改可能未保存”。
@@ -899,7 +907,7 @@ fun HaiyuApp(
                             onOpenCampusServices = { showCampusServicesSheet = true },
                             onOpenShareCode = { showGlobalShareCodeDialog = true },
                             onOpenFeedback = { extraBrief ->
-                                feedbackSyncContext = extraBrief
+                                feedbackSyncContext = feedbackContextWithCrash(extraBrief)
                                 showGlobalFeedbackDialog = true
                             },
                             onSyncFinishedJumpSchedule = { currentTab = 0 },
@@ -1145,10 +1153,12 @@ fun HaiyuApp(
                                     }
                                 },
                                 onOpenFeedback = {
-                                    feedbackSyncContext = listOfNotNull(
-                                        nativeEngine.formatLastDiagnosticBrief(),
-                                        nativeEngine.formatLastPerfProfileBrief()
-                                    ).joinToString("\n").ifBlank { null }
+                                    feedbackSyncContext = feedbackContextWithCrash(
+                                        listOfNotNull(
+                                            nativeEngine.formatLastDiagnosticBrief(),
+                                            nativeEngine.formatLastPerfProfileBrief()
+                                        ).joinToString("\n")
+                                    )
                                     showGlobalFeedbackDialog = true
                                 },
                                 onShareApkFile = {

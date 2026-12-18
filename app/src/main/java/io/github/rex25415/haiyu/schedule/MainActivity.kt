@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.ui.AppLockGuard
 import io.github.rex25415.haiyu.schedule.ui.HaiyuApp
+import io.github.rex25415.haiyu.schedule.util.CrashLog
 
 class MainActivity : ComponentActivity() {
 
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         enableEdgeToEdge()
         ClassReminderScheduler.ensureChannel(this)
 
