@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
@@ -451,6 +453,46 @@ fun SettingsScreen(
                                 selected = settings.gridRowDensity == density,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onUpdateSettings { it.copy(gridRowDensity = density) } }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2.5 成绩隐私遮罩（公共场合快速挡住成绩页）
+            item {
+                SettingsCard(title = "成绩隐私遮罩", icon = Icons.Rounded.VisibilityOff) {
+                    SettingSwitchRow(
+                        title = "进入学业页时隐藏成绩与 GPA",
+                        subtitle = "开启后打开「学业 → 成绩」会先显示“成绩已隐藏”，点「本次显示」才临时展示；离开成绩页、切到后台或重新打开后会自动恢复隐藏。",
+                        checked = settings.privacyShieldGrades,
+                        onCheckedChange = { v ->
+                            onUpdateSettings { it.copy(privacyShieldGrades = v) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .padding(top = 1.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "仅本机界面遮罩，不是加密：适合教室、地铁等公共场合快速挡一下；截图、录屏、分享或投屏仍请自行注意。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

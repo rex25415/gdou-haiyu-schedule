@@ -122,17 +122,47 @@ internal fun AcademicGradesPane(
     onJumpToSync: () -> Unit,
     onUpdateGrade: (GradeItem) -> Unit = {},
     onUpdateCreditTargets: (GraduationCreditTargets) -> Unit = {},
-    onDeleteGrade: (String) -> Unit
+    onDeleteGrade: (String) -> Unit,
+    privacyShieldEnabled: Boolean = false,
+    gradesRevealed: Boolean = true,
+    onRevealGrades: () -> Unit = {},
+    onHideGrades: () -> Unit = {}
 ) {
+    if (shouldHideGradesForPrivacy(privacyShieldEnabled, gradesRevealed)) {
+        // 整个成绩面板（Hero、工具栏、列表、等级考/实践、分析入口、详情与备注）都在此门禁之后，
+        // 隐藏期间不会进入任何 remember/弹层/分析报告分支。
+        GradesPrivacyShieldCard(onReveal = onRevealGrades)
+        return
+    }
+
     if (grades.isEmpty() && levelExams.isEmpty() && practiceCourses.isEmpty()) {
-        EmptyAcademicHint(
-            title = "暂无离线成绩记录",
-            desc = "前往「教务」页登录广海正方教务后点击「一键全同步」，即可离线查看全部成绩并自动计算加权 GPA；也可以点右上角「+ 模拟算分」手动测算。",
-            extraNotice = lastGradeSkipReason?.takeIf { it.isNotBlank() }?.let { reason ->
-                "上次同步成绩提示：$reason。若教务首页有未读系统通知弹窗，先点击「查看详情 / 已阅读」后再点同步成绩即可。"
-            },
-            onJumpToSync = onJumpToSync
-        )
+        val emptyHint: @Composable () -> Unit = {
+            EmptyAcademicHint(
+                title = "暂无离线成绩记录",
+                desc = "前往「教务」页登录广海正方教务后点击「一键全同步」，即可离线查看全部成绩并自动计算加权 GPA；也可以点右上角「+ 模拟算分」手动测算。",
+                extraNotice = lastGradeSkipReason?.takeIf { it.isNotBlank() }?.let { reason ->
+                    "上次同步成绩提示：$reason。若教务首页有未读系统通知弹窗，先点击「查看详情 / 已阅读」后再点同步成绩即可。"
+                },
+                onJumpToSync = onJumpToSync
+            )
+        }
+        if (privacyShieldEnabled && gradesRevealed) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                GradesPrivacyRevealedBar(
+                    onHide = onHideGrades,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    emptyHint()
+                }
+            }
+        } else {
+            emptyHint()
+        }
         return
     }
 
@@ -177,6 +207,12 @@ internal fun AcademicGradesPane(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        if (privacyShieldEnabled && gradesRevealed) {
+            item(key = "grades_privacy_revealed_bar") {
+                GradesPrivacyRevealedBar(onHide = onHideGrades)
+            }
+        }
+
         // GPA Gradient Summary Card + Analytics Report entry
         item {
             val heroStart = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
