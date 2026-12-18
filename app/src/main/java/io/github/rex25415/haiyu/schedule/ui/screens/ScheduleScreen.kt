@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.rex25415.haiyu.schedule.data.AgendaBuilder
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedExamGridBlock
 import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
@@ -120,6 +121,7 @@ import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GridRowDensity
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.ui.components.AgendaSheet
 import io.github.rex25415.haiyu.schedule.ui.components.AttendanceCounterPill
 import io.github.rex25415.haiyu.schedule.ui.components.CourseEditorBottomSheet
 import io.github.rex25415.haiyu.schedule.ui.components.CourseSearchBottomSheet
@@ -134,6 +136,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.FreeSlotMatcherBottomShee
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleToolboxBottomSheet
+import io.github.rex25415.haiyu.schedule.ui.components.StaleSyncWarningBanner
 import io.github.rex25415.haiyu.schedule.ui.components.SyncChangeCenterDialog
 import io.github.rex25415.haiyu.schedule.ui.components.TimetableArchiveSheet
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
@@ -246,6 +249,30 @@ fun ScheduleScreen(
         }
     }
 
+    // 同步过期保护：只在学期进行中、已有真实课表、且距上次成功同步超过 7 天时温和提示。
+    // 以 currentMinuteOfDay（每 2 分钟更新）作为刷新触发，不额外轮询；同步成功后 lastSyncEpochMs
+    // 变化会让这里的提示自动消失。
+    val staleSyncDays = remember(
+        settings.lastSyncEpochMs,
+        today,
+        currentMinuteOfDay,
+        termWeekInfo.phase,
+        snapshot.courses.isNotEmpty()
+    ) {
+        val nowMs = System.currentTimeMillis()
+        if (AgendaBuilder.shouldShowStaleSyncWarning(
+                termPhase = termWeekInfo.phase,
+                hasCourses = snapshot.courses.isNotEmpty(),
+                lastSyncEpochMs = settings.lastSyncEpochMs,
+                nowMs = nowMs
+            )
+        ) {
+            AgendaBuilder.daysSinceSync(settings.lastSyncEpochMs, nowMs)
+        } else {
+            null
+        }
+    }
+
     val scope = rememberCoroutineScope()
     var isDayViewMode by rememberSaveable { mutableStateOf(false) }
     var selectedWeekState by rememberSaveable(totalWeeks) {
@@ -336,6 +363,7 @@ fun ScheduleScreen(
     var showLoadDemoConfirm by remember { mutableStateOf(false) }
     var showSyncChangeCenter by remember { mutableStateOf(false) }
     var showTimetableArchive by remember { mutableStateOf(false) }
+    var showAgenda by remember { mutableStateOf(false) }
 
     val weekPracticeCourses = remember(snapshot.practiceCourses, selectedWeek) {
         snapshot.practiceCourses.filter { it.weeks.isEmpty() || selectedWeek in it.weeks }
@@ -866,6 +894,13 @@ fun ScheduleScreen(
                         }
                     }
                 }
+            }
+
+            if (staleSyncDays != null) {
+                StaleSyncWarningBanner(
+                    days = staleSyncDays,
+                    onRefresh = onJumpToSync
+                )
             }
 
             if (isDayViewMode) {
@@ -1939,6 +1974,7 @@ fun ScheduleScreen(
             onOpenHolidayShift = { showHolidayShiftDialog = true },
             onOpenShareCode = { showShareCodeDialog = true },
             onOpenCampusServices = onOpenCampusServices,
+            onOpenAgenda = { showAgenda = true },
             recentChangeCount = latestSyncChangeCount,
             onOpenSyncChangeCenter = { showSyncChangeCenter = true },
             archivedTimetableCount = snapshot.archivedTimetables.size,
@@ -1960,6 +1996,28 @@ fun ScheduleScreen(
         TimetableArchiveSheet(
             archives = snapshot.archivedTimetables,
             onDismiss = { showTimetableArchive = false }
+        )
+    }
+
+    if (showAgenda) {
+        AgendaSheet(
+            snapshot = snapshot,
+            today = today,
+            nowMinutes = currentMinuteOfDay,
+            onToggleTaskDone = onToggleTaskDone,
+            onOpenDate = { date ->
+                showAgenda = false
+                val targetInfo = GdouTimeRules.calculateTermWeekInfo(
+                    settings.semesterStartDate,
+                    totalWeeks,
+                    date
+                )
+                if (targetInfo.phase == TermWeekPhase.IN_TERM) {
+                    selectedDayOfWeek = date.dayOfWeek.value
+                    jumpToWeek(targetInfo.clampedWeek)
+                }
+            },
+            onDismiss = { showAgenda = false }
         )
     }
 
