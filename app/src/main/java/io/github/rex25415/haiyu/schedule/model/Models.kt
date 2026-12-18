@@ -247,7 +247,11 @@ data class AppSettings(
     val favoriteClassrooms: List<String> = emptyList(),
     val receiveBetaUpdates: Boolean = false,
     val dismissedScheduleTips: Boolean = false,
-    val courseWeekMoves: List<CourseWeekMove> = emptyList()
+    val courseWeekMoves: List<CourseWeekMove> = emptyList(),
+    /** 成绩隐私遮罩：开启后进入学业页先隐藏成绩/GPA，点击「本次显示」才展示 */
+    val privacyShieldGrades: Boolean = false,
+    /** 最近一次成功落库课表/成绩的同步时刻（毫秒）；0 表示旧数据尚未记录 */
+    val lastSyncEpochMs: Long = 0L
 )
 
 @Serializable
