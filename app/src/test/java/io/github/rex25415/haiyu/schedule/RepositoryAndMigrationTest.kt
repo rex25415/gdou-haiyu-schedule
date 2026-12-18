@@ -1,18 +1,26 @@
 package io.github.rex25415.haiyu.schedule
 
+import io.github.rex25415.haiyu.schedule.data.CourseTermScope
+import io.github.rex25415.haiyu.schedule.data.applyCourseWeekMoves
+import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
+import io.github.rex25415.haiyu.schedule.data.buildShareableScheduleBundle
 import io.github.rex25415.haiyu.schedule.data.mergeSyncedCourseMetadata
+import io.github.rex25415.haiyu.schedule.data.partitionCourseWeekMovesForTerm
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.CourseWeekMove
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
+import io.github.rex25415.haiyu.schedule.model.backupContentSummary
 import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
 import io.github.rex25415.haiyu.schedule.ui.components.parseWeeksExpression
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -158,5 +166,190 @@ class RepositoryAndMigrationTest {
                 settings = AppSettings(reminderEnabled = true)
             ).hasRecoverableBackupContent()
         )
+    }
+
+    private fun sampleMove(id: String = "m1") = CourseWeekMove(
+        id = id,
+        sourceName = "船舶原理",
+        sourceDayOfWeek = 4,
+        sourceStartSection = 5,
+        sourceEndSection = 6,
+        sourceWeek = 5,
+        targetWeek = 5,
+        targetDayOfWeek = 6,
+        targetStartSection = 5,
+        targetEndSection = 6,
+        targetLocation = "教学楼203",
+        noteSuffix = "第5周临时调课（原周四 5-6节）",
+        targetNote = "记得带计算器",
+        scopeYearCode = "2025-2026",
+        scopeSemesterCode = "1",
+        scopeSemesterStartDate = "2025-09-01"
+    )
+
+    @Test
+    fun shareBundleUsesExplicitWhitelistAndCarriesOnlyCurrentTermMoves() {
+        val currentMove = sampleMove("m1")
+        val oldTermMove = sampleMove("m-old").copy(
+            scopeYearCode = "2024-2025",
+            scopeSemesterCode = "2",
+            scopeSemesterStartDate = "2025-02-24",
+            targetNote = null
+        )
+        val baseline = CourseItem(
+            id = "src", name = "船舶原理", teacher = "王老师", location = "教学楼203",
+            dayOfWeek = 4, startSection = 5, endSection = 6, weeks = (1..16).filter { it != 5 },
+            note = "私密课堂笔记", absenceCount = 1, bonusCount = 4,
+            customStartTime = "08:00", customEndTime = "09:00", isManual = false
+        )
+        val movedCopy = CourseItem(
+            id = "copy", name = "船舶原理", teacher = "王老师", location = "教学楼203",
+            dayOfWeek = 6, startSection = 5, endSection = 6, weeks = listOf(5),
+            note = "副本上的私密笔记", absenceCount = 2, bonusCount = 3,
+            customStartTime = "08:00", customEndTime = "09:00",
+            isManual = true, rescheduleMoveId = "m1"
+        )
+        val snapshot = AppDataSnapshot(
+            courses = listOf(baseline, movedCopy),
+            settings = AppSettings(
+                campus = GdouCampus.HAIBIN,
+                semesterStartDate = "2025-09-01",
+                totalWeeks = 19,
+                academicYearLabel = "2025-2026 第一学期",
+                lastSyncYearCode = "2025-2026",
+                lastSyncSemesterCode = "1",
+                courseWeekMoves = listOf(currentMove, oldTermMove)
+            )
+        )
+
+        val bundle = snapshot.buildShareableScheduleBundle()!!
+
+        assertEquals(2, bundle.courses.size)
+        bundle.courses.forEach { c ->
+            assertEquals("", c.note)
+            assertEquals(0, c.absenceCount)
+            assertEquals(0, c.bonusCount)
+            assertNull(c.customStartTime)
+            assertNull(c.customEndTime)
+            assertEquals("", c.id)
+        }
+        // 当前学期调课记录随码导出，其它学期的记录不带出；move 上保存的个人备注覆盖也要清掉
+        assertEquals(listOf("m1"), bundle.courseWeekMoves.map { it.id })
+        assertNull(bundle.courseWeekMoves.single().targetNote)
+        assertEquals("m1", bundle.courses.single { it.isManual }.rescheduleMoveId)
+        assertEquals("", bundle.courses.single { !it.isManual }.rescheduleMoveId)
+        // 学号密码等本来就不在模型里；教师/教室/节次等课表必需字段仍保留
+        assertEquals("王老师", bundle.courses.first().teacher)
+        assertEquals("教学楼203", bundle.courses.first().location)
+
+        // 编解码往返仍可解析
+        val codec = Json { prettyPrint = false; ignoreUnknownKeys = true; encodeDefaults = false }
+        val decoded = codec.decodeFromString(
+            ScheduleShareBundle.serializer(),
+            codec.encodeToString(ScheduleShareBundle.serializer(), bundle)
+        )
+        assertEquals("m1", decoded.courseWeekMoves.single().id)
+        assertNull(decoded.courseWeekMoves.single().targetNote)
+    }
+
+    @Test
+    fun importingNewShareBundleKeepsMovesSoTheMovedWeekIsRebuiltAfterNextSync() {
+        val move = sampleMove("m1")
+        val baseline = CourseItem(
+            id = "", name = "船舶原理", teacher = "王老师", location = "教学楼203",
+            dayOfWeek = 4, startSection = 5, endSection = 6, weeks = (1..16).filter { it != 5 },
+            isManual = false
+        )
+        val movedCopy = CourseItem(
+            id = "", name = "船舶原理", teacher = "王老师", location = "教学楼203",
+            dayOfWeek = 6, startSection = 5, endSection = 6, weeks = listOf(5),
+            isManual = true, rescheduleMoveId = "m1"
+        )
+        val bundle = ScheduleShareBundle(
+            campus = GdouCampus.HUGUANG,
+            semesterStartDate = "2025-09-01",
+            totalWeeks = 19,
+            academicYearLabel = "2025-2026 第一学期",
+            courses = listOf(baseline, movedCopy),
+            courseWeekMoves = listOf(move)
+        )
+        val current = AppDataSnapshot(
+            courses = listOf(
+                CourseItem(
+                    id = "mine", name = "我的旧课", dayOfWeek = 1, startSection = 1, endSection = 2,
+                    weeks = listOf(1)
+                )
+            ),
+            settings = AppSettings(
+                semesterStartDate = "2024-09-02",
+                lastSyncYearCode = "2024-2025",
+                lastSyncSemesterCode = "1",
+                courseWeekMoves = listOf(sampleMove("old"))
+            )
+        )
+
+        val imported = applyScheduleShareBundle(current, bundle)
+
+        assertEquals(listOf("船舶原理", "船舶原理"), imported.courses.map { it.name })
+        assertTrue(imported.courses.none { it.id == "mine" })
+        assertEquals("m1", imported.courses.single { it.isManual }.rescheduleMoveId)
+        assertEquals("2025-09-01", imported.settings.semesterStartDate)
+        assertEquals(listOf("m1"), imported.settings.courseWeekMoves.map { it.id })
+
+        // 接收方之后同步同一学期：move 仍能匹配，第 5 周只出现一份调课后的副本
+        val newScope = CourseTermScope(yearCode = "2025-2026", semesterCode = "1", startDate = "2025-09-01")
+        val (applicable, otherTerms) = partitionCourseWeekMovesForTerm(imported.settings.courseWeekMoves, newScope)
+        assertEquals(listOf("m1"), applicable.map { it.id })
+        assertTrue(otherTerms.isEmpty())
+        val freshBaseline = sourceCourseForShare()
+        val applied = applyCourseWeekMoves(listOf(freshBaseline), applicable)
+        val weekFive = applied.syncedCourses + applied.generatedCourses
+        assertEquals(1, weekFive.count { 5 in it.weeks })
+        assertEquals(6, weekFive.single { 5 in it.weeks }.dayOfWeek)
+        assertEquals("m1", weekFive.single { 5 in it.weeks }.rescheduleMoveId)
+    }
+
+    private fun sourceCourseForShare() = CourseItem(
+        id = "fresh-src", name = "船舶原理", teacher = "王老师", location = "教学楼203",
+        dayOfWeek = 4, startSection = 5, endSection = 6, weeks = (1..16).toList(), isManual = false
+    )
+
+    @Test
+    fun legacyShareCodeWithoutMovesStillParsesAndDanglingMoveIdsAreCleared() {
+        // v3.7.1 旧分享码：没有 courseWeekMoves，但副本带 rescheduleMoveId
+        val oldCode = """{"campus":"HUGUANG","semesterStartDate":"2026-08-31","totalWeeks":20,"academicYearLabel":"2026-2027 第一学期","courses":[{"id":"","name":"船舶原理","dayOfWeek":6,"startSection":5,"endSection":6,"weeks":[5],"isManual":true,"rescheduleMoveId":"gone"}]}"""
+        val codec = Json { prettyPrint = false; ignoreUnknownKeys = true; encodeDefaults = false }
+        val bundle = codec.decodeFromString(ScheduleShareBundle.serializer(), oldCode)
+        assertTrue(bundle.courseWeekMoves.isEmpty())
+
+        val imported = applyScheduleShareBundle(AppDataSnapshot(), bundle)
+
+        val copy = imported.courses.single()
+        assertTrue(copy.isManual)
+        // 悬空 move 引用清空：副本降级为普通手工课，下一次同步不会再被当成“待重建副本”丢掉
+        assertEquals("", copy.rescheduleMoveId)
+        assertTrue(imported.settings.courseWeekMoves.isEmpty())
+    }
+
+    @Test
+    fun backupSummaryDistinguishesSettingsOnlyFromRealAcademicContent() {
+        val settingsOnly = AppDataSnapshot(settings = AppSettings(reminderEnabled = true)).backupContentSummary()
+        assertTrue(settingsOnly.isSettingsOnly)
+        assertTrue(settingsOnly.hasNoAcademicData)
+        assertEquals(0, settingsOnly.totalAcademicCount)
+        assertTrue(settingsOnly.isRecoverable)
+        assertEquals("仅含个性化设置（无课表/实践/成绩/等级考/考试/作业）", settingsOnly.summaryText())
+
+        val practiceOnly = AppDataSnapshot(
+            practiceCourses = listOf(PracticeCourseItem(name = "海洋认识实习"))
+        ).backupContentSummary()
+        assertFalse(practiceOnly.isSettingsOnly)
+        assertEquals(1, practiceOnly.practiceCourseCount)
+        assertTrue(practiceOnly.isRecoverable)
+
+        val empty = AppDataSnapshot().backupContentSummary()
+        assertTrue(empty.hasNoAcademicData)
+        assertFalse(empty.isSettingsOnly)
+        assertFalse(empty.isRecoverable)
     }
 }
