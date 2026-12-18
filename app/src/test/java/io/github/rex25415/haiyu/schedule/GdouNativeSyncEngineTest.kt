@@ -9,9 +9,12 @@ import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import io.github.rex25415.haiyu.schedule.sync.SyncWarmEndpointStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1787,6 +1790,519 @@ class GdouNativeSyncEngineTest {
             assertTrue("first endpoint request should start", endpointHits.get() >= 1)
             job.cancelAndJoin()
             assertEquals("Cancelled job must not probe further candidates", 1, endpointHits.get())
+        }
+    }
+
+    // ==================== 后端性能：并行快刷、单飞去重、跨进程端点缓存、遥测 ====================
+
+    private class FakeWarmEndpointStore(
+        var grade: String? = null,
+        var exam: String? = null
+    ) : SyncWarmEndpointStore {
+        var cleared = false
+        override fun gradeEndpoint(channel: SyncChannel): String? = grade
+        override fun examEndpoint(channel: SyncChannel): String? = exam
+        override fun saveGradeEndpoint(channel: SyncChannel, endpoint: String) { grade = endpoint }
+        override fun saveExamEndpoint(channel: SyncChannel, endpoint: String) { exam = endpoint }
+        override fun removeGradeEndpoint(channel: SyncChannel) { grade = null }
+        override fun removeExamEndpoint(channel: SyncChannel) { exam = null }
+        override fun clear(channel: SyncChannel?) {
+            cleared = true
+            grade = null
+            exam = null
+        }
+    }
+
+    @Test
+    fun coldQuickRefreshOverlapsSavedTermCoursesWithOptionsProbe() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2025">2025-2026</option><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="12">2</option><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val coursePostSeen = CountDownLatch(1)
+        val optionsOverlapped = AtomicBoolean(false)
+        val menuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        val coursePostHits = AtomicInteger(0)
+        val calendarHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = menuHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    // 课表 POST 若能与 options 并行到达，这里立即返回 true；串行实现会等满 2 秒并记录 false。
+                    optionsOverlapped.set(coursePostSeen.await(2, TimeUnit.SECONDS))
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    coursePostHits.incrementAndGet()
+                    coursePostSeen.countDown()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> {
+                    calendarHits.incrementAndGet()
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(null, SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期")
+            assertTrue("quick refresh should succeed: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            val ok = outcome as QuickRefreshNativeOutcome.Success
+            assertEquals(1, ok.courses.size)
+            assertEquals("2026", ok.yearCode)
+            assertEquals("3", ok.semesterCode)
+            assertEquals("2026-2027 第一学期", ok.termLabel)
+            assertTrue("options probe must overlap the saved-term course POST (not block it)", optionsOverlapped.get())
+            assertEquals("options should be requested once", 1, optionsHits.get())
+            assertEquals("saved-term course POST must be reused, not repeated", 1, coursePostHits.get())
+            assertEquals(1, calendarHits.get())
+            assertEquals(1, menuHits.get())
+            val profile = engine.lastPerfProfile
+            assertNotNull("perf profile should be recorded for quick refresh", profile)
+            assertTrue(
+                "perf profile should include options/courses phases: ${profile?.phasesMs}",
+                profile!!.phasesMs.containsKey("options") && profile.phasesMs.containsKey("courses")
+            )
+            assertTrue("request count should cover all HTTP calls: $profile", profile.requestCount >= 4)
+        }
+    }
+
+    @Test
+    fun coldQuickRefreshNewTermDiscardsSavedTermResultAndFetchesCurrentTerm() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2025">2025-2026</option><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="12">2</option><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val savedCourseStarted = CountDownLatch(1)
+        val optionsOverlapped = AtomicBoolean(false)
+        val optionsHits = AtomicInteger(0)
+        val savedCourseHits = AtomicInteger(0)
+        val newCourseHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = menuHtml)
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    optionsOverlapped.set(savedCourseStarted.await(2, TimeUnit.SECONDS))
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    if (req.body.contains("xnm=2025&xqm=12")) {
+                        savedCourseHits.incrementAndGet()
+                        savedCourseStarted.countDown()
+                        Thread.sleep(150)
+                        MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"kbList":[{"kcmc":"旧学期课","xm":"老师","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                        )
+                    } else if (req.body.contains("xnm=2026&xqm=3")) {
+                        newCourseHits.incrementAndGet()
+                        MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"kbList":[{"kcmc":"新学期课","xm":"老师","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                        )
+                    } else {
+                        MockHttpResp(404)
+                    }
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(null, SyncChannel.ON_CAMPUS, "2025", "12", "2025-2026 第二学期")
+            assertTrue("new-term quick refresh should succeed: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            val ok = outcome as QuickRefreshNativeOutcome.Success
+            assertEquals(listOf("新学期课"), ok.courses.map { it.name })
+            assertEquals("2026", ok.yearCode)
+            assertEquals("3", ok.semesterCode)
+            assertEquals("2026-2027 第一学期", ok.termLabel)
+            assertTrue("saved-term course request should start in parallel with options", optionsOverlapped.get())
+            assertTrue("saved-term request should be attempted then discarded", savedCourseHits.get() >= 1)
+            assertEquals("new term must be fetched exactly once", 1, newCourseHits.get())
+            assertEquals(1, optionsHits.get())
+        }
+    }
+
+    @Test
+    fun coldQuickRefreshOptionsAuthExpiredStillWinsOverSavedTermResult() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = menuHtml)
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> MockHttpResp(200, body = loginForm)
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                )
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(null, SyncChannel.ON_CAMPUS, "2026", "3", "2026-2027 第一学期")
+            assertTrue(
+                "options auth expiry must not be masked by a saved-term course success: $outcome",
+                outcome is QuickRefreshNativeOutcome.NeedsLogin
+            )
+            assertFalse((outcome as QuickRefreshNativeOutcome.NeedsLogin).isMfa)
+        }
+    }
+
+    @Test
+    fun coldQuickRefreshOptionsHttpFailureFallsBackToSavedTermCourseResult() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val coursePostHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = menuHtml)
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> MockHttpResp(500, body = "server error")
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    coursePostHits.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val outcome = engine.quickRefreshCourses(null, SyncChannel.ON_CAMPUS, "2025", "12", "2025-2026 第二学期")
+            assertTrue("options HTTP failure should keep saved-term fallback: $outcome", outcome is QuickRefreshNativeOutcome.Success)
+            val ok = outcome as QuickRefreshNativeOutcome.Success
+            assertEquals("2025", ok.yearCode)
+            assertEquals("12", ok.semesterCode)
+            assertEquals("2025-2026 第二学期", ok.termLabel)
+            assertEquals(1, ok.courses.size)
+            assertEquals("saved-term course POST should be fetched once and reused", 1, coursePostHits.get())
+        }
+    }
+
+    @Test
+    fun concurrentAcademicOptionsCallsShareSingleFlightRequest() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val menuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = menuHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    Thread.sleep(250)
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val (a, b) = coroutineScope {
+                val aDef = async(Dispatchers.Default) { engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS) }
+                val bDef = async(Dispatchers.Default) { engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS) }
+                aDef.await() to bDef.await()
+            }
+            assertTrue("first concurrent options call should succeed: $a", a is NativeCallResult.Success)
+            assertTrue("second concurrent options call should succeed: $b", b is NativeCallResult.Success)
+            assertEquals("concurrent non-force options calls must share one in-flight fetch", 1, optionsHits.get())
+            assertEquals("menu discovery should also be single-flight", 1, menuHits.get())
+
+            // forceRefresh 仍必须绕过缓存重新请求，不能被单飞吞掉。
+            val forced = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS, forceRefresh = true)
+            assertTrue("forced options refresh should succeed: $forced", forced is NativeCallResult.Success)
+            assertEquals("forceRefresh must bypass the cached options payload", 2, optionsHits.get())
+        }
+    }
+
+    @Test
+    fun syncModulesAllMenuDiscoveryIsSingleFlightAndDoesNotBlockCourseFetch() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val coursePostSeen = CountDownLatch(1)
+        val menuOverlapped = AtomicBoolean(false)
+        val menuHits = AtomicInteger(0)
+        val coursePostHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    menuOverlapped.set(coursePostSeen.await(2, TimeUnit.SECONDS))
+                    MockHttpResp(200, body = menuHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    coursePostHits.incrementAndGet()
+                    coursePostSeen.countDown()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                }
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                req.path.startsWith("/cjcx/") -> {
+                    when {
+                        req.path.contains("djks") && req.query.contains("doType=query") ->
+                            MockHttpResp(200, headers = jsonHeaders, body = """{"items":[],"totalPage":1,"totalResult":0}""")
+                        req.query.contains("doType=query") -> MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+                        )
+                        else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                req.path.startsWith("/kwgl/") -> {
+                    if (req.query.contains("doType=query")) {
+                        MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[{"kcmc":"大学物理","kssj":"2026-12-29(19:10-21:10)","cdmc":"实验楼306","zwh":"12","cdxqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                        )
+                    } else {
+                        MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val out = engine.syncModules(SyncChannel.ON_CAMPUS, "all", "2026", "3", "2026-2027 第一学期")
+            assertTrue("courses should succeed: ${out.coursesResult}", out.coursesResult is NativeCallResult.Success)
+            assertTrue("grades should succeed: ${out.gradesResult}", out.gradesResult is NativeCallResult.Success)
+            assertTrue("exams should succeed: ${out.examsResult}", out.examsResult is NativeCallResult.Success)
+            assertTrue(
+                "menu discovery must not block course POST in all-sync (should run concurrently)",
+                menuOverlapped.get()
+            )
+            assertEquals("concurrent modules must share one menu discovery request", 1, menuHits.get())
+            assertEquals(1, coursePostHits.get())
+            val profile = engine.lastPerfProfile
+            assertNotNull(profile)
+            assertTrue(
+                "all-sync perf profile should include schedules/grades/exams phases: ${profile?.phasesMs}",
+                profile!!.phasesMs.containsKey("courses") &&
+                    profile.phasesMs.containsKey("grades") &&
+                    profile.phasesMs.containsKey("exams")
+            )
+            assertTrue("all-sync request count should be positive: $profile", profile.requestCount > 0)
+        }
+    }
+
+    @Test
+    fun persistedWarmEndpointsSkipWarmupGetsOnColdEngine() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val gradeWarmupHits = AtomicInteger(0)
+        val examWarmupHits = AtomicInteger(0)
+        val gradeQueryHits = AtomicInteger(0)
+        val examQueryHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                req.path == "/cjcx/cjcx_cxDgXscj.html" && !req.query.contains("doType=query") -> {
+                    gradeWarmupHits.incrementAndGet()
+                    MockHttpResp(200, body = "<div id='cdNav'></div>")
+                }
+                req.path == "/cjcx/cjcx_cxDcListByXs.html" && req.query.contains("doType=query") -> {
+                    gradeQueryHits.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+                    )
+                }
+                req.path.contains("djks") && req.query.contains("doType=query") ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """{"items":[],"totalPage":1,"totalResult":0}""")
+                req.path == "/kwgl/kscx_cxXsksxxIndex.html" && !req.query.contains("doType=query") -> {
+                    examWarmupHits.incrementAndGet()
+                    MockHttpResp(200, body = "<div id='cdNav'></div>")
+                }
+                req.path == "/kwgl/kscx_cxXsksxxIndex.html" && req.query.contains("doType=query") -> {
+                    examQueryHits.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"items":[{"kcmc":"大学物理","kssj":"2026-12-29(19:10-21:10)","cdmc":"实验楼306","zwh":"12","cdxqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                    )
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore(
+                grade = "/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305005",
+                exam = "/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105"
+            )
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val grades = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("persisted grade endpoint should succeed: $grades", grades is NativeCallResult.Success)
+            val exams = engine.syncExams(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue("persisted exam endpoint should succeed: $exams", exams is NativeCallResult.Success)
+            assertEquals("persisted grade endpoint must skip HTML warmup GET", 0, gradeWarmupHits.get())
+            assertEquals(1, gradeQueryHits.get())
+            assertEquals("persisted exam endpoint must skip HTML warmup GET", 0, examWarmupHits.get())
+            assertEquals(1, examQueryHits.get())
+        }
+    }
+
+    @Test
+    fun stalePersistedEndpointFallsBackToWarmupDiscoveryAndUpdatesStore() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val staleHits = AtomicInteger(0)
+        val gradeWarmupHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                req.path == "/cjcx/cjcx_cxOld.html" -> {
+                    staleHits.incrementAndGet()
+                    MockHttpResp(404, body = "not found")
+                }
+                req.path == "/cjcx/cjcx_cxDgXscj.html" && !req.query.contains("doType=query") -> {
+                    gradeWarmupHits.incrementAndGet()
+                    MockHttpResp(200, body = "<div id='cdNav'></div>")
+                }
+                req.path == "/cjcx/cjcx_cxDcListByXs.html" && req.query.contains("doType=query") -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+                )
+                req.path.contains("djks") && req.query.contains("doType=query") ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """{"items":[],"totalPage":1,"totalResult":0}""")
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore(grade = "/cjcx/cjcx_cxOld.html?doType=query&gnmkdm=N305005")
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val grades = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("stale persisted endpoint must fall back to a working one: $grades", grades is NativeCallResult.Success)
+            assertTrue("stale persisted endpoint should be tried first", staleHits.get() >= 1)
+            assertEquals("after stale endpoint, HTML warmup discovery must run", 1, gradeWarmupHits.get())
+            assertEquals(
+                "store should be updated with the newly proven endpoint",
+                "/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305005",
+                store.grade
+            )
+        }
+    }
+
+    @Test
+    fun concurrentVerifyAndFailedOptionsCallsShareSingleFlightWithoutMultiplyingRetries() = runBlocking {
+        val menuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    Thread.sleep(200)
+                    MockHttpResp(200, body = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>")
+                }
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    Thread.sleep(150)
+                    MockHttpResp(500, body = "server error")
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val sessions = coroutineScope {
+                val a = async(Dispatchers.Default) { engine.establishOrVerifySession(SyncChannel.ON_CAMPUS) }
+                val b = async(Dispatchers.Default) { engine.establishOrVerifySession(SyncChannel.ON_CAMPUS) }
+                a.await() to b.await()
+            }
+            assertTrue(
+                "both concurrent non-force verifies should be Ready: ${sessions.first} / ${sessions.second}",
+                sessions.first is SessionCheckResult.Ready && sessions.second is SessionCheckResult.Ready
+            )
+            assertEquals("concurrent non-force verifies must share one menu GET", 1, menuHits.get())
+
+            val (fa, fb) = coroutineScope {
+                val a = async(Dispatchers.Default) { engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS) }
+                val b = async(Dispatchers.Default) { engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS) }
+                a.await() to b.await()
+            }
+            assertTrue(
+                "both concurrent options calls should fail: $fa / $fb",
+                fa is NativeCallResult.Failure && fb is NativeCallResult.Failure
+            )
+            assertEquals(
+                "concurrent failed options calls must share one in-flight attempt, not retry serially",
+                1,
+                optionsHits.get()
+            )
         }
     }
 }
