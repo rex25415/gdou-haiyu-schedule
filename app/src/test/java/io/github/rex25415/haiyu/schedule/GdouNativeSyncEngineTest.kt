@@ -11,6 +11,7 @@ import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +26,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 纯 JVM 端到端原生引擎集成测试（零外部依赖，基于标准 java.net.ServerSocket）：
@@ -1273,5 +1275,518 @@ class GdouNativeSyncEngineTest {
         )
         assertTrue(mfa.isMfa)
         assertTrue(mfa.message.contains("二次"))
+    }
+
+    // ==================== v3.7.1 后续加固：操作级 epoch / 部分失败语义 / 空教室缓存 / 403 判定 ====================
+
+    @Test
+    fun syncModulesAllPreservesPartialAuthExpiryWithOtherModulesSucceeding() = runBlocking {
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" ->
+                    MockHttpResp(200, body = "<html><body><div id='cdNav'></div></body></html>")
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                )
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """[{"zs":"1","qsrq":"2026-08-31"}]"""
+                )
+                req.path.startsWith("/cjcx/") -> {
+                    if (req.method == "POST" && req.query.contains("doType=query")) {
+                        MockHttpResp(200, body = loginForm)
+                    } else {
+                        MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                req.path.startsWith("/kwgl/") -> {
+                    if (req.query.contains("doType=query")) {
+                        MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[{"kcmc":"大学物理","kssj":"2026-12-29(19:10-21:10)","cdmc":"实验楼306","zwh":"12","cdxqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                        )
+                    } else {
+                        MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val out = engine.syncModules(SyncChannel.ON_CAMPUS, "all", "2026", "3", "2026-2027 第一学期")
+            assertTrue("courses should succeed: ${out.coursesResult}", out.coursesResult is NativeCallResult.Success)
+            assertTrue("exams should succeed: ${out.examsResult}", out.examsResult is NativeCallResult.Success)
+            assertTrue("grades should be auth-expired: ${out.gradesResult}", out.gradesResult is NativeCallResult.AuthExpired)
+            assertNotNull("Partial all-sync must still surface authExpired", out.authExpired)
+            assertTrue("partial success summary should still be present", out.summaryText.contains("课表"))
+            assertTrue(
+                "errorText should keep the failing module reason, got ${out.errorText}",
+                out.errorText.orEmpty().contains("登录")
+            )
+        }
+    }
+
+    @Test
+    fun syncModulesAllPartialAuthExpiryTriggersSilentCasRenewalAndRerun() = runBlocking {
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val casMinted = AtomicInteger(0)
+        val gradeQueryHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            val cookie = req.headers["cookie"].orEmpty()
+            val hasNewJwSession = cookie.contains("JSESSIONID=JW-A3-OK")
+            when {
+                req.path == "/authserver/login" -> {
+                    if (cookie.contains("CASTGC=TGT-A3-OK")) {
+                        casMinted.incrementAndGet()
+                        MockHttpResp(
+                            302,
+                            headers = listOf("Location" to "https://jw.gdou.edu.cn/sso/jziotlogin?ticket=ST-A3-OK")
+                        )
+                    } else {
+                        MockHttpResp(200, body = loginForm)
+                    }
+                }
+                req.path == "/sso/jziotlogin" && req.query.contains("ticket=ST-A3-OK") -> MockHttpResp(
+                    302,
+                    headers = listOf(
+                        "Set-Cookie" to "JSESSIONID=JW-A3-OK; Path=/; HttpOnly",
+                        "Location" to "/xtgl/index_initMenu.html?jsdm=xs"
+                    )
+                )
+                req.path == "/xtgl/index_initMenu.html" -> if (hasNewJwSession) {
+                    MockHttpResp(200, body = "<html><body><div id='cdNav'></div></body></html>")
+                } else {
+                    MockHttpResp(200, body = loginForm)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                )
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """[{"zs":"1","qsrq":"2026-08-31"}]"""
+                )
+                req.path.startsWith("/cjcx/") -> {
+                    when {
+                        req.query.contains("doType=query") && req.path.contains("djks") -> MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[],"totalPage":1,"totalResult":0}"""
+                        )
+                        req.query.contains("doType=query") -> {
+                            gradeQueryHits.incrementAndGet()
+                            if (hasNewJwSession) {
+                                MockHttpResp(
+                                    200,
+                                    headers = jsonHeaders,
+                                    body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+                                )
+                            } else {
+                                MockHttpResp(200, body = loginForm)
+                            }
+                        }
+                        else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                req.path.startsWith("/kwgl/") -> {
+                    if (req.query.contains("doType=query")) {
+                        MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[{"kcmc":"大学物理","kssj":"2026-12-29(19:10-21:10)","cdmc":"实验楼306","zwh":"12","cdxqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                        )
+                    } else {
+                        MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            store.saveResponseCookies(
+                "${server.baseUrl}/authserver/login",
+                listOf("CASTGC=TGT-A3-OK; Path=/authserver; HttpOnly")
+            )
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                casLoginBaseOverride = "${server.baseUrl}/authserver/login",
+                allowLoopbackForTest = true
+            )
+            val out = engine.syncModules(SyncChannel.ON_CAMPUS, "all", "2026", "3", "2026-2027 第一学期")
+            assertTrue("courses should succeed after renewal: ${out.coursesResult}", out.coursesResult is NativeCallResult.Success)
+            assertTrue("grades should succeed after silent renewal: ${out.gradesResult}", out.gradesResult is NativeCallResult.Success)
+            assertTrue("exams should succeed: ${out.examsResult}", out.examsResult is NativeCallResult.Success)
+            assertTrue("renewed all-sync should not keep authExpired", out.authExpired == null)
+            assertTrue("partial auth expiry must trigger silent CAS renewal", casMinted.get() >= 1)
+            assertTrue("grades must be queried before and after renewal", gradeQueryHits.get() >= 2)
+        }
+    }
+
+    @Test
+    fun gradeYearFallbackFailsClosedWhenAnyYearQueryFails() = runBlocking {
+        val curY = GdouNativeSyncEngine.getDefaultAcademicYear()
+        val failYear = curY - 2
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val yearFailureHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                req.path.startsWith("/cjcx/") -> {
+                    when {
+                        req.path.contains("djks") && req.query.contains("doType=query") -> MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[],"totalPage":1,"totalResult":0}"""
+                        )
+                        req.method == "POST" && req.query.contains("doType=query") -> {
+                            if (req.body.contains("xnm=$failYear")) {
+                                yearFailureHits.incrementAndGet()
+                                MockHttpResp(500, body = "server error")
+                            } else if (req.body.contains("xnm=$curY")) {
+                                // 其余年份有真实成绩：基线实现会把这份残缺列表当成功提交并覆盖本地历史成绩。
+                                MockHttpResp(
+                                    200,
+                                    headers = jsonHeaders,
+                                    body = """{"items":[{"xnmmc":"$curY-${curY + 1}","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+                                )
+                            } else {
+                                MockHttpResp(200, headers = jsonHeaders, body = "[]")
+                            }
+                        }
+                        else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val res = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("Any failed year query must fail closed, got $res", res is NativeCallResult.Failure)
+            val msg = (res as NativeCallResult.Failure).message
+            assertTrue("message should explain the partial year failure: $msg", msg.contains("近 6 学年"))
+            assertTrue("message should say local grades were not overwritten: $msg", msg.contains("取消本次成绩更新"))
+            assertTrue("failing year should have been attempted", yearFailureHits.get() >= 1)
+        }
+    }
+
+    @Test
+    fun gradeYearFallbackPropagatesAuthExpiryFromAnyYear() = runBlocking {
+        val curY = GdouNativeSyncEngine.getDefaultAcademicYear()
+        val failYear = curY - 1
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                req.path.startsWith("/cjcx/") -> {
+                    when {
+                        req.path.contains("djks") && req.query.contains("doType=query") -> MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[],"totalPage":1,"totalResult":0}"""
+                        )
+                        req.method == "POST" && req.query.contains("doType=query") -> {
+                            if (req.body.contains("xnm=$failYear")) {
+                                MockHttpResp(200, body = loginForm)
+                            } else {
+                                MockHttpResp(200, headers = jsonHeaders, body = "[]")
+                            }
+                        }
+                        else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val res = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("Auth expiry in any year must surface as AuthExpired, got $res", res is NativeCallResult.AuthExpired)
+            assertFalse("plain auth expiry should not be mislabeled as MFA", (res as NativeCallResult.AuthExpired).isMfa)
+        }
+    }
+
+    @Test
+    fun emptyRoomContextFailureAndUnknownPageAreNotCachedAsFallback() = runBlocking {
+        val mode = AtomicInteger(0) // 0=HTTP 500, 1=unknown 200 page, 2=healthy
+        val ctxGets = AtomicInteger(0)
+        val queryPosts = AtomicInteger(0)
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && !req.query.contains("doType=query") -> {
+                    ctxGets.incrementAndGet()
+                    when (mode.get()) {
+                        0 -> MockHttpResp(500, body = "temporary error")
+                        1 -> MockHttpResp(200, body = "<html><body><div>系统维护中</div></body></html>")
+                        else -> MockHttpResp(
+                            200,
+                            body = """
+                                <html><body>
+                                <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+                                <select id="xqm"><option value="3" selected>1</option></select>
+                                <select id="xqh_id"><option value="1" selected>湖光校区</option></select>
+                                </body></html>
+                            """.trimIndent()
+                        )
+                    }
+                }
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.query.contains("doType=query") -> {
+                    queryPosts.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"totalPage":1,"totalResult":1,"items":[{"cdmc":"钟海楼0203","jxlmc":"钟海楼","cdlbmc":"多媒体教室","zws":"120","xqmc":"湖光校区"}]}"""
+                    )
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val r1 = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 2, "", "2026", "3")
+            assertTrue("non-2xx context response must fail, got $r1", r1 is NativeCallResult.Failure)
+            assertTrue("HTTP 500 context failure should be flagged as network error", (r1 as NativeCallResult.Failure).isNetworkError)
+            assertEquals("must not query rooms with a stale fallback context", 0, queryPosts.get())
+
+            mode.set(1)
+            val r2 = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 2, "", "2026", "3")
+            assertTrue("unknown 200 page must not be used as a successful fallback context, got $r2", r2 is NativeCallResult.Failure)
+            assertEquals("must not query rooms with a stale fallback context", 0, queryPosts.get())
+
+            mode.set(2)
+            val r3 = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 2, "", "2026", "3")
+            assertTrue("healthy context should now succeed, got $r3", r3 is NativeCallResult.Success)
+            assertEquals("failed context resolutions must not have been cached", 1, queryPosts.get())
+            assertTrue("context page should be re-fetched until a reliable success", ctxGets.get() >= 3)
+        }
+    }
+
+    @Test
+    fun emptyRoomCachesFollowTermAndAreClearedByCourseSync() = runBlocking {
+        val ctxXnm = AtomicReference("2025")
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.query.contains("doType=query") -> {
+                    val askedXnm = Regex("xnm=(\\d{4})").find(req.body)?.groupValues?.get(1).orEmpty()
+                    val room = if (askedXnm == "2026") "钟海楼9999" else "钟海楼0203"
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"totalPage":1,"totalResult":1,"items":[{"cdmc":"$room","jxlmc":"钟海楼","cdlbmc":"多媒体教室","zws":"120","xqmc":"湖光校区"}]}"""
+                    )
+                }
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" -> MockHttpResp(
+                    200,
+                    body = """
+                        <html><body>
+                        <select id="xnm"><option value="${ctxXnm.get()}" selected>${ctxXnm.get()}-2026</option></select>
+                        <select id="xqm"><option value="3" selected>1</option></select>
+                        <select id="xqh_id"><option value="1" selected>湖光校区</option></select>
+                        </body></html>
+                    """.trimIndent()
+                )
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                )
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """[{"zs":"1","qsrq":"2026-08-31"}]"""
+                )
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val r1 = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 2, "", "2025", "3")
+            assertTrue("initial empty-room query should succeed, got $r1", r1 is NativeCallResult.Success)
+            assertTrue(
+                "expected 2025 term room, got ${(r1 as NativeCallResult.Success).data.rooms.map { it.roomName }}",
+                r1.data.rooms.any { it.roomName == "钟海楼0203" }
+            )
+
+            // 学校侧新学期已切换，但本地 settings 的 fallback 值暂时还是旧的 2025
+            ctxXnm.set("2026")
+            val c = engine.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue("course sync should succeed, got $c", c is NativeCallResult.Success)
+
+            val r2 = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 2, "", "2025", "3")
+            assertTrue("query after course sync should succeed, got $r2", r2 is NativeCallResult.Success)
+            val rooms = (r2 as NativeCallResult.Success).data.rooms.map { it.roomName }
+            assertTrue(
+                "Course sync success must clear term-specific empty-room caches; got old-term rooms $rooms",
+                rooms.contains("钟海楼9999")
+            )
+        }
+    }
+
+    @Test
+    fun forbiddenEndpointIsNotAuthExpiredAndCandidatesContinue() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val candidateHits = AtomicInteger(0)
+        val menuHtml = """<html><body><div id="cdNav"></div><a onclick="clickMenu('N305999','/cjcx/cjcx_cxDgXscj.html','学生成绩查询')">成绩</a></body></html>"""
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = menuHtml)
+                req.path.startsWith("/cjcx/") -> {
+                    when {
+                        req.query.contains("doType=query") && req.query.contains("gnmkdm=N305999") -> {
+                            candidateHits.incrementAndGet()
+                            MockHttpResp(403, body = "<html><body>无操作权限</body></html>")
+                        }
+                        req.query.contains("doType=query") && req.path.contains("djks") -> MockHttpResp(
+                            200,
+                            headers = jsonHeaders,
+                            body = """{"items":[],"totalPage":1,"totalResult":0}"""
+                        )
+                        req.query.contains("doType=query") -> {
+                            candidateHits.incrementAndGet()
+                            MockHttpResp(
+                                200,
+                                headers = jsonHeaders,
+                                body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+                            )
+                        }
+                        else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    }
+                }
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val res = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("A 403 no-permission candidate must not abort the grade probe, got $res", res is NativeCallResult.Success)
+            assertEquals(1, (res as NativeCallResult.Success).data.grades.size)
+            assertNotNull("A 403 no-permission candidate must not clear the session menu cache", engine.getCachedMenuEndpoints(SyncChannel.ON_CAMPUS))
+            assertTrue("candidate probe should continue past the 403 endpoint", candidateHits.get() >= 2)
+        }
+    }
+
+    @Test
+    fun forbiddenWithAuthFormStillCountsAsAuthExpired() = runBlocking {
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                req.path.startsWith("/cjcx/") && req.query.contains("doType=query") ->
+                    MockHttpResp(403, body = loginForm)
+                else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val res = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("403 + auth form body is reliable evidence of an expired session, got $res", res is NativeCallResult.AuthExpired)
+        }
+    }
+
+    @Test
+    fun logoutAbortsWholeMultiRequestOperationBeforeFurtherRequests() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val totalRequests = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            totalRequests.incrementAndGet()
+            if (req.path == "/xtgl/index_initMenu.html") {
+                started.countDown()
+                release.await(3, TimeUnit.SECONDS)
+                MockHttpResp(
+                    200,
+                    body = "<html><body><div id='cdNav'></div></body></html>",
+                    headers = listOf("Set-Cookie" to "STALE_OPERATION_COOKIE=SHOULD_NOT_APPEAR; Path=/; HttpOnly")
+                )
+            } else {
+                MockHttpResp(200, body = "<html><body><div id='cdNav'></div></body></html>")
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val resultRef = AtomicReference<Any?>(null)
+            val job = launch(Dispatchers.Default) {
+                resultRef.set(engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS, forceRefresh = true))
+            }
+            assertTrue("server should receive the in-flight request", started.await(5, TimeUnit.SECONDS))
+            // 退出登录发生在第一个请求还没回来时：同一操作的后续候选端点请求都必须被作废，而不是重新抓新 epoch。
+            engine.clearAllCookiesAndCache()
+            release.countDown()
+            job.join()
+            val res = resultRef.get()
+            assertTrue("Operation must not return success after logout, got $res", res is NativeCallResult.Failure)
+            assertEquals("No further HTTP requests may be issued after logout", 1, totalRequests.get())
+            assertFalse(
+                "Cookies from post-logout requests must not be written back",
+                store.getCookieHeader(server.baseUrl).orEmpty().contains("STALE_OPERATION_COOKIE")
+            )
+        }
+    }
+
+    @Test
+    fun coroutineCancellationStopsFurtherEndpointRequests() = runBlocking {
+        val endpointHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            if (req.path == "/kbcx/xskbcx_cxXskbcxIndex.html") {
+                endpointHits.incrementAndGet()
+                Thread.sleep(400)
+                MockHttpResp(200, body = "<html><body><div id='cdNav'></div></body></html>")
+            } else {
+                MockHttpResp(200, body = "<html><body><div id='cdNav'></div></body></html>")
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val job = launch(Dispatchers.Default) {
+                engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS, forceRefresh = true)
+            }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (endpointHits.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            assertTrue("first endpoint request should start", endpointHits.get() >= 1)
+            job.cancelAndJoin()
+            assertEquals("Cancelled job must not probe further candidates", 1, endpointHits.get())
+        }
     }
 }
