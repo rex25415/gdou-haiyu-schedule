@@ -72,6 +72,15 @@ class AppRepository(context: Context) {
         encodeDefaults = false
     }
 
+    private val safetySnapshotStore = SafetySnapshotStore(
+        file = File(appContext.filesDir, "haiyu_safety_snapshot.json"),
+        json = storageJson
+    )
+    private val _safetySnapshotInfo = MutableStateFlow(safetySnapshotStore.readInfo())
+
+    /** 最近一次批量覆盖前的自动快照信息；为 null 表示没有可撤销的快照。 */
+    val safetySnapshotInfo: StateFlow<SafetySnapshotInfo?> = _safetySnapshotInfo.asStateFlow()
+
     private val _persistError = MutableStateFlow<String?>(null)
 
     /**
@@ -203,6 +212,44 @@ class AppRepository(context: Context) {
         pendingPersistSnapshot.set(snapshot)
         if (persistDrainScheduled.compareAndSet(false, true)) {
             ioExecutor.execute { drainPendingPersists() }
+        }
+    }
+
+    /** 在批量覆盖前留一份当前状态；即使写快照失败也绝不阻塞用户主动操作。 */
+    private fun saveSafetySnapshot(reason: String) {
+        try {
+            safetySnapshotStore.save(_state.value, reason)?.let { _safetySnapshotInfo.value = it }
+        } catch (e: Exception) {
+            Log.w(PERSIST_TAG, "写入操作前自动快照失败", e)
+        }
+    }
+
+    /**
+     * 撤销上一次批量覆盖（加载示例 / 清空 / 导入分享码 / 恢复备份前自动保存的状态）。
+     * 成功后消费这份快照，避免后续误重复覆盖；无快照时返回明确错误。
+     */
+    fun restoreSafetySnapshot(): Result<String> {
+        return try {
+            val envelope = safetySnapshotStore.readEnvelope()
+                ?: return Result.failure(
+                    IllegalArgumentException("没有可撤销的自动快照（仅在加载示例、清空数据、导入分享码、恢复备份前自动保存）")
+                )
+            val migrated = migrateAppSnapshot(envelope.snapshot)
+            val restored = migrated.copy(
+                courses = assignStableCourseColors(migrated.courses),
+                settings = migrated.settings.copy(
+                    settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
+                )
+            )
+            persist(restored)
+            safetySnapshotStore.clear()
+            _safetySnapshotInfo.value = null
+            Result.success(
+                "已撤销「${envelope.reason.ifBlank { "上次批量操作" }}」，恢复到操作前的本地数据" +
+                    "（课表 ${restored.courses.size} 条 · 成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场）"
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException("撤销失败：${e.message ?: "自动快照无法读取"}"))
         }
     }
 
@@ -358,6 +405,7 @@ class AppRepository(context: Context) {
                     settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
                 )
             )
+            saveSafetySnapshot("恢复全量备份")
             persist(restored)
             Result.success(
                 "已恢复：课表 ${restored.courses.size} 条 · 实践 ${restored.practiceCourses.size} 条 · " +
@@ -1012,6 +1060,7 @@ class AppRepository(context: Context) {
         val bundle = parsed.getOrElse { return Result.failure(it) }
         val current = _state.value
         val next = applyScheduleShareBundle(current, bundle)
+        saveSafetySnapshot("导入同班分享码")
         persist(next)
         return Result.success(next.courses.size)
     }
@@ -1035,6 +1084,7 @@ class AppRepository(context: Context) {
                 isDemo = true
             )
         )
+        saveSafetySnapshot("加载示例课表")
         persist(
             current.copy(
                 courses = GdouTimeRules.createDemoCourses(campus),
@@ -1053,6 +1103,7 @@ class AppRepository(context: Context) {
 
     fun clearAllAcademicData() {
         val current = _state.value
+        saveSafetySnapshot("清空本地学术数据")
         persist(
             current.copy(
                 courses = emptyList(),
