@@ -430,6 +430,7 @@ fun WidgetsBackupWorkbenchSheet(
     onRefreshWidget: () -> Unit,
     onExportIcs: () -> Unit,
     onExportFullBackup: () -> Unit,
+    onExportEncryptedBackup: () -> Unit = {},
     onLaunchBackupRestore: () -> Unit,
     onLoadDemoData: () -> Unit,
     onRequestClearData: () -> Unit,
@@ -663,6 +664,22 @@ fun WidgetsBackupWorkbenchSheet(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("从备份恢复", fontSize = 12.sp)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = onExportEncryptedBackup,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "加密导出全量备份（密码保护）",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     OutlinedButton(
                         onClick = onUndoLastBulkAction,

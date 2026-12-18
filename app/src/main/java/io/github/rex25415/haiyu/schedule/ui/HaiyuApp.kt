@@ -71,8 +71,10 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_BEFORE_RESTORE
 import io.github.rex25415.haiyu.schedule.data.AutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
+import io.github.rex25415.haiyu.schedule.data.decryptBackup
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.IcsExporter
+import io.github.rex25415.haiyu.schedule.data.isEncryptedBackup
 import io.github.rex25415.haiyu.schedule.data.ScheduleImageExporter
 import io.github.rex25415.haiyu.schedule.model.BackupContentSummary
 import io.github.rex25415.haiyu.schedule.model.backupContentSummary
@@ -85,6 +87,7 @@ import io.github.rex25415.haiyu.schedule.sync.SharedPreferencesSyncWarmEndpointS
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.ui.components.AppUpdateDialog
 import io.github.rex25415.haiyu.schedule.ui.components.AutoBackupSheet
+import io.github.rex25415.haiyu.schedule.ui.components.BackupPasswordDialog
 import io.github.rex25415.haiyu.schedule.ui.components.CampusServicesBottomSheet
 import io.github.rex25415.haiyu.schedule.ui.components.EphemeralGdouWebSheet
 import io.github.rex25415.haiyu.schedule.ui.components.FeedbackGuideDialog
@@ -136,6 +139,11 @@ private data class PendingBackupRestore(
 private data class PendingAutoBackupRestore(
     val info: AutoBackupInfo,
     val diff: AutoBackupDiff
+)
+
+private data class PendingEncryptedImport(
+    val raw: String,
+    val displayName: String?
 )
 
 @Composable
@@ -207,6 +215,12 @@ fun HaiyuApp(
     var showUndoSafetyConfirm by remember { mutableStateOf(false) }
     var showAutoBackupSheet by remember { mutableStateOf(false) }
     var pendingAutoBackupRestore by remember { mutableStateOf<PendingAutoBackupRestore?>(null) }
+    var showEncryptedExportDialog by remember { mutableStateOf(false) }
+    var isEncryptingBackup by remember { mutableStateOf(false) }
+    var encryptedExportError by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedImport by remember { mutableStateOf<PendingEncryptedImport?>(null) }
+    var isDecryptingImport by remember { mutableStateOf(false) }
+    var encryptedImportError by remember { mutableStateOf<String?>(null) }
 
     // Root-owned sync lease: survives tab switches, is single-flight and generation-safe.
     fun beginHostSync(): Int? {
@@ -430,6 +444,68 @@ fun HaiyuApp(
         }
     }
 
+    fun exportEncryptedBackupAsync(password: String) {
+        if (isEncryptingBackup) return
+        isEncryptingBackup = true
+        encryptedExportError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    if (repo.exportEncryptedBackupAndShare(context, password)) {
+                        Result.success(Unit)
+                    } else {
+                        Result.failure(IllegalStateException("加密导出未完成"))
+                    }
+                } catch (e: Exception) {
+                    Result.failure(IllegalArgumentException(e.message ?: "加密导出失败"))
+                }
+            }
+            isEncryptingBackup = false
+            result.onSuccess {
+                showEncryptedExportDialog = false
+                encryptedExportError = null
+                showToast("已生成密码加密的全量备份（.hyenc），导入时输入同一密码即可恢复")
+            }.onFailure { err ->
+                encryptedExportError = err.message ?: "加密导出失败"
+            }
+        }
+    }
+
+    fun inspectBackupPayload(rawJson: String, displayName: String?) {
+        scope.launch {
+            val inspection = withContext(Dispatchers.IO) { repo.inspectFullBackupJson(rawJson) }
+            inspection.onSuccess { summary ->
+                if (!summary.isRecoverable) {
+                    showToast("备份文件中没有可恢复的数据")
+                } else {
+                    pendingBackupRestore = PendingBackupRestore(rawJson, displayName, summary)
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "备份文件格式无效")
+            }
+        }
+    }
+
+    fun confirmEncryptedImport(password: String) {
+        val pending = pendingEncryptedImport ?: return
+        if (isDecryptingImport) return
+        isDecryptingImport = true
+        encryptedImportError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                decryptBackup(pending.raw, password)
+            }
+            isDecryptingImport = false
+            result.onSuccess { plainJson ->
+                pendingEncryptedImport = null
+                encryptedImportError = null
+                inspectBackupPayload(plainJson, pending.displayName)
+            }.onFailure { err ->
+                encryptedImportError = err.message ?: "密码错误或加密备份已损坏"
+            }
+        }
+    }
+
     fun importFullBackupUri(uri: Uri) {
         scope.launch {
             val readResult: Result<String> = withContext(Dispatchers.IO) {
@@ -459,15 +535,11 @@ fun HaiyuApp(
                 }
             }
             readResult.onSuccess { raw ->
-                val inspection = withContext(Dispatchers.IO) { repo.inspectFullBackupJson(raw) }
-                inspection.onSuccess { summary ->
-                    if (!summary.isRecoverable) {
-                        showToast("备份文件中没有可恢复的数据")
-                    } else {
-                        pendingBackupRestore = PendingBackupRestore(raw, uri.lastPathSegment, summary)
-                    }
-                }.onFailure { err ->
-                    showToast(err.message ?: "备份文件格式无效")
+                if (isEncryptedBackup(raw)) {
+                    encryptedImportError = null
+                    pendingEncryptedImport = PendingEncryptedImport(raw, uri.lastPathSegment)
+                } else {
+                    inspectBackupPayload(raw, uri.lastPathSegment)
                 }
             }.onFailure { err ->
                 showToast(err.message ?: "读取备份失败")
@@ -1141,7 +1213,7 @@ fun HaiyuApp(
                                             repo.updateSettings { it.copy(dailyBriefingEnabled = granted) }
                                             syncWidgetsAndReminders()
                                             if (granted) {
-                                                showToast("已开启每日课程简报，每天 07:00 查看今日安排")
+                                                showToast("已开启每日课程简报，将按设置的时间推送今日安排")
                                             } else {
                                                 showToast("未授予通知权限，无法开启每日课程简报")
                                             }
@@ -1173,6 +1245,10 @@ fun HaiyuApp(
                                 },
                                 onExportIcs = { exportIcsAsync() },
                                 onExportFullBackup = { exportFullBackupAsync() },
+                                onExportEncryptedBackup = {
+                                    encryptedExportError = null
+                                    showEncryptedExportDialog = true
+                                },
                                 onImportFullBackupUri = { uri -> importFullBackupUri(uri) },
                                 onGetShareCode = { repo.exportScheduleShareCode() },
                                 onCopyShareCode = { copyShareCode(it) },
@@ -1396,6 +1472,42 @@ fun HaiyuApp(
                     }
                 },
                 onDismiss = { showGlobalFeedbackDialog = false }
+            )
+        }
+
+        if (showEncryptedExportDialog) {
+            BackupPasswordDialog(
+                title = "加密导出全量备份",
+                description = "设置一个至少 6 位的密码。备份会用 PBKDF2 + AES-GCM 加密后导出为 .hyenc 文件；密码不会保存到任何地方，忘记后无法恢复此备份。普通明文备份仍可在上方单独导出。",
+                confirmLabel = "加密导出",
+                requireConfirm = true,
+                errorMessage = encryptedExportError,
+                isWorking = isEncryptingBackup,
+                onDismiss = {
+                    if (!isEncryptingBackup) {
+                        showEncryptedExportDialog = false
+                        encryptedExportError = null
+                    }
+                },
+                onConfirm = { password -> exportEncryptedBackupAsync(password) }
+            )
+        }
+
+        pendingEncryptedImport?.let { pending ->
+            BackupPasswordDialog(
+                title = "输入加密备份密码",
+                description = "该备份已用密码加密（${pending.displayName?.take(48) ?: "所选文件"}）。密码仅用于本次解密，不会保存到任何地方。",
+                confirmLabel = "解密并查看内容",
+                requireConfirm = false,
+                errorMessage = encryptedImportError,
+                isWorking = isDecryptingImport,
+                onDismiss = {
+                    if (!isDecryptingImport) {
+                        pendingEncryptedImport = null
+                        encryptedImportError = null
+                    }
+                },
+                onConfirm = { password -> confirmEncryptedImport(password) }
             )
         }
 

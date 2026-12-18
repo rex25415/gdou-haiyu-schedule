@@ -208,6 +208,7 @@ object AgendaBuilder {
                 if (task.courseName.isNotBlank()) add(task.courseName.trim())
                 if (task.note.isNotBlank()) add(task.note.trim())
             }.joinToString(" · ")
+            val dueMinute = parseDueTimeMinutes(task.dueTime)
             out += AgendaItem(
                 id = task.id,
                 date = date,
@@ -216,10 +217,12 @@ object AgendaBuilder {
                 courseName = task.courseName,
                 location = "",
                 subtitle = extra,
-                startMinute = null,
-                endMinute = null,
-                timeText = "全天",
-                isAllDay = true,
+                startMinute = dueMinute,
+                endMinute = dueMinute,
+                timeText = if (dueMinute != null) {
+                    String.format(java.util.Locale.US, "%02d:%02d", dueMinute / 60, dueMinute % 60)
+                } else "全天",
+                isAllDay = dueMinute == null,
                 isOverdue = false
             )
         }
@@ -247,4 +250,9 @@ object AgendaBuilder {
             endMinute / 60,
             endMinute % 60
         )
+
+    private fun parseDueTimeMinutes(raw: String): Int? {
+        val match = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").matchEntire(raw.trim()) ?: return null
+        return match.groupValues[1].toIntOrNull()?.times(60)?.plus(match.groupValues[2].toIntOrNull() ?: return null)
+    }
 }

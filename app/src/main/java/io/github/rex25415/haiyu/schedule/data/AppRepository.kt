@@ -557,6 +557,44 @@ class AppRepository(context: Context) {
     }
 
     /**
+     * 加密导出全量备份：明文字符串只在内存中生成并立即用用户密码加密，写盘的只有密文文件。
+     * 文件名后缀 .hyenc，UI 导入时会按 HAIYU_BACKUP_ENC_V1 头自动识别并询问密码。
+     */
+    fun exportEncryptedBackupAndShare(context: Context, password: String): Boolean {
+        val current = _state.value
+        val sanitized = current.copy(
+            settings = current.settings.copy(scheduleBgFileName = "")
+        )
+        val text = prettyJson.encodeToString(sanitized)
+        val encrypted = encryptBackup(text, password).getOrElse { err ->
+            throw IllegalArgumentException(err.message ?: "备份加密失败")
+        }
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmm"))
+        val backupFile = File(exportDir, "海屿空间加密备份_$stamp.hyenc")
+        backupFile.writeText(encrypted, Charsets.UTF_8)
+
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            backupFile
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "海屿空间加密全量备份 ($stamp)")
+            clipData = ClipData.newRawUri("海屿空间加密备份.hyenc", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(Intent.createChooser(intent, "保存或发送加密全量备份文件").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        return true
+    }
+
+    /**
      * 只读解析备份内容摘要：不修改状态、不落盘，供 UI 在让用户确认覆盖前展示“备份里有什么”。
      */
     fun inspectFullBackupJson(rawJson: String): Result<BackupContentSummary> {

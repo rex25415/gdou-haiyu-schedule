@@ -97,6 +97,8 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppSignatureVerifier
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo
+import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
+import io.github.rex25415.haiyu.schedule.ui.components.SecuritySettingsCard
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneOffset
@@ -134,6 +136,7 @@ fun SettingsScreen(
     @Suppress("UNUSED_PARAMETER") onExportWeekImage: () -> Unit = {},
     onExportIcs: () -> Unit,
     onExportFullBackup: () -> Unit,
+    onExportEncryptedBackup: () -> Unit = {},
     onImportFullBackupUri: (Uri) -> Unit,
     @Suppress("UNUSED_PARAMETER") onGetShareCode: () -> String? = { null },
     @Suppress("UNUSED_PARAMETER") onCopyShareCode: (String) -> Unit = {},
@@ -509,6 +512,14 @@ fun SettingsScreen(
                 }
             }
 
+            // 2.6 隐私与安全：应用锁、防截屏、锁屏通知隐私、每日简报时间
+            item {
+                SecuritySettingsCard(
+                    settings = snapshot.settings,
+                    onUpdateSettings = onUpdateSettings
+                )
+            }
+
             // 3. Class & Exam Reminder Notifications
             item {
                 SettingsCard(title = "课前与考前精准提醒", icon = Icons.Rounded.NotificationsActive) {
@@ -564,7 +575,7 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
-                                        text = "Android 12+ 默认会延迟省电闹钟，开启后可按 07:00 / 错峰时间准点提醒。",
+                                        text = "Android 12+ 默认会延迟省电闹钟，开启后可按 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} / 错峰时间准点提醒。",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                     )
@@ -580,8 +591,8 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     SettingSwitchRow(
-                        title = "每日课程简报（07:00）",
-                        subtitle = "每天 07:00 推送今日课程、考试与 DDL 摘要，默认关闭；关闭不影响上课、考试与 DDL 提醒",
+                        title = "每日课程简报（${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)}）",
+                        subtitle = "每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要，默认关闭；关闭不影响上课、考试与 DDL 提醒",
                         checked = settings.dailyBriefingEnabled,
                         onCheckedChange = onToggleDailyBriefing
                     )
@@ -703,6 +714,7 @@ fun SettingsScreen(
             onRefreshWidget = onRefreshWidget,
             onExportIcs = onExportIcs,
             onExportFullBackup = onExportFullBackup,
+            onExportEncryptedBackup = onExportEncryptedBackup,
             onLaunchBackupRestore = {
                 backupRestorePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
