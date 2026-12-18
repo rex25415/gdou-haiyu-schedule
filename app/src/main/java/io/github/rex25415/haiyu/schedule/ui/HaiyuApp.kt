@@ -131,6 +131,7 @@ fun HaiyuApp(
     val repo = remember { AppRepository.getInstance(context) }
     val nativeEngine = remember { GdouNativeSyncEngine() }
     val snapshot by repo.state.collectAsState()
+    val safetySnapshotInfo by repo.safetySnapshotInfo.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val tabSaveableStateHolder = rememberSaveableStateHolder()
@@ -167,6 +168,7 @@ fun HaiyuApp(
     var feedbackSyncContext by remember { mutableStateOf<String?>(null) }
     var pendingNoticeForTask by remember { mutableStateOf<CampusNoticeItem?>(null) }
     var pendingBackupRestore by remember { mutableStateOf<PendingBackupRestore?>(null) }
+    var showUndoSafetyConfirm by remember { mutableStateOf(false) }
 
     // Root-owned sync lease: survives tab switches, is single-flight and generation-safe.
     fun beginHostSync(): Int? {
@@ -445,6 +447,20 @@ fun HaiyuApp(
                 showToast(summary)
             }.onFailure { err ->
                 showToast(err.message ?: "备份恢复失败")
+            }
+        }
+    }
+
+    fun applyUndoSafetySnapshot() {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repo.restoreSafetySnapshot()
+            }
+            result.onSuccess { summary ->
+                syncWidgetsAndReminders()
+                showToast(summary)
+            }.onFailure { err ->
+                showToast(err.message ?: "撤销失败，自动快照可能已被清理")
             }
         }
     }
@@ -1050,7 +1066,11 @@ fun HaiyuApp(
                                     syncWidgetsAndReminders()
                                     showToast("已清空所有本地课表、作业、成绩与考场")
                                 },
-                                onOpenCampusServices = { showCampusServicesSheet = true }
+                                onOpenCampusServices = { showCampusServicesSheet = true },
+                                safetySnapshotSummary = safetySnapshotInfo?.let { info ->
+                                    "${info.reason} · ${info.summaryText}"
+                                },
+                                onUndoLastBulkAction = { showUndoSafetyConfirm = true }
                             )
                         }
                         }
@@ -1284,6 +1304,40 @@ fun HaiyuApp(
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingBackupRestore = null }) { Text("取消") }
+                }
+            )
+        }
+
+        if (showUndoSafetyConfirm) {
+            val safetyInfo = safetySnapshotInfo
+            AlertDialog(
+                onDismissRequest = { showUndoSafetyConfirm = false },
+                title = { Text("撤销上次批量覆盖？") },
+                text = {
+                    if (safetyInfo == null) {
+                        Text("自动快照已被清理或读取失败，无法撤销。可改用「导出全量备份」中的历史文件恢复。")
+                    } else {
+                        Text(
+                            "将把本机数据恢复到「${safetyInfo.reason.ifBlank { "上次批量操作" }}」之前的状态。\n" +
+                                "快照内容：${safetyInfo.summaryText}。\n" +
+                                "当前对课表、成绩、考试、作业与设置所做的未备份修改将被替换；撤销成功后这份自动快照会被消费，不能重复撤销。"
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showUndoSafetyConfirm = false
+                            if (safetyInfo != null) {
+                                cancelHostSync()
+                                applyUndoSafetySnapshot()
+                            }
+                        },
+                        enabled = safetyInfo != null
+                    ) { Text("确认撤销") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showUndoSafetyConfirm = false }) { Text("取消") }
                 }
             )
         }

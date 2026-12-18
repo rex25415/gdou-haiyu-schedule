@@ -139,7 +139,9 @@ fun SettingsScreen(
     onLoadDemoData: () -> Unit,
     onLogoutJwSession: () -> Unit,
     onClearAllData: () -> Unit,
-    onOpenCampusServices: () -> Unit = {}
+    onOpenCampusServices: () -> Unit = {},
+    safetySnapshotSummary: String? = null,
+    onUndoLastBulkAction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -686,6 +688,11 @@ fun SettingsScreen(
                 showLoadDemoConfirm = true
             },
             onRequestClearData = { showClearConfirm = true },
+            undoSnapshotSummary = safetySnapshotSummary,
+            onUndoLastBulkAction = {
+                showWidgetsBackupSheet = false
+                onUndoLastBulkAction()
+            },
             onDismiss = { showWidgetsBackupSheet = false }
         )
     }

@@ -433,6 +433,8 @@ fun WidgetsBackupWorkbenchSheet(
     onLaunchBackupRestore: () -> Unit,
     onLoadDemoData: () -> Unit,
     onRequestClearData: () -> Unit,
+    undoSnapshotSummary: String? = null,
+    onUndoLastBulkAction: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -660,6 +662,32 @@ fun WidgetsBackupWorkbenchSheet(
                             Text("从备份恢复", fontSize = 12.sp)
                         }
                     }
+                    OutlinedButton(
+                        onClick = onUndoLastBulkAction,
+                        enabled = undoSnapshotSummary != null,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (undoSnapshotSummary == null) {
+                                "暂无可撤销的自动快照"
+                            } else {
+                                "撤销上次批量覆盖 · $undoSnapshotSummary"
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "在加载示例课表、清空数据、导入同班分享码或恢复全量备份前，会自动保存一份操作前快照；可在此一键撤销上一次批量覆盖。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
