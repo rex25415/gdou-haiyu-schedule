@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -60,11 +62,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.CsvExporter
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
@@ -126,11 +131,26 @@ internal fun AcademicGradesPane(
     privacyShieldEnabled: Boolean = false,
     gradesRevealed: Boolean = true,
     onRevealGrades: () -> Unit = {},
-    onHideGrades: () -> Unit = {}
+    onHideGrades: () -> Unit = {},
+    onExportGradesCsv: (() -> Unit)? = null
 ) {
+    val exportContext = LocalContext.current
+    val exportRepo = remember(exportContext) { AppRepository.getInstance(exportContext) }
+    val exportGradesCsv: () -> Unit = {
+        if (onExportGradesCsv != null) {
+            onExportGradesCsv.invoke()
+        } else {
+            val ok = CsvExporter.exportGradesCsvAndShare(exportContext, exportRepo.state.value)
+            Toast.makeText(
+                exportContext,
+                if (ok) "已生成成绩 CSV，请选择保存或发送（含我的备注）" else "导出成绩 CSV 失败，请稍后重试",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
     if (shouldHideGradesForPrivacy(privacyShieldEnabled, gradesRevealed)) {
         // 整个成绩面板（Hero、工具栏、列表、等级考/实践、分析入口、详情与备注）都在此门禁之后，
-        // 隐藏期间不会进入任何 remember/弹层/分析报告分支。
+        // 隐藏期间不会进入任何成绩状态/弹层/分析报告分支。
         GradesPrivacyShieldCard(onReveal = onRevealGrades)
         return
     }
@@ -500,6 +520,37 @@ internal fun AcademicGradesPane(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "实践(${practiceCourses.size})",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    if (grades.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { exportGradesCsv() }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileDownload,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "导出成绩 CSV",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
