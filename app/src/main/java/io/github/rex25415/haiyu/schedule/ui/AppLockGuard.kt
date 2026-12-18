@@ -519,7 +519,9 @@ private fun AppLockOverlay(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Image(
-                            painter = painterResource(id = R.mipmap.ic_launcher),
+                            // mipmap-anydpi 的 ic_launcher 是 adaptive-icon XML，painterResource 不支持；
+                            // 这里用矢量前景图（纯 VectorDrawable），在 API 26+ 稳定可绘制。
+                            painter = painterResource(id = R.drawable.ic_launcher_foreground),
                             contentDescription = "海屿空间应用图标",
                             modifier = Modifier
                                 .size(68.dp)
