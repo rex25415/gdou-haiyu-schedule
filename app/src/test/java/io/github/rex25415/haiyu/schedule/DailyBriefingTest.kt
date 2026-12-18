@@ -159,6 +159,25 @@ class DailyBriefingTest {
     }
 
     @Test
+    fun ddlDueTimeIsShownOnlyWhenValid() {
+        val briefing = buildDailyBriefing(
+            snapshot(
+                tasks = listOf(
+                    task("带时间作业").copy(dueTime = "23:59"),
+                    task("坏时间作业").copy(dueTime = "25:99"),
+                    task("无时间作业")
+                )
+            ),
+            LocalDateTime.of(2026, 8, 31, 7, 0)
+        )
+
+        assertTrue(briefing.body.contains("带时间作业(23:59)"))
+        assertTrue(briefing.body.contains("坏时间作业"))
+        assertTrue(briefing.body.contains("无时间作业"))
+        assertFalse(briefing.body.contains("坏时间作业(25:99)"))
+    }
+
+    @Test
     fun longListsAreTruncatedWithCountsAndRemainCompact() {
         val courses = (1..7).map { index ->
             course(

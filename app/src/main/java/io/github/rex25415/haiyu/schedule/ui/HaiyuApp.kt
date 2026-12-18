@@ -507,6 +507,13 @@ fun HaiyuApp(
     }
 
     fun importFullBackupUri(uri: Uri) {
+        val displayName = runCatching {
+            uri.lastPathSegment
+                ?.substringAfterLast('/')
+                ?.substringAfterLast(':')
+                ?.let(Uri::decode)
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
         scope.launch {
             val readResult: Result<String> = withContext(Dispatchers.IO) {
                 try {
@@ -537,9 +544,9 @@ fun HaiyuApp(
             readResult.onSuccess { raw ->
                 if (isEncryptedBackup(raw)) {
                     encryptedImportError = null
-                    pendingEncryptedImport = PendingEncryptedImport(raw, uri.lastPathSegment)
+                    pendingEncryptedImport = PendingEncryptedImport(raw, displayName)
                 } else {
-                    inspectBackupPayload(raw, uri.lastPathSegment)
+                    inspectBackupPayload(raw, displayName)
                 }
             }.onFailure { err ->
                 showToast(err.message ?: "读取备份失败")

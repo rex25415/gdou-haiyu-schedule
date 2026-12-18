@@ -141,7 +141,9 @@ internal fun buildDailyBriefing(
     }.sortedWith(compareBy({ it.title }, { it.courseName }))
     if (todayDueTasks.isNotEmpty()) {
         val names = todayDueTasks.take(DAILY_BRIEFING_MAX_DDLS).joinToString("、") { task ->
-            inlineText(task.title.ifBlank { "未命名作业" }, 16)
+            val title = inlineText(task.title.ifBlank { "未命名作业" }, 16)
+            val dueTime = task.dueTime.trim().takeIf { Regex("^([01]?\\d|2[0-3]):[0-5]\\d$").matches(it) }
+            if (dueTime != null) "$title($dueTime)" else title
         }
         val more = if (todayDueTasks.size > DAILY_BRIEFING_MAX_DDLS) " 等 ${todayDueTasks.size} 项" else ""
         lines += "今日截止：$names$more"
