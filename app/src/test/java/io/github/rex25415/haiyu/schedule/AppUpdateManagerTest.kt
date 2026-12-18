@@ -19,6 +19,7 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
@@ -203,6 +204,121 @@ class AppUpdateManagerTest {
         assertEquals(1, directOnlyRoutes.size)
         assertEquals(verifiedRelease.apkDownloadUrl, directOnlyRoutes.first().url)
         assertFalse(directOnlyRoutes.first().requiresSha256)
+    }
+
+    @Test
+    fun downloadRoutesRejectUntrustedUrlAndUnknownMirrors() {
+        val officialUrl = "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.8.0/HaiyuSchedule-GDOU-v3.8.0.apk"
+        assertTrue(AppUpdateManager.isTrustedReleaseDownloadUrl(officialUrl))
+        assertFalse(AppUpdateManager.isTrustedReleaseDownloadUrl("http://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.8.0/a.apk"))
+        assertFalse(AppUpdateManager.isTrustedReleaseDownloadUrl("https://github.com/other/repo/releases/download/v3.8.0/a.apk"))
+        assertFalse(AppUpdateManager.isTrustedReleaseDownloadUrl("https://gh-proxy.com/https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.8.0/a.apk"))
+        assertFalse(AppUpdateManager.isTrustedReleaseDownloadUrl(officialUrl.replace("github.com", "github.com.evil.example")))
+
+        assertEquals("https://gh-proxy.com/", AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh-proxy.com"))
+        assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("http://gh-proxy.com/"))
+        assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh-proxy.com.evil.example/"))
+        assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh-proxy.com/some/path/"))
+
+        val baseRelease = AppReleaseInfo(
+            tagName = "v3.8.0",
+            versionName = "3.8.0",
+            title = "v3.8.0",
+            releaseNotes = "notes",
+            htmlUrl = "https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.8.0",
+            apkDownloadUrl = officialUrl,
+            apkFileName = "HaiyuSchedule-GDOU-v3.8.0.apk",
+            apkSizeBytes = 1700000L,
+            expectedSha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        )
+        assertTrue(AppUpdateManager.buildDownloadRoutes(baseRelease.copy(apkDownloadUrl = "https://evil.example/a.apk")).isEmpty())
+
+        val routes = AppUpdateManager.buildDownloadRoutes(
+            baseRelease.copy(
+                mirrorPrefixes = listOf(
+                    "https://evil.example/",
+                    "http://gh-proxy.com/",
+                    "https://gh-proxy.com.evil.example/",
+                    "https://ghfast.top/"
+                )
+            )
+        )
+        assertEquals(2, routes.size)
+        assertTrue(routes[0].url.startsWith("https://ghfast.top/https://github.com/"))
+        assertEquals("GitHub 官方源", routes[1].label)
+    }
+
+    @Test
+    fun downloadedApkSignaturesRequirePinnedReleaseCertOrMatchingDebugSigner() {
+        val expected = AppSignatureVerifier.EXPECTED_RELEASE_CERT_SHA256
+        val expectedColonUpper = expected.chunked(2).joinToString(":").uppercase()
+        val localDebug = "b".repeat(64)
+        val other = "c".repeat(64)
+
+        assertEquals(
+            SignatureTrustState.VERIFIED_ORIGINAL,
+            AppSignatureVerifier.evaluateDownloadedApkFingerprints(
+                archiveFingerprints = listOf(expectedColonUpper),
+                isDebugBuild = false,
+                installedFingerprints = listOf(other)
+            ).state
+        )
+        // 正式构建不能因为“与已安装的非官方签名一致”就放行更新包。
+        assertEquals(
+            SignatureTrustState.THIRD_PARTY_MODIFIED,
+            AppSignatureVerifier.evaluateDownloadedApkFingerprints(
+                archiveFingerprints = listOf(localDebug),
+                isDebugBuild = false,
+                installedFingerprints = listOf(localDebug)
+            ).state
+        )
+        // Debug 构建只信任与当前 Debug 安装包同证书的本地包，不能放行任意 Debug 签名。
+        assertEquals(
+            SignatureTrustState.DEBUG_LOCAL_BUILD,
+            AppSignatureVerifier.evaluateDownloadedApkFingerprints(
+                archiveFingerprints = listOf(localDebug),
+                isDebugBuild = true,
+                installedFingerprints = listOf(localDebug)
+            ).state
+        )
+        assertEquals(
+            SignatureTrustState.THIRD_PARTY_MODIFIED,
+            AppSignatureVerifier.evaluateDownloadedApkFingerprints(
+                archiveFingerprints = listOf(localDebug),
+                isDebugBuild = true,
+                installedFingerprints = listOf(other)
+            ).state
+        )
+        assertEquals(
+            SignatureTrustState.THIRD_PARTY_MODIFIED,
+            AppSignatureVerifier.evaluateDownloadedApkFingerprints(
+                archiveFingerprints = emptyList(),
+                isDebugBuild = true,
+                installedFingerprints = listOf(localDebug)
+            ).state
+        )
+    }
+
+    @Test
+    fun staticManifestRequiresValidShaAndTrustedApkUrl() {
+        val valid = """
+            {
+              "tagName": "v3.8.0",
+              "versionName": "3.8.0",
+              "apkDownloadUrl": "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.8.0/HaiyuSchedule-GDOU-v3.8.0.apk",
+              "expectedSha256": "29a9198544edc63f324cc721d8a2729bb271aa653533c681a08c280331a9ca27"
+            }
+        """.trimIndent()
+        assertNotNull(AppUpdateManager.parseStaticManifestJson(valid))
+        assertNull(AppUpdateManager.parseStaticManifestJson(valid.replace(",\n  \"expectedSha256\": \"29a9198544edc63f324cc721d8a2729bb271aa653533c681a08c280331a9ca27\"", "")))
+        assertNull(
+            AppUpdateManager.parseStaticManifestJson(
+                valid.replace(
+                    "https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.8.0/HaiyuSchedule-GDOU-v3.8.0.apk",
+                    "https://evil.example/HaiyuSchedule-GDOU-v3.8.0.apk"
+                )
+            )
+        )
     }
 
     @Test
@@ -656,7 +772,9 @@ class AppUpdateManagerTest {
               "mirrorPrefixes": [
                 "https://custom-mirror.example.com",
                 "http://insecure.example.com/",
-                "https://ghfast.top/"
+                "https://ghfast.top/",
+                "https://gh-proxy.com.evil.example/",
+                "https://gh-proxy.com/some/path/"
               ],
               "releaseNotes": "- 精简摘要\n---\n### 📦 安装与校验信息\n- SHA-256：29a9198544edc63f324cc721d8a2729bb271aa653533c681a08c280331a9ca27"
             }
@@ -664,16 +782,15 @@ class AppUpdateManagerTest {
         val parsed = AppUpdateManager.parseStaticManifestJson(manifest)
         assertNotNull(parsed)
         assertEquals(
-            listOf("https://custom-mirror.example.com/", "https://ghfast.top/"),
+            listOf("https://ghfast.top/"),
             parsed!!.mirrorPrefixes
         )
         assertEquals("- 精简摘要", parsed.releaseNotes)
 
         val routes = AppUpdateManager.buildDownloadRoutes(parsed)
-        assertEquals(3, routes.size)
-        assertTrue(routes[0].url.startsWith("https://custom-mirror.example.com/https://github.com/"))
-        assertTrue(routes[1].url.startsWith("https://ghfast.top/https://github.com/"))
-        assertEquals("GitHub 官方源", routes[2].label)
+        assertEquals(2, routes.size)
+        assertTrue(routes[0].url.startsWith("https://ghfast.top/https://github.com/"))
+        assertEquals("GitHub 官方源", routes[1].label)
 
         val extDiag = AppUpdateManager.buildDiagnosticInfo(
             versionName = "3.3.0",

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import io.github.rex25415.haiyu.schedule.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -65,6 +67,16 @@ sealed interface ApkDownloadResult {
     data class Error(val message: String) : ApkDownloadResult
 }
 
+sealed interface ApkInstallerLaunchResult {
+    data object Started : ApkInstallerLaunchResult
+    data class Rejected(val message: String) : ApkInstallerLaunchResult
+}
+
+internal data class ApkArchiveTrustResult(
+    val trusted: Boolean,
+    val message: String
+)
+
 /**
  * 基于公开 GitHub Releases 的纯净应用内自更新管理器：
  * 1. 零统计、零设备上报，仅请求开源仓库公开接口；
@@ -92,6 +104,8 @@ object AppUpdateManager {
     private const val RELEASES_LIST_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=8"
     private const val RAW_LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/docs/latest.json"
     private const val PAGES_LATEST_MANIFEST_URL = "${DOWNLOAD_PAGE_URL}latest.json"
+    private val RELEASE_DOWNLOAD_PATH_PREFIX = "/$REPO_OWNER/$REPO_NAME/releases/download/"
+    private val TRUSTED_MIRROR_HOSTS = setOf("gh-proxy.com", "ghfast.top", "ghproxy.net")
 
     // 经实测可用的 HTTPS 国内加速前缀（仅在具备 SHA-256 官方摘要时启用，校验不通过立即丢弃并回落官方源）
     private val VERIFIED_MIRROR_PREFIXES = listOf(
@@ -109,19 +123,66 @@ object AppUpdateManager {
     const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L // 12 hours
 
     /**
+     * 只信任本仓库 GitHub Release 的官方 APK 地址：协议、host、端口与下载路径前缀缺一不可。
+     * 静态清单或 API 返回的地址不能把用户引到任意站点。
+     */
+    internal fun isTrustedReleaseDownloadUrl(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty()) return false
+        return try {
+            val uri = URI(text)
+            val host = uri.host?.lowercase(Locale.US)
+            val path = uri.rawPath.orEmpty()
+            uri.scheme.equals("https", ignoreCase = true) &&
+                uri.rawUserInfo == null &&
+                uri.rawQuery == null &&
+                uri.rawFragment == null &&
+                (uri.port == -1 || uri.port == 443) &&
+                host == "github.com" &&
+                path.startsWith(RELEASE_DOWNLOAD_PATH_PREFIX) &&
+                !path.contains("..")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 规范化受信任的国内加速前缀：仅允许固定 HTTPS host、默认端口且不带路径/查询。
+     * 未知 host、http 降级、带路径或 userinfo 的条目都会被丢弃。
+     */
+    internal fun normalizeTrustedMirrorPrefix(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        return try {
+            val uri = URI(text)
+            val host = uri.host?.lowercase(Locale.US) ?: return null
+            val path = uri.rawPath.orEmpty()
+            val valid = uri.scheme.equals("https", ignoreCase = true) &&
+                host in TRUSTED_MIRROR_HOSTS &&
+                (uri.port == -1 || uri.port == 443) &&
+                uri.rawUserInfo == null &&
+                uri.rawQuery == null &&
+                uri.rawFragment == null &&
+                (path.isEmpty() || path == "/")
+            if (valid) "https://$host/" else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * 生成安全的多线路下载候选列表（纯函数，便于单元测试）：
      * - 当存在官方 SHA-256 摘要时，优先走国内加速线路并严格校验 SHA-256，失败自动回落 GitHub 官方源；
      * - 当不存在 SHA-256 摘要时，为确保零篡改风险，仅直连 GitHub 官方源，不经任何镜像。
      */
     fun buildDownloadRoutes(release: AppReleaseInfo): List<ApkDownloadRoute> {
         val officialUrl = release.apkDownloadUrl.trim()
-        if (officialUrl.isEmpty()) return emptyList()
+        if (!isTrustedReleaseDownloadUrl(officialUrl)) return emptyList()
         val hasSha = !release.expectedSha256.isNullOrBlank()
         val routes = mutableListOf<ApkDownloadRoute>()
-        if (hasSha && officialUrl.startsWith("https://github.com/", ignoreCase = true)) {
+        if (hasSha) {
             val effectiveMirrors = if (release.mirrorPrefixes.isNotEmpty()) {
-                release.mirrorPrefixes.mapIndexed { idx, rawPrefix ->
-                    val normalized = if (rawPrefix.endsWith("/")) rawPrefix else "$rawPrefix/"
+                release.mirrorPrefixes.mapNotNull(::normalizeTrustedMirrorPrefix).distinct().mapIndexed { idx, normalized ->
                     val defaultLabel = VERIFIED_MIRROR_PREFIXES.firstOrNull { it.second == normalized }?.first
                         ?: "国内加速线路 ${idx + 1}"
                     defaultLabel to normalized
@@ -230,7 +291,7 @@ object AppUpdateManager {
                 val obj = el.jsonObject
                 val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val url = obj["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                if (name.endsWith(".apk", ignoreCase = true) && isTrustedReleaseDownloadUrl(url)) {
                     apkName = name
                     apkUrl = url
                     apkSize = obj["size"]?.jsonPrimitive?.longOrNull ?: 0L
@@ -249,6 +310,7 @@ object AppUpdateManager {
         if (apkUrl.isBlank()) {
             apkUrl = "$REPO_WEB_URL/releases/download/$tagName/$apkName"
         }
+        if (!isTrustedReleaseDownloadUrl(apkUrl)) return null
 
         val bodySha256 = if (apiDigestSha256 == null) {
             sha256Regex.find(body)?.groupValues?.get(1)?.lowercase(Locale.US)
@@ -330,11 +392,12 @@ object AppUpdateManager {
             val apkSize = root["apkSizeBytes"]?.jsonPrimitive?.longOrNull ?: 0L
             val sha = root["expectedSha256"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase(Locale.US)
                 ?.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+                ?: return null
+            if (!isTrustedReleaseDownloadUrl(apkUrl)) return null
             val dynamicMirrors = try {
                 root["mirrorPrefixes"]?.jsonArray
                     ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
-                    ?.filter { it.startsWith("https://", ignoreCase = true) }
-                    ?.map { if (it.endsWith("/")) it else "$it/" }
+                    ?.mapNotNull(::normalizeTrustedMirrorPrefix)
                     ?.distinct()
                     .orEmpty()
             } catch (_: Exception) {
@@ -610,8 +673,13 @@ object AppUpdateManager {
         if (targetFile.exists() && targetFile.length() > 100_000L) {
             val expected = release.expectedSha256
             if (expected == null || sha256OfFile(targetFile).equals(expected, ignoreCase = true)) {
-                onProgress(ApkDownloadProgress(targetFile.length(), targetFile.length()))
-                return@withContext ApkDownloadResult.Success(targetFile, sha256Verified = expected != null)
+                val archiveCheck = verifyDownloadedApk(context, targetFile)
+                if (archiveCheck.trusted) {
+                    onProgress(ApkDownloadProgress(targetFile.length(), targetFile.length()))
+                    return@withContext ApkDownloadResult.Success(targetFile, sha256Verified = expected != null)
+                }
+                // 缓存包签名不可信：删除后重新下载，最终仍以验签结果为准。
+                targetFile.delete()
             } else {
                 targetFile.delete()
             }
@@ -687,6 +755,11 @@ object AppUpdateManager {
                         partFile.copyTo(targetFile, overwrite = true)
                         partFile.delete()
                     }
+                    val archiveCheck = verifyDownloadedApk(context, targetFile)
+                    if (!archiveCheck.trusted) {
+                        targetFile.delete()
+                        return@withContext ApkDownloadResult.Error(archiveCheck.message)
+                    }
                     onProgress(ApkDownloadProgress(downloaded, maxOf(downloaded, contentLength), route.label))
                     return@withContext ApkDownloadResult.Success(targetFile, sha256Verified = expected != null)
                 } finally {
@@ -758,19 +831,66 @@ object AppUpdateManager {
     }
 
     /**
-     * 调起系统安装包界面执行无缝覆盖升级（返回 false 表示需要用户先授权「允许安装未知应用」）
+     * 在拉起系统安装器前确认：包名必须是本应用，签名必须是内置发布证书；
+     * Debug 构建仅额外允许“与当前已安装 Debug 应用同证书”的本地构建包。
      */
-    fun launchApkInstaller(context: Context, apkFile: File): Boolean {
-        if (!apkFile.exists()) return false
-        if (!canInstallPackages(context)) return false
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    internal fun verifyDownloadedApk(context: Context, apkFile: File): ApkArchiveTrustResult {
+        if (!apkFile.isFile || apkFile.length() <= 0L) {
+            return ApkArchiveTrustResult(false, "安装包文件不存在或为空，请重新下载")
         }
-        context.startActivity(intent)
-        return true
+        val archive = AppSignatureVerifier.inspectApkArchive(context, apkFile)
+            ?: return ApkArchiveTrustResult(false, "无法读取安装包签名信息，安装包可能已损坏，已阻止安装；请重新下载")
+        if (archive.packageName.isNullOrBlank()) {
+            return ApkArchiveTrustResult(false, "无法读取安装包包名，已阻止安装；请重新下载")
+        }
+        if (archive.packageName != context.packageName) {
+            return ApkArchiveTrustResult(false, "安装包包名与本应用不一致，已阻止安装")
+        }
+        val trust = AppSignatureVerifier.evaluateDownloadedApkFingerprints(
+            archiveFingerprints = archive.fingerprints,
+            isDebugBuild = BuildConfig.DEBUG,
+            installedFingerprints = AppSignatureVerifier.currentPackageFingerprints(context)
+        )
+        return when (trust.state) {
+            SignatureTrustState.VERIFIED_ORIGINAL,
+            SignatureTrustState.DEBUG_LOCAL_BUILD -> ApkArchiveTrustResult(true, "")
+            SignatureTrustState.THIRD_PARTY_MODIFIED -> {
+                val detail = if (trust.actualSha256.isBlank()) {
+                    "安装包缺少有效签名"
+                } else {
+                    "安装包签名证书 ${trust.shortFingerprint} 不是海屿空间发布证书"
+                }
+                ApkArchiveTrustResult(false, "$detail，已阻止安装；请重新从官方渠道下载")
+            }
+        }
+    }
+
+    /**
+     * 验签通过后才调起系统安装包界面执行覆盖升级；任何拒绝都带明确原因返回给 UI。
+     */
+    fun launchApkInstaller(context: Context, apkFile: File): ApkInstallerLaunchResult {
+        if (!apkFile.exists()) {
+            return ApkInstallerLaunchResult.Rejected("安装包文件不存在，请重新下载")
+        }
+        if (!canInstallPackages(context)) {
+            return ApkInstallerLaunchResult.Rejected("尚未允许海屿空间安装未知应用，请开启权限后重试")
+        }
+        val archiveCheck = verifyDownloadedApk(context, apkFile)
+        if (!archiveCheck.trusted) {
+            return ApkInstallerLaunchResult.Rejected(archiveCheck.message)
+        }
+        return try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+            ApkInstallerLaunchResult.Started
+        } catch (e: Exception) {
+            ApkInstallerLaunchResult.Rejected("调起系统安装器失败：${e.localizedMessage ?: "未知错误"}")
+        }
     }
 
     fun openUrlInBrowser(context: Context, url: String): Boolean {
