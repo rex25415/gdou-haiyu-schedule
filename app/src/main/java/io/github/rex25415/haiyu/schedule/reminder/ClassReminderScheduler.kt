@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule.reminder
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -101,7 +102,7 @@ object ClassReminderScheduler {
             "每日课程简报",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "每天 07:00 推送今日课程、考试与作业 DDL 摘要（需手动开启，默认关闭）"
+            description = "每天按设定时间推送今日课程、考试与作业 DDL 摘要（需手动开启，默认关闭，可在设置中调整时间）"
             enableVibration(false)
         }
         nm.createNotificationChannel(channel)
@@ -297,9 +298,11 @@ object ClassReminderScheduler {
     }
 
     private fun scheduleDailyBriefingInternal(context: Context, am: AlarmManager) {
-        val triggerMillis = nextDailyBriefingTriggerMs(
+        val settings = AppRepository.getInstance(context).state.value.settings
+        val triggerMillis = nextDailyBriefingTriggerMsForMinuteOfDay(
             nowMs = System.currentTimeMillis(),
-            zoneId = ZoneId.systemDefault()
+            zoneId = ZoneId.systemDefault(),
+            minuteOfDay = settings.dailyBriefingMinuteOfDay
         )
         val intent = Intent(context, ClassReminderReceiver::class.java).apply {
             action = ACTION_DAILY_BRIEFING
@@ -417,6 +420,7 @@ object ClassReminderScheduler {
         val badge = if (isStaggered) "【错峰】" else ""
         val teacherPart = if (teacher.isNotBlank()) " · $teacher" else ""
         val body = "$badge$timeText · $location$teacherPart"
+        val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -426,6 +430,20 @@ object ClassReminderScheduler {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
+            .apply {
+                if (lockScreenPrivacy) {
+                    setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    setPublicVersion(
+                        buildLockScreenPublicNotification(
+                            context = context,
+                            channelId = CHANNEL_ID,
+                            kind = ReminderNotificationKind.CLASS,
+                            contentIntent = contentPi,
+                            priority = NotificationCompat.PRIORITY_HIGH
+                        )
+                    )
+                }
+            }
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -452,6 +470,7 @@ object ClassReminderScheduler {
             if (courseName.isNotBlank()) append("[$courseName] ")
             append("截止日期：$dueDate，记得按时提交！")
         }
+        val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("作业 DDL 临近：$title")
@@ -460,6 +479,20 @@ object ClassReminderScheduler {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
+            .apply {
+                if (lockScreenPrivacy) {
+                    setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    setPublicVersion(
+                        buildLockScreenPublicNotification(
+                            context = context,
+                            channelId = CHANNEL_ID,
+                            kind = ReminderNotificationKind.DDL,
+                            contentIntent = contentPi,
+                            priority = NotificationCompat.PRIORITY_HIGH
+                        )
+                    )
+                }
+            }
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -483,6 +516,7 @@ object ClassReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val body = "$examTime · $locSeat（请提前带好校园卡/身份证与文具）"
+        val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("即将开考：$courseName")
@@ -491,6 +525,20 @@ object ClassReminderScheduler {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
+            .apply {
+                if (lockScreenPrivacy) {
+                    setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    setPublicVersion(
+                        buildLockScreenPublicNotification(
+                            context = context,
+                            channelId = CHANNEL_ID,
+                            kind = ReminderNotificationKind.EXAM,
+                            contentIntent = contentPi,
+                            priority = NotificationCompat.PRIORITY_HIGH
+                        )
+                    )
+                }
+            }
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -498,7 +546,8 @@ object ClassReminderScheduler {
     }
 
     /**
-     * 展示 07:00 每日简报；权限被撤回时静默跳过而不是让广播接收器崩溃。
+     * 展示每日简报（发送时间由设置里的 dailyBriefingMinuteOfDay 决定）；
+     * 权限被撤回时静默跳过而不是让广播接收器崩溃。
      */
     fun showDailyBriefingNotification(context: Context, briefing: DailyBriefing) {
         ensureDailyBriefingChannel(context)
@@ -520,6 +569,7 @@ object ClassReminderScheduler {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
         val notification = NotificationCompat.Builder(context, DAILY_BRIEFING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(briefing.title)
@@ -528,11 +578,56 @@ object ClassReminderScheduler {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
+            .apply {
+                if (lockScreenPrivacy) {
+                    setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    setPublicVersion(
+                        buildLockScreenPublicNotification(
+                            context = context,
+                            channelId = DAILY_BRIEFING_CHANNEL_ID,
+                            kind = ReminderNotificationKind.DAILY_BRIEFING,
+                            contentIntent = contentPi,
+                            priority = NotificationCompat.PRIORITY_DEFAULT
+                        )
+                    )
+                }
+            }
             .build()
         try {
             NotificationManagerCompat.from(context).notify(DAILY_BRIEFING_NOTIFICATION_ID, notification)
         } catch (_: SecurityException) {
             // 权限在检查与发送之间被撤回时保持安全，不中断广播接收器的续排逻辑。
         }
+    }
+
+    private fun isLockScreenPrivacyEnabled(context: Context): Boolean {
+        return try {
+            AppRepository.getInstance(context).state.value.settings.lockScreenPrivacy
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * 构造锁屏 publicVersion：复用原通知的 channel、importance(priority)、small icon、content intent 与 autoCancel，
+     * 但标题/正文只使用固定通用文案，绝不携带课程名、教师、教室、座位号、DDL 标题或简报正文。
+     */
+    private fun buildLockScreenPublicNotification(
+        context: Context,
+        channelId: String,
+        kind: ReminderNotificationKind,
+        contentIntent: PendingIntent,
+        priority: Int
+    ): Notification {
+        val publicContent = lockScreenPublicContent(kind)
+        return NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(publicContent.title)
+            .setContentText(publicContent.body)
+            .setPriority(priority)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
     }
 }

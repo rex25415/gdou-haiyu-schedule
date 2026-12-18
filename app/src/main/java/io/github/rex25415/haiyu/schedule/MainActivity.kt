@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
+import io.github.rex25415.haiyu.schedule.ui.AppLockGuard
 import io.github.rex25415.haiyu.schedule.ui.HaiyuApp
 
 class MainActivity : ComponentActivity() {
@@ -32,25 +33,30 @@ class MainActivity : ComponentActivity() {
         ClassReminderScheduler.ensureChannel(this)
 
         setContent {
-            HaiyuApp(
-                onRequestNotificationPermission = { onResult ->
-                    requestNotificationPermissionIfNeeded(onResult)
-                },
-                onSystemBarThemeChanged = { isDark ->
-                    enableEdgeToEdge(
-                        statusBarStyle = if (isDark) {
-                            SystemBarStyle.dark(Color.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                        },
-                        navigationBarStyle = if (isDark) {
-                            SystemBarStyle.dark(Color.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                        }
-                    )
-                }
-            )
+            AppLockGuard(
+                freshLaunch = savedInstanceState == null,
+                onExitApp = { finish() }
+            ) {
+                HaiyuApp(
+                    onRequestNotificationPermission = { onResult ->
+                        requestNotificationPermissionIfNeeded(onResult)
+                    },
+                    onSystemBarThemeChanged = { isDark ->
+                        enableEdgeToEdge(
+                            statusBarStyle = if (isDark) {
+                                SystemBarStyle.dark(Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                            },
+                            navigationBarStyle = if (isDark) {
+                                SystemBarStyle.dark(Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                            }
+                        )
+                    }
+                )
+            }
         }
     }
 
