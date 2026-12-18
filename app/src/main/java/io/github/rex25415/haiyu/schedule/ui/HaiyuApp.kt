@@ -42,7 +42,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.rex25415.haiyu.schedule.BuildConfig
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_BEFORE_RESTORE
@@ -81,6 +81,7 @@ import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
+import io.github.rex25415.haiyu.schedule.sync.SharedPreferencesSyncWarmEndpointStore
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.ui.components.AppUpdateDialog
 import io.github.rex25415.haiyu.schedule.ui.components.AutoBackupSheet
@@ -107,7 +108,11 @@ import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -141,13 +146,31 @@ fun HaiyuApp(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val repo = remember { AppRepository.getInstance(context) }
-    val nativeEngine = remember { GdouNativeSyncEngine() }
-    val snapshot by repo.state.collectAsState()
-    val safetySnapshotInfo by repo.safetySnapshotInfo.collectAsState()
-    val autoBackupInfo by repo.autoBackupInfo.collectAsState()
+    val nativeEngine = remember {
+        GdouNativeSyncEngine(
+            warmEndpointStore = SharedPreferencesSyncWarmEndpointStore(context.applicationContext)
+        )
+    }
+    val snapshot by repo.state.collectAsStateWithLifecycle()
+    val safetySnapshotInfo by repo.safetySnapshotInfo.collectAsStateWithLifecycle()
+    val autoBackupInfo by repo.autoBackupInfo.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val tabSaveableStateHolder = rememberSaveableStateHolder()
+    // 合并高频的“刷新小组件 + 重排提醒”请求：设置开关/滑块连发只执行最后一次真实副作用。
+    val effectsSignal = remember {
+        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    }
+    LaunchedEffect(Unit) {
+        effectsSignal.collectLatest {
+            delay(250)
+            val appCtx = context.applicationContext
+            withContext(Dispatchers.Default) {
+                WidgetScheduleHelper.refreshAllWidgets(appCtx)
+                ClassReminderScheduler.rescheduleNextReminder(appCtx)
+            }
+        }
+    }
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     // 每次重新进入「学业」Tab 都自增，供 AcademicScreen 复位“本次显示”状态（连快速切回也不漏）。
@@ -317,11 +340,7 @@ fun HaiyuApp(
     }
 
     fun syncWidgetsAndReminders() {
-        val appCtx = context.applicationContext
-        scope.launch(Dispatchers.Default) {
-            WidgetScheduleHelper.refreshAllWidgets(appCtx)
-            ClassReminderScheduler.rescheduleNextReminder(appCtx)
-        }
+        effectsSignal.tryEmit(Unit)
     }
 
     fun copyShareCode(code: String) {
@@ -1047,7 +1066,10 @@ fun HaiyuApp(
                                     }
                                 },
                                 onOpenFeedback = {
-                                    feedbackSyncContext = nativeEngine.formatLastDiagnosticBrief()
+                                    feedbackSyncContext = listOfNotNull(
+                                        nativeEngine.formatLastDiagnosticBrief(),
+                                        nativeEngine.formatLastPerfProfileBrief()
+                                    ).joinToString("\n").ifBlank { null }
                                     showGlobalFeedbackDialog = true
                                 },
                                 onShareApkFile = {
