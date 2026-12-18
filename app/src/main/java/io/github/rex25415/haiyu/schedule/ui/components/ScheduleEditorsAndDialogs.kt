@@ -379,6 +379,8 @@ fun CourseEditorBottomSheet(
     onDismiss: () -> Unit,
     onSave: (CourseItem) -> Unit
 ) {
+    // 单周调课/调休生成的副本：只代表这一次课，周次固定；其它修改由 upsertCourse 写回所属 move。
+    val isSingleWeekMoveCopy = initial?.rescheduleMoveId?.isNotBlank() == true
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var location by remember { mutableStateOf(initial?.location ?: "") }
     var teacher by remember { mutableStateOf(initial?.teacher ?: "") }
@@ -408,10 +410,23 @@ fun CourseEditorBottomSheet(
                 .padding(horizontal = 20.dp)
         ) {
             Text(
-                text = if (initial == null) "添加课程" else "编辑课程",
+                text = when {
+                    isSingleWeekMoveCopy -> "编辑本次调课"
+                    initial == null -> "添加课程"
+                    else -> "编辑课程"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
+            if (isSingleWeekMoveCopy) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "这是单周调课/调休生成的副本：修改只作用于本次课（不会改动其他周次），" +
+                        "保存后会写回对应的调课记录，重新同步教务也不会丢失。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
             Column(
@@ -464,13 +479,24 @@ fun CourseEditorBottomSheet(
                     )
                 }
 
-                OutlinedTextField(
-                    value = weeksInput,
-                    onValueChange = { weeksInput = it },
-                    label = { Text("周次（如 1-16、1-15(单)、1,3,5）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (isSingleWeekMoveCopy) {
+                    OutlinedTextField(
+                        value = "第 ${initial?.weeks?.joinToString("、") ?: ""} 周（本次调课固定）",
+                        onValueChange = {},
+                        enabled = false,
+                        label = { Text("周次（单周调课/调休固定，不可改）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = weeksInput,
+                        onValueChange = { weeksInput = it },
+                        label = { Text("周次（如 1-16、1-15(单)、1,3,5）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -500,7 +526,11 @@ fun CourseEditorBottomSheet(
                         val trimmedName = name.trim()
                         val s = startSection.toIntOrNull()
                         val e = endSection.toIntOrNull()
-                        val parsedWeeks = parseWeeksExpression(weeksInput, totalWeeks)
+                        val parsedWeeks = if (isSingleWeekMoveCopy) {
+                            initial?.weeks.orEmpty()
+                        } else {
+                            parseWeeksExpression(weeksInput, totalWeeks)
+                        }
                         when {
                             trimmedName.isEmpty() -> errorMsg = "请填写课程名称"
                             s == null || e == null || s !in 1..12 || e !in s..12 -> errorMsg = "节次范围需在 1~12 之间且开始不大于结束"
@@ -626,6 +656,9 @@ fun HolidayShiftDialog(
     var targetWeek by remember { mutableStateOf(currentWeek.toString()) }
     var targetDay by remember { mutableIntStateOf(7) }
     var moveInsteadOfCopy by remember { mutableStateOf(true) }
+    val parsedSourceWeek = (sourceWeek.toIntOrNull() ?: currentWeek).coerceIn(1, totalWeeks)
+    val parsedTargetWeek = (targetWeek.toIntOrNull() ?: currentWeek).coerceIn(1, totalWeeks)
+    val isSameSlot = parsedSourceWeek == parsedTargetWeek && sourceDay == targetDay
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -640,6 +673,13 @@ fun HolidayShiftDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (isSameSlot) {
+                    Text(
+                        text = "源与目标不能是同一周的同一天；同一周内调课请把目标星期改成另一天。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = sourceWeek,
@@ -675,10 +715,9 @@ fun HolidayShiftDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val sw = (sourceWeek.toIntOrNull() ?: currentWeek).coerceIn(1, totalWeeks)
-                    val tw = (targetWeek.toIntOrNull() ?: currentWeek).coerceIn(1, totalWeeks)
-                    onConfirm(sw, sourceDay, tw, targetDay, moveInsteadOfCopy)
-                }
+                    onConfirm(parsedSourceWeek, sourceDay, parsedTargetWeek, targetDay, moveInsteadOfCopy)
+                },
+                enabled = !isSameSlot
             ) { Text("执行调休") }
         },
         dismissButton = {

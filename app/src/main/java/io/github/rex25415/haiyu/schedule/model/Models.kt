@@ -97,7 +97,12 @@ data class GradeItem(
     val breakdown: String = "", // 平时/实验/期末分项明细
     val userMemo: String = "", // 用户手写备注，仅本地保存，每次同步只保留/回填，不被教务分项覆盖
     val isSimulated: Boolean = false,
-    val isDemo: Boolean = false
+    val isDemo: Boolean = false,
+    /**
+     * 迁移期暂存：v3.7.0 及更早版本把用户手写备忘直接存进 breakdown，升级时把旧值快照到这里。
+     * 下次成功同步时若 fresh.breakdown 与它不同且它不像教务生成格式，就把旧值回填进 userMemo；随后清空。
+     */
+    val legacyBreakdown: String = ""
 )
 
 @Serializable
@@ -193,7 +198,17 @@ data class CourseWeekMove(
     val targetStartSection: Int,
     val targetEndSection: Int,
     val targetLocation: String = "",
-    val noteSuffix: String = ""
+    val noteSuffix: String = "",
+    /** 副本显示名称覆盖；空串表示沿用教务基线课程名 */
+    val targetName: String = "",
+    /** 副本教师覆盖；空串表示沿用教务基线教师 */
+    val targetTeacher: String = "",
+    /** 副本完整备注覆盖；null 表示自动生成（基线备注 + noteSuffix），空串表示用户明确清空 */
+    val targetNote: String? = null,
+    /** 所属学年/学期作用域（旧数据为空，迁移时按当时 settings 补齐） */
+    val scopeYearCode: String = "",
+    val scopeSemesterCode: String = "",
+    val scopeSemesterStartDate: String = ""
 )
 
 @Serializable
@@ -255,6 +270,56 @@ fun AppDataSnapshot.hasRecoverableBackupContent(): Boolean =
         levelExams.isNotEmpty() || exams.isNotEmpty() || tasks.isNotEmpty() ||
         settings != AppSettings()
 
+/**
+ * 只读的备份内容摘要：供 UI 在覆盖本机数据前展示“备份里到底有什么”。
+ * 纯数据计算，不读写磁盘、不触发迁移。
+ */
+data class BackupContentSummary(
+    val courseCount: Int = 0,
+    val practiceCourseCount: Int = 0,
+    val gradeCount: Int = 0,
+    val levelExamCount: Int = 0,
+    val examCount: Int = 0,
+    val taskCount: Int = 0,
+    val courseWeekMoveCount: Int = 0,
+    /** 备份不含任何课表/实践/成绩/等级考/考试/作业 */
+    val hasNoAcademicData: Boolean = false,
+    /** 备份只剩个性化设置（无学业数据且设置非默认）；恢复它会清空本机全部学业数据 */
+    val isSettingsOnly: Boolean = false,
+    /** 与 hasRecoverableBackupContent 一致的“可恢复”判断 */
+    val isRecoverable: Boolean = false
+) {
+    val totalAcademicCount: Int
+        get() = courseCount + practiceCourseCount + gradeCount + levelExamCount + examCount + taskCount
+
+    /** 适合直接展示在确认弹窗里的一句摘要 */
+    fun summaryText(): String {
+        if (hasNoAcademicData) {
+            return if (isSettingsOnly) "仅含个性化设置（无课表/实践/成绩/等级考/考试/作业）"
+            else "不含任何可恢复数据"
+        }
+        return "课表 $courseCount 条 · 实践 $practiceCourseCount 条 · 成绩 $gradeCount 门 · " +
+            "等级考 $levelExamCount 项 · 考试 $examCount 场 · 作业 $taskCount 项"
+    }
+}
+
+fun AppDataSnapshot.backupContentSummary(): BackupContentSummary {
+    val hasNoAcademic = courses.isEmpty() && practiceCourses.isEmpty() && grades.isEmpty() &&
+        levelExams.isEmpty() && exams.isEmpty() && tasks.isEmpty()
+    return BackupContentSummary(
+        courseCount = courses.size,
+        practiceCourseCount = practiceCourses.size,
+        gradeCount = grades.size,
+        levelExamCount = levelExams.size,
+        examCount = exams.size,
+        taskCount = tasks.size,
+        courseWeekMoveCount = settings.courseWeekMoves.size,
+        hasNoAcademicData = hasNoAcademic,
+        isSettingsOnly = hasNoAcademic && settings != AppSettings(),
+        isRecoverable = hasRecoverableBackupContent()
+    )
+}
+
 @Serializable
 data class ScheduleShareBundle(
     val format: String = "HAIYU_GDOU_V1",
@@ -262,5 +327,10 @@ data class ScheduleShareBundle(
     val semesterStartDate: String = "",
     val totalWeeks: Int = 20,
     val academicYearLabel: String = "",
-    val courses: List<CourseItem> = emptyList()
+    val courses: List<CourseItem> = emptyList(),
+    /**
+     * 数据层加固起随分享码一起传递单周调课/调休记录，接收方同步自己的教务后仍能重建调课。
+     * 旧分享码没有该字段，按空列表解析（兼容）。
+     */
+    val courseWeekMoves: List<CourseWeekMove> = emptyList()
 )

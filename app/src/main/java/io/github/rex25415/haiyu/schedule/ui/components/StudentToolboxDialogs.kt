@@ -233,6 +233,7 @@ fun ScheduleShareCodeDialog(
     val clipboard = LocalClipboardManager.current
     var pasteInput by remember { mutableStateOf("") }
     var includeDownloadHint by remember { mutableStateOf(true) }
+    var pendingOverwriteCode by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -253,7 +254,8 @@ fun ScheduleShareCodeDialog(
                         Text("发给室友 / 同班同学", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "仅导出当前课表与校区作息，不含学号密码等任何隐私，发到微信/QQ即可让对方秒导课表。",
+                            text = "仅导出课表本身（课程名、任课教师、教室、节次、周次、学分等）与校区作息；" +
+                                "课堂笔记、考勤/加分次数、自定义时间不会导出，也不含学号密码等账号隐私。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -326,15 +328,14 @@ fun ScheduleShareCodeDialog(
                     Button(
                         onClick = {
                             if (pasteInput.isNotBlank()) {
-                                onImportCode(pasteInput)
-                                onDismiss()
+                                pendingOverwriteCode = pasteInput.trim()
                             }
                         },
                         enabled = pasteInput.isNotBlank(),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("一键导入", fontSize = 12.sp)
+                        Text("导入课表", fontSize = 12.sp)
                     }
                 }
             }
@@ -343,6 +344,32 @@ fun ScheduleShareCodeDialog(
             TextButton(onClick = onDismiss) { Text("关闭") }
         }
     )
+
+    val codeToImport = pendingOverwriteCode
+    if (codeToImport != null) {
+        AlertDialog(
+            onDismissRequest = { pendingOverwriteCode = null },
+            title = { Text("覆盖当前课表并导入？") },
+            text = {
+                Text(
+                    "导入会用对方的课表替换本机全部课程，并改用对方的校区与学期设置；" +
+                        "本机已有的单周调课/调休记录也会被清除。成绩、考试、作业不受影响。此操作不可撤销。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingOverwriteCode = null
+                        onImportCode(codeToImport)
+                        onDismiss()
+                    }
+                ) { Text("覆盖并导入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingOverwriteCode = null }) { Text("取消") }
+            }
+        )
+    }
 }
 
 /**

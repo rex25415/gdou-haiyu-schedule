@@ -10,9 +10,11 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.core.content.FileProvider
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.model.BackupContentSummary
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.CourseWeekMove
 import io.github.rex25415.haiyu.schedule.model.ExamItem
@@ -22,7 +24,7 @@ import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
-import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
+import io.github.rex25415.haiyu.schedule.model.backupContentSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +40,11 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+
+private const val PERSIST_TAG = "HaiyuRepository"
+
+/** 当前本地快照的结构/迁移版本；低于此值会在读取或恢复备份时执行一次性迁移。 */
+internal const val SNAPSHOT_SETTINGS_VERSION = 3
 
 class AppRepository(context: Context) {
 
@@ -65,43 +72,94 @@ class AppRepository(context: Context) {
         encodeDefaults = false
     }
 
+    private val _persistError = MutableStateFlow<String?>(null)
+
+    /**
+     * 最近一次本地落盘失败的原因；写盘成功后清空。UI 可收集它来提示“保存失败”。
+     * 只读暴露，不改变原有状态流。
+     */
+    val persistError: StateFlow<String?> = _persistError.asStateFlow()
+
     private val _state = MutableStateFlow(loadInitialSnapshot())
     val state: StateFlow<AppDataSnapshot> = _state.asStateFlow()
 
     private fun loadInitialSnapshot(): AppDataSnapshot {
         val tmpFile = File(appContext.filesDir, "haiyu_schedule_v1.json.tmp")
-        val sourceFile = when {
-            dataFile.exists() && dataFile.length() > 0L -> dataFile
-            tmpFile.exists() && tmpFile.length() > 0L -> tmpFile
-            else -> null
-        }
-        if (sourceFile != null) {
-            try {
-                val content = sourceFile.readText(Charsets.UTF_8)
-                if (content.isNotBlank()) {
-                    val decoded = storageJson.decodeFromString(AppDataSnapshot.serializer(), content)
-                    if (sourceFile == tmpFile) {
-                        tmpFile.renameTo(dataFile)
-                    }
-                    // One-time v2.3.0 migration: ensure 7-day Mon-Sun week view stays consistent on every week page
-                    if (decoded.settings.settingsVersion < 2) {
-                        val migrated = decoded.copy(
-                            settings = decoded.settings.copy(
-                                showWeekend = true,
-                                settingsVersion = 2
-                            )
-                        )
-                        try {
-                            dataFile.writeText(storageJson.encodeToString(migrated), Charsets.UTF_8)
-                        } catch (_: Exception) {
-                        }
-                        return migrated
-                    }
-                    return decoded
+        val mainAvailable = dataFile.exists() && dataFile.length() > 0L
+        val tmpAvailable = tmpFile.exists() && tmpFile.length() > 0L
+        val mainSnapshot = if (mainAvailable) readSnapshotFile(dataFile) else null
+        val pendingSnapshot = if (tmpAvailable) readSnapshotFile(tmpFile) else null
+        // 完整写入且能解析的 .tmp 说明上一次落盘在 rename 之前被中断，它比主文件更新，优先恢复。
+        val preferPending = pendingSnapshot != null &&
+            (mainSnapshot == null || tmpFile.lastModified() >= dataFile.lastModified())
+        val chosen = if (preferPending) pendingSnapshot else mainSnapshot
+        if (chosen != null) {
+            if (preferPending) {
+                if (mainAvailable && mainSnapshot == null) {
+                    quarantineBrokenFile(dataFile, "corrupt")
                 }
-            } catch (_: Exception) {
+                promotePendingFile(tmpFile)
+            } else if (tmpAvailable && pendingSnapshot == null) {
+                // 主文件完好而 .tmp 损坏（例如写到一半被杀进程）：隔离坏 tmp，避免以后误用。
+                quarantineBrokenFile(tmpFile, "corrupt")
             }
+            return migrateLoadedSnapshot(chosen)
         }
+        // 主文件与 .tmp 都无法解析：先隔离现场再回到首次安装状态，避免把坏文件当默认数据继续覆盖掉证据。
+        if (mainAvailable) quarantineBrokenFile(dataFile, "corrupt")
+        if (tmpAvailable) quarantineBrokenFile(tmpFile, "corrupt")
+        return createFreshSnapshot()
+    }
+
+    private fun readSnapshotFile(file: File): AppDataSnapshot? {
+        return try {
+            val content = file.readText(Charsets.UTF_8)
+            if (content.isBlank()) return null
+            storageJson.decodeFromString(AppDataSnapshot.serializer(), content)
+        } catch (e: Exception) {
+            Log.w(PERSIST_TAG, "读取本地快照失败: ${file.name}", e)
+            null
+        }
+    }
+
+    private fun promotePendingFile(tmpFile: File) {
+        if (tmpFile.renameTo(dataFile)) return
+        try {
+            tmpFile.copyTo(dataFile, overwrite = true)
+            tmpFile.delete()
+        } catch (e: Exception) {
+            // 保留完整的 .tmp，下次启动还能再尝试恢复
+            Log.e(PERSIST_TAG, "把可恢复的 .tmp 提升为主文件失败，保留 .tmp 待下次启动重试", e)
+        }
+    }
+
+    private fun quarantineBrokenFile(file: File, suffix: String) {
+        try {
+            val dest = File(file.parentFile, "${file.name}.$suffix")
+            if (dest.exists()) dest.delete()
+            if (file.renameTo(dest)) {
+                Log.w(PERSIST_TAG, "已将无法解析的 ${file.name} 隔离为 ${dest.name}")
+            } else {
+                file.copyTo(dest, overwrite = true)
+                file.delete()
+                Log.w(PERSIST_TAG, "已将无法解析的 ${file.name} 复制隔离为 ${dest.name}")
+            }
+        } catch (e: Exception) {
+            Log.w(PERSIST_TAG, "隔离损坏文件失败: ${file.name}", e)
+        }
+    }
+
+    private fun migrateLoadedSnapshot(decoded: AppDataSnapshot): AppDataSnapshot {
+        if (decoded.settings.settingsVersion >= SNAPSHOT_SETTINGS_VERSION) return decoded
+        val migrated = migrateAppSnapshot(decoded)
+        // 迁移结果写回主文件；失败时仅本次使用内存中的迁移结果，下一次启动会重跑迁移（幂等）。
+        if (!persistSnapshotToDisk(migrated)) {
+            Log.w(PERSIST_TAG, "迁移后的数据写盘失败，本次仍使用内存中的迁移结果")
+        }
+        return migrated
+    }
+
+    private fun createFreshSnapshot(): AppDataSnapshot {
         val today = LocalDate.now()
         val termStart = inferDefaultSemesterMonday(today)
         val yearLabel = inferDefaultTermLabel(today)
@@ -114,7 +172,7 @@ class AppRepository(context: Context) {
                 semesterStartDate = termStart.format(DateTimeFormatter.ISO_LOCAL_DATE),
                 academicYearLabel = yearLabel,
                 showWeekend = true,
-                settingsVersion = 2
+                settingsVersion = SNAPSHOT_SETTINGS_VERSION
             )
         )
     }
@@ -152,15 +210,11 @@ class AppRepository(context: Context) {
         try {
             while (true) {
                 val next = pendingPersistSnapshot.getAndSet(null) ?: break
-                try {
-                    val encoded = storageJson.encodeToString(next)
-                    val tmpFile = File(appContext.filesDir, "haiyu_schedule_v1.json.tmp")
-                    tmpFile.writeText(encoded, Charsets.UTF_8)
-                    if (!tmpFile.renameTo(dataFile)) {
-                        if (dataFile.exists()) dataFile.delete()
-                        tmpFile.renameTo(dataFile)
-                    }
-                } catch (_: Exception) {
+                val ok = persistSnapshotToDisk(next)
+                if (ok) {
+                    if (_persistError.value != null) _persistError.value = null
+                } else {
+                    _persistError.value = "本地保存失败：最近的修改可能尚未写入存储，请检查存储空间后重试"
                 }
             }
         } finally {
@@ -168,6 +222,41 @@ class AppRepository(context: Context) {
             if (pendingPersistSnapshot.get() != null && persistDrainScheduled.compareAndSet(false, true)) {
                 ioExecutor.execute { drainPendingPersists() }
             }
+        }
+    }
+
+    /**
+     * 把一份快照完整写入 .tmp 后原子替换主文件。
+     * - 先写独立的 .tmp.new 暂存文件，完整写完后才替换 .tmp：写失败（如磁盘满）只删除半截暂存文件，
+     *   既不破坏主文件，也不破坏之前可能留存的完整 .tmp，返回 false；
+     * - rename 失败（个别文件系统不能覆盖既有文件）：退化为覆盖复制；复制也失败时保留完整 .tmp 供下次启动恢复，
+     *   绝不先删除主文件。
+     */
+    private fun persistSnapshotToDisk(snapshot: AppDataSnapshot): Boolean {
+        val tmpFile = File(appContext.filesDir, "haiyu_schedule_v1.json.tmp")
+        val stagedFile = File(appContext.filesDir, "haiyu_schedule_v1.json.tmp.new")
+        try {
+            val encoded = storageJson.encodeToString(snapshot)
+            stagedFile.writeText(encoded, Charsets.UTF_8)
+            if (!stagedFile.renameTo(tmpFile)) {
+                // 个别文件系统 rename 不能覆盖既有 tmp：退化为复制后再删除暂存文件
+                stagedFile.copyTo(tmpFile, overwrite = true)
+                stagedFile.delete()
+            }
+        } catch (e: Exception) {
+            Log.e(PERSIST_TAG, "写入本地数据失败", e)
+            // 只清理半截的暂存文件；主文件与之前的 .tmp 都不受影响
+            runCatching { stagedFile.delete() }
+            return false
+        }
+        if (tmpFile.renameTo(dataFile)) return true
+        return try {
+            tmpFile.copyTo(dataFile, overwrite = true)
+            tmpFile.delete()
+            true
+        } catch (e: Exception) {
+            Log.e(PERSIST_TAG, "落盘 rename/复制失败，保留完整 .tmp 待下次启动恢复", e)
+            false
         }
     }
 
@@ -222,20 +311,51 @@ class AppRepository(context: Context) {
         return true
     }
 
-    fun importFullBackupJson(rawJson: String): Result<String> {
+    /**
+     * 只读解析备份内容摘要：不修改状态、不落盘，供 UI 在让用户确认覆盖前展示“备份里有什么”。
+     */
+    fun inspectFullBackupJson(rawJson: String): Result<BackupContentSummary> {
         return try {
             val cleaned = rawJson.trim()
             if (cleaned.isEmpty()) return Result.failure(IllegalArgumentException("备份文件为空"))
             val decoded = storageJson.decodeFromString(AppDataSnapshot.serializer(), cleaned)
-            if (!decoded.hasRecoverableBackupContent()) {
+            Result.success(decoded.backupContentSummary())
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException("备份文件格式无效：${e.message ?: "解析失败"}"))
+        }
+    }
+
+    /**
+     * 恢复全量备份。默认拒绝“仅含个性化设置”的备份去覆盖有学业数据的本机（会把课表/成绩/考试/作业清空）；
+     * UI 展示 [inspectFullBackupJson] 摘要并取得用户明确同意后，可传 allowSettingsOnlyOverwrite = true。
+     */
+    fun importFullBackupJson(
+        rawJson: String,
+        allowSettingsOnlyOverwrite: Boolean = false
+    ): Result<String> {
+        return try {
+            val cleaned = rawJson.trim()
+            if (cleaned.isEmpty()) return Result.failure(IllegalArgumentException("备份文件为空"))
+            val decoded = storageJson.decodeFromString(AppDataSnapshot.serializer(), cleaned)
+            val summary = decoded.backupContentSummary()
+            if (!summary.isRecoverable) {
                 return Result.failure(IllegalArgumentException("备份文件中没有可恢复的数据"))
             }
+            val currentSummary = _state.value.backupContentSummary()
+            if (summary.isSettingsOnly && !allowSettingsOnlyOverwrite && currentSummary.totalAcademicCount > 0) {
+                return Result.failure(
+                    IllegalArgumentException(
+                        "该备份仅含个性化设置、不含课表/成绩/考试/作业，恢复会清空本机现有学业数据，已取消。"
+                    )
+                )
+            }
+            val migrated = migrateAppSnapshot(decoded)
             val currentBg = _state.value.settings.scheduleBgFileName
-            val restored = decoded.copy(
-                courses = assignStableColors(decoded.courses),
-                settings = decoded.settings.copy(
+            val restored = migrated.copy(
+                courses = assignStableCourseColors(migrated.courses),
+                settings = migrated.settings.copy(
                     scheduleBgFileName = currentBg,
-                    settingsVersion = maxOf(2, decoded.settings.settingsVersion)
+                    settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
                 )
             )
             persist(restored)
@@ -465,8 +585,6 @@ class AppRepository(context: Context) {
         val manualCourses = current.courses.filter { it.isManual && it.rescheduleMoveId.isBlank() }
         // Preserve user's local notes & attendance counts across re-syncs!
         val mergedCourses = mergeSyncedCourseMetadata(current.courses, courses)
-        val moveApplied = applyCourseWeekMoves(mergedCourses, current.settings.courseWeekMoves)
-        val coloredCourses = assignStableColors(moveApplied.syncedCourses + moveApplied.generatedCourses)
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         val detectedCampus = GdouCampus.fromIdOrNull(detectedCampusId)
         val nextSettings = current.settings.copy(
@@ -476,9 +594,17 @@ class AppRepository(context: Context) {
             academicYearLabel = academicYearLabel?.takeIf { it.isNotBlank() } ?: current.settings.academicYearLabel,
             lastSyncYearCode = yearCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncYearCode,
             lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode,
-            lastSyncTime = nowLabel,
-            courseWeekMoves = moveApplied.activeMoves
+            lastSyncTime = nowLabel
         )
+        // 覆盖记录绑定学年/学期：只应用当前学期的记录，其他学期的原样保留（切回去仍可重建，不再被裁剪）
+        val termScope = nextSettings.termScope()
+        val (applicableMoves, otherTermMoves) = partitionCourseWeekMovesForTerm(
+            current.settings.courseWeekMoves,
+            termScope
+        )
+        val moveApplied = applyCourseWeekMoves(mergedCourses, applicableMoves)
+        val coloredCourses = assignStableCourseColors(moveApplied.syncedCourses + moveApplied.generatedCourses)
+        val retainedMoves = otherTermMoves + moveApplied.activeMoves + moveApplied.inactiveMoves
         // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
         val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
         val cleanedGrades = current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) }
@@ -490,7 +616,7 @@ class AppRepository(context: Context) {
                 tasks = cleanedTasks,
                 grades = cleanedGrades,
                 exams = cleanedExams,
-                settings = nextSettings
+                settings = nextSettings.copy(courseWeekMoves = retainedMoves)
             )
         )
         return detectedCampus
@@ -519,30 +645,63 @@ class AppRepository(context: Context) {
     fun upsertCourse(course: CourseItem) {
         val current = _state.value
         val existingIdx = current.courses.indexOfFirst { it.id == course.id }
-        val nextList = current.courses.toMutableList()
-        if (existingIdx >= 0) {
-            nextList[existingIdx] = course
-        } else {
-            val assignedColor = if (course.colorIndex >= 0) course.colorIndex else nextColorForName(course.name, current.courses)
-            nextList.add(course.copy(colorIndex = assignedColor))
+        val existing = if (existingIdx >= 0) current.courses[existingIdx] else null
+        val linkedMove = existing?.rescheduleMoveId?.takeIf { it.isNotBlank() }?.let { moveId ->
+            current.settings.courseWeekMoves.firstOrNull { it.id == moveId }
         }
-        persist(current.copy(courses = nextList))
+        // 悬空的 rescheduleMoveId（旧分享码等）会让副本在同步时被当成“待重建副本”丢掉；保存时直接降级为普通手工课
+        val safeCourse = if (course.rescheduleMoveId.isNotBlank() &&
+            current.settings.courseWeekMoves.none { it.id == course.rescheduleMoveId }
+        ) course.copy(rescheduleMoveId = "") else course
+        val nextList = current.courses.toMutableList()
+        var nextMoves = current.settings.courseWeekMoves
+        if (existingIdx >= 0 && existing != null && linkedMove != null) {
+            // 编辑的是单周调课/调休副本：修改要写回所属 move，否则下次同步会被“基线 + 旧 move”重建覆盖。
+            val singleWeek = safeCourse.weeks.singleOrNull()
+            val updatedMove = linkedMove.copy(
+                targetWeek = singleWeek ?: linkedMove.targetWeek,
+                targetDayOfWeek = safeCourse.dayOfWeek,
+                targetStartSection = safeCourse.startSection,
+                targetEndSection = safeCourse.endSection,
+                targetLocation = safeCourse.location.trim(),
+                targetName = if (safeCourse.name != existing.name) safeCourse.name else linkedMove.targetName,
+                targetTeacher = if (safeCourse.teacher != existing.teacher) safeCourse.teacher else linkedMove.targetTeacher,
+                targetNote = if (safeCourse.note != existing.note) safeCourse.note else linkedMove.targetNote
+            )
+            nextMoves = current.settings.courseWeekMoves.map { if (it.id == linkedMove.id) updatedMove else it }
+            nextList[existingIdx] = safeCourse.copy(weeks = listOf(updatedMove.targetWeek))
+        } else if (existingIdx >= 0) {
+            nextList[existingIdx] = safeCourse
+        } else {
+            val assignedColor = if (safeCourse.colorIndex >= 0) safeCourse.colorIndex else nextColorForName(safeCourse.name, current.courses)
+            nextList.add(safeCourse.copy(colorIndex = assignedColor))
+        }
+        persist(current.copy(courses = nextList, settings = current.settings.copy(courseWeekMoves = nextMoves)))
     }
 
     fun deleteCourse(courseId: String) {
         val current = _state.value
         val target = current.courses.firstOrNull { it.id == courseId }
+        val scope = current.settings.termScope()
         val remainingMoves = when {
             target == null -> current.settings.courseWeekMoves
             target.rescheduleMoveId.isNotBlank() ->
                 current.settings.courseWeekMoves.filterNot { it.id == target.rescheduleMoveId }
             !target.isManual ->
-                current.settings.courseWeekMoves.filterNot { it.matchesSource(target) }
+                current.settings.courseWeekMoves.filterNot { it.matchesSource(target) && it.belongsToTerm(scope) }
             else -> current.settings.courseWeekMoves
         }
+        val remainingMoveIds = remainingMoves.map { it.id }.toSet()
+        val removedMoveIds = current.settings.courseWeekMoves
+            .map { it.id }
+            .filterNot { it in remainingMoveIds }
+            .toSet()
         persist(
             current.copy(
-                courses = current.courses.filterNot { it.id == courseId },
+                // 删除基线课时，一并清掉由被删 move 生成的孤儿副本（之前会残留到下次同步）
+                courses = current.courses.filterNot { c ->
+                    c.id == courseId || (c.rescheduleMoveId.isNotBlank() && c.rescheduleMoveId in removedMoveIds)
+                },
                 settings = current.settings.copy(courseWeekMoves = remainingMoves)
             )
         )
@@ -554,10 +713,16 @@ class AppRepository(context: Context) {
     fun updateCourseNote(courseId: String, newNote: String) {
         val current = _state.value
         val trimmed = newNote.trim()
+        val target = current.courses.firstOrNull { it.id == courseId }
+        val linkedMoveId = target?.rescheduleMoveId?.takeIf { it.isNotBlank() }
+        // 单周调课/调休副本的笔记属于该 move 的本地覆盖，写进 move 才不会在下次同步被重建覆盖
+        val nextMoves = if (linkedMoveId != null && current.settings.courseWeekMoves.any { it.id == linkedMoveId }) {
+            current.settings.courseWeekMoves.map { if (it.id == linkedMoveId) it.copy(targetNote = trimmed) else it }
+        } else current.settings.courseWeekMoves
         val updated = current.courses.map { c ->
             if (c.id == courseId) c.copy(note = trimmed) else c
         }
-        persist(current.copy(courses = updated))
+        persist(current.copy(courses = updated, settings = current.settings.copy(courseWeekMoves = nextMoves)))
     }
 
     /**
@@ -620,6 +785,7 @@ class AppRepository(context: Context) {
 
         val shiftNote = "第${weekNumber}周临时调课（原${GdouTimeRules.dayOfWeekLabel(src.dayOfWeek)} ${src.startSection}-${src.endSection}节）"
         // 只有来自教务基线的课程才需要持久化 move；用户手加课本来就永久保留。
+        val currentScope = current.settings.termScope()
         val newMove = if (!src.isManual) {
             CourseWeekMove(
                 sourceName = src.name,
@@ -632,7 +798,10 @@ class AppRepository(context: Context) {
                 targetStartSection = newStartSection,
                 targetEndSection = newEndSection,
                 targetLocation = cleanLocation,
-                noteSuffix = shiftNote
+                noteSuffix = shiftNote,
+                scopeYearCode = currentScope.yearCode,
+                scopeSemesterCode = currentScope.semesterCode,
+                scopeSemesterStartDate = currentScope.startDate
             )
         } else null
 
@@ -679,67 +848,25 @@ class AppRepository(context: Context) {
         moveInsteadOfCopy: Boolean
     ): Int {
         val current = _state.value
-        val matched = current.courses.filter { it.dayOfWeek == sourceDay && sourceWeek in it.weeks }
-        if (matched.isEmpty()) return 0
-
-        val updated = current.courses.toMutableList()
-        val newMoves = mutableListOf<CourseWeekMove>()
-        val moveIdBySourceId = HashMap<String, String>()
-        if (moveInsteadOfCopy) {
-            for (src in matched) {
-                if (src.isManual || src.rescheduleMoveId.isNotBlank()) continue
-                val moveId = UUID.randomUUID().toString()
-                moveIdBySourceId[src.id] = moveId
-                newMoves.add(
-                    CourseWeekMove(
-                        id = moveId,
-                        sourceName = src.name,
-                        sourceDayOfWeek = src.dayOfWeek,
-                        sourceStartSection = src.startSection,
-                        sourceEndSection = src.endSection,
-                        sourceWeek = sourceWeek,
-                        targetWeek = targetWeek,
-                        targetDayOfWeek = targetDay,
-                        targetStartSection = src.startSection,
-                        targetEndSection = src.endSection,
-                        targetLocation = src.location,
-                        noteSuffix = "调休自第${sourceWeek}周${GdouTimeRules.dayOfWeekLabel(sourceDay)}"
-                    )
-                )
-            }
-            for (i in updated.indices) {
-                val c = updated[i]
-                if (c.dayOfWeek == sourceDay && sourceWeek in itWeeks(c)) {
-                    updated[i] = c.copy(weeks = c.weeks.filter { it != sourceWeek })
-                }
-            }
-            updated.removeAll { it.weeks.isEmpty() }
-        }
-
-        matched.forEach { src ->
-            updated.add(
-                src.copy(
-                    id = UUID.randomUUID().toString(),
-                    dayOfWeek = targetDay,
-                    weeks = listOf(targetWeek),
-                    note = (if (src.note.isBlank()) "" else "${src.note} · ") + "调休自第${sourceWeek}周${GdouTimeRules.dayOfWeekLabel(sourceDay)}",
-                    isManual = true,
-                    rescheduleMoveId = moveIdBySourceId[src.id].orEmpty()
-                )
-            )
-        }
+        val plan = planHolidayShift(
+            courses = current.courses,
+            moves = current.settings.courseWeekMoves,
+            sourceWeek = sourceWeek,
+            sourceDay = sourceDay,
+            targetWeek = targetWeek,
+            targetDay = targetDay,
+            moveInsteadOfCopy = moveInsteadOfCopy,
+            newMoveScope = current.settings.termScope()
+        )
+        if (plan.matchedCount == 0) return 0
         persist(
             current.copy(
-                courses = updated,
-                settings = if (newMoves.isNotEmpty()) {
-                    current.settings.copy(courseWeekMoves = current.settings.courseWeekMoves + newMoves)
-                } else current.settings
+                courses = plan.courses,
+                settings = current.settings.copy(courseWeekMoves = plan.moves)
             )
         )
-        return matched.size
+        return plan.matchedCount
     }
-
-    private fun itWeeks(c: CourseItem): List<Int> = c.weeks
 
     // ==================== 作业 / 实验 DDL 管理 ====================
 
@@ -855,15 +982,7 @@ class AppRepository(context: Context) {
     // ==================== 课表分享码导入/导出（同班一键互传） ====================
 
     fun exportScheduleShareCode(): String? {
-        val current = _state.value
-        if (current.courses.isEmpty()) return null
-        val bundle = ScheduleShareBundle(
-            campus = current.settings.campus,
-            semesterStartDate = current.settings.semesterStartDate,
-            totalWeeks = current.settings.totalWeeks,
-            academicYearLabel = current.settings.academicYearLabel,
-            courses = current.courses.map { it.copy(id = "") }
-        )
+        val bundle = _state.value.buildShareableScheduleBundle() ?: return null
         return compactJson.encodeToString(bundle)
     }
 
@@ -891,23 +1010,10 @@ class AppRepository(context: Context) {
     fun importScheduleShareCode(raw: String): Result<Int> {
         val parsed = parseScheduleShareCode(raw)
         val bundle = parsed.getOrElse { return Result.failure(it) }
-        val imported = assignStableColors(
-            bundle.courses.map { it.copy(id = UUID.randomUUID().toString()) }
-        )
         val current = _state.value
-        persist(
-            current.copy(
-                courses = imported,
-                settings = current.settings.copy(
-                    campus = bundle.campus,
-                    semesterStartDate = bundle.semesterStartDate.ifBlank { current.settings.semesterStartDate },
-                    totalWeeks = bundle.totalWeeks.coerceIn(1, 30),
-                    academicYearLabel = bundle.academicYearLabel.ifBlank { current.settings.academicYearLabel },
-                    courseWeekMoves = emptyList()
-                )
-            )
-        )
-        return Result.success(imported.size)
+        val next = applyScheduleShareBundle(current, bundle)
+        persist(next)
+        return Result.success(next.courses.size)
     }
 
     fun loadDemoData() {
@@ -958,20 +1064,6 @@ class AppRepository(context: Context) {
                 settings = current.settings.copy(courseWeekMoves = emptyList())
             )
         )
-    }
-
-    private fun assignStableColors(courses: List<CourseItem>): List<CourseItem> {
-        val colorMap = LinkedHashMap<String, Int>()
-        var nextIdx = 0
-        return courses.map { c ->
-            val key = c.name.trim()
-            val idx = colorMap.getOrPut(key) {
-                val assigned = nextIdx % 12
-                nextIdx++
-                assigned
-            }
-            c.copy(colorIndex = idx)
-        }
     }
 
     private fun nextColorForName(name: String, existing: List<CourseItem>): Int {
@@ -1047,4 +1139,134 @@ internal fun mergeSyncedCourseMetadata(
             )
         } else c
     }
+}
+
+internal fun assignStableCourseColors(courses: List<CourseItem>): List<CourseItem> {
+    val colorMap = LinkedHashMap<String, Int>()
+    var nextIdx = 0
+    return courses.map { c ->
+        val key = c.name.trim()
+        val idx = colorMap.getOrPut(key) {
+            val assigned = nextIdx % 12
+            nextIdx++
+            assigned
+        }
+        c.copy(colorIndex = idx)
+    }
+}
+
+/**
+ * 分享码的显式白名单：只导出课表本身（课名/教师/教室/节次/周次/学分等）与当前学期的单周调课记录。
+ * 课堂笔记 note、缺勤/加分次数 absenceCount/bonusCount、自定义时间 customStartTime/customEndTime 属个人数据，
+ * 一律不导出；move 上可能保存的备注覆盖 targetNote 同样清掉。
+ */
+internal fun AppDataSnapshot.buildShareableScheduleBundle(): ScheduleShareBundle? {
+    if (courses.isEmpty()) return null
+    val scope = settings.termScope()
+    val shareableMoves = settings.courseWeekMoves
+        .filter { it.belongsToTerm(scope) }
+        .map { it.copy(targetNote = null) }
+    val shareableMoveIds = shareableMoves.map { it.id }.toSet()
+    return ScheduleShareBundle(
+        campus = settings.campus,
+        semesterStartDate = settings.semesterStartDate,
+        totalWeeks = settings.totalWeeks,
+        academicYearLabel = settings.academicYearLabel,
+        courses = courses.map { it.toShareableCourse(shareableMoveIds) },
+        courseWeekMoves = shareableMoves
+    )
+}
+
+internal fun CourseItem.toShareableCourse(shareableMoveIds: Set<String>): CourseItem = CourseItem(
+    id = "",
+    name = name,
+    teacher = teacher,
+    location = location,
+    dayOfWeek = dayOfWeek,
+    startSection = startSection,
+    endSection = endSection,
+    weeks = weeks,
+    colorIndex = colorIndex,
+    credit = credit,
+    courseType = courseType,
+    examMethod = examMethod,
+    classGroup = classGroup,
+    totalHours = totalHours,
+    // note / absenceCount / bonusCount / customStartTime / customEndTime 为个人字段，显式不导出
+    isManual = isManual,
+    rescheduleMoveId = rescheduleMoveId.takeIf { it.isNotBlank() && it in shareableMoveIds }.orEmpty()
+)
+
+/**
+ * 导入分享码的纯状态计算：
+ * - 新分享码带 courseWeekMoves：副本的 rescheduleMoveId 保留，接收方下次同步自己的教务后仍能重建调课；
+ * - 旧分享码（v3.7.1 及更早）只有已应用的课程、没有 moves：悬空的 rescheduleMoveId 清空，
+ *   副本按普通手工单周课保留（向后兼容，不会再被同步丢掉）；
+ * - 导入整体替换课程与当前学期的覆盖记录（由 UI 在调用前确认覆盖）。
+ */
+internal fun applyScheduleShareBundle(
+    current: AppDataSnapshot,
+    bundle: ScheduleShareBundle
+): AppDataSnapshot {
+    val effectiveStartDate = bundle.semesterStartDate.ifBlank { current.settings.semesterStartDate }
+    val importedMoves = bundle.courseWeekMoves
+        .distinctBy { it.id }
+        .map { move ->
+            if (move.hasTermScope()) move
+            else move.copy(scopeSemesterStartDate = effectiveStartDate.trim())
+        }
+    val validMoveIds = importedMoves.map { it.id }.toSet()
+    val importedCourses = assignStableCourseColors(
+        bundle.courses.map { course ->
+            val validMoveId = course.rescheduleMoveId.takeIf { it.isNotBlank() && it in validMoveIds }.orEmpty()
+            course.copy(id = UUID.randomUUID().toString(), rescheduleMoveId = validMoveId)
+        }
+    )
+    return current.copy(
+        courses = importedCourses,
+        settings = current.settings.copy(
+            campus = bundle.campus,
+            semesterStartDate = effectiveStartDate,
+            totalWeeks = bundle.totalWeeks.coerceIn(1, 30),
+            academicYearLabel = bundle.academicYearLabel.ifBlank { current.settings.academicYearLabel },
+            courseWeekMoves = importedMoves
+        )
+    )
+}
+
+/**
+ * 本地快照迁移（版本号 < 3 时执行，幂等）：
+ * 1. 旧版用户手写成绩备忘：把旧的 breakdown 快照进 legacyBreakdown，明显非教务格式的旧值直接回填 userMemo；
+ * 2. 旧 CourseWeekMove 没有学期作用域：按快照当时的 settings（lastSyncYearCode/lastSyncSemesterCode/semesterStartDate）补齐，
+ *    这样升级后第一次切到别的学期同步，旧调课不会被误套到新学期，也不会丢；
+ * 3. 清理悬空的 rescheduleMoveId（如旧分享码导入后没有对应 move 的副本），降级为普通手工课。
+ * 4. 保留 v2.3.0 的 showWeekend 迁移。
+ */
+internal fun migrateAppSnapshot(snapshot: AppDataSnapshot): AppDataSnapshot {
+    if (snapshot.settings.settingsVersion >= SNAPSHOT_SETTINGS_VERSION) return snapshot
+    val legacySettings = snapshot.settings
+    val legacyScope = legacySettings.termScope()
+    val scopedMoves = legacySettings.courseWeekMoves.map { move ->
+        if (move.hasTermScope()) move
+        else move.copy(
+            scopeYearCode = legacyScope.yearCode,
+            scopeSemesterCode = legacyScope.semesterCode,
+            scopeSemesterStartDate = legacyScope.startDate
+        )
+    }
+    val moveIds = scopedMoves.map { it.id }.toSet()
+    val sanitizedCourses = snapshot.courses.map { course ->
+        if (course.rescheduleMoveId.isNotBlank() && course.rescheduleMoveId !in moveIds) {
+            course.copy(rescheduleMoveId = "")
+        } else course
+    }
+    return snapshot.copy(
+        courses = sanitizedCourses,
+        grades = migrateLegacyGradeMemos(snapshot.grades),
+        settings = legacySettings.copy(
+            showWeekend = if (legacySettings.settingsVersion < 2) true else legacySettings.showWeekend,
+            settingsVersion = SNAPSHOT_SETTINGS_VERSION,
+            courseWeekMoves = scopedMoves
+        )
+    )
 }
