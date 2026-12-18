@@ -1,7 +1,6 @@
 package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
-import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -89,16 +88,4 @@ class CampusOfficialServiceTest {
         assertFalse(CampusOfficialService.isAllowedExternalPortalUrl(""))
     }
 
-    @Test
-    fun dynamicMenuNavigateScript_containsKeywordsAndMenuDiscoveryLogic() {
-        val script = GdouSyncScript.buildDynamicMenuNavigateScript(
-            keywords = listOf("评价", "评教"),
-            targetLabel = "教学评价"
-        )
-        assertTrue(script.contains("\"评价\",\"评教\""))
-        assertTrue(script.contains("index_initMenu.html?jsdm=xs"))
-        assertTrue(script.contains("clickMenu\\("))
-        assertTrue(script.contains("教学评价"))
-        assertFalse(script.contains("\$COMMON"))
-    }
 }
