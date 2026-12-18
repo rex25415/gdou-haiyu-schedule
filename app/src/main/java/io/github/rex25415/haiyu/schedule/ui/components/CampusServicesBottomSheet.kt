@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Public
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.CampusNoticeMatcher
 import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialFeed
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
@@ -83,11 +87,14 @@ fun CampusServicesBottomSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val repo = remember(context) { AppRepository.getInstance(context) }
+    val snapshot by repo.state.collectAsState()
     var feed by remember { mutableStateOf<CampusOfficialFeed?>(CampusOfficialService.loadCachedFeed(context)) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf("全部") }
+    var showOnlyRelated by remember { mutableStateOf(false) }
 
     LaunchedEffect(refreshNonce) {
         isLoading = true
@@ -105,9 +112,41 @@ fun CampusServicesBottomSheet(
     }
 
     val notices = feed?.notices.orEmpty()
+    // 相关性索引只在本人课表/考试/实践数据变化时重建；公告标题匹配也只在公告列表变化时重算。
+    val matchProfile = remember(snapshot.courses, snapshot.exams, snapshot.practiceCourses) {
+        CampusNoticeMatcher.buildProfile(
+            courses = snapshot.courses,
+            exams = snapshot.exams,
+            practiceCourses = snapshot.practiceCourses
+        )
+    }
+    val matchResults = remember(notices, matchProfile) {
+        CampusNoticeMatcher.matchAll(notices, matchProfile)
+    }
     val filteredNotices = remember(notices, selectedCategory) {
         if (selectedCategory == "全部") notices
         else notices.filter { it.categoryLabel == selectedCategory }
+    }
+    val relatedTotalCount = remember(notices, matchResults) {
+        notices.count { matchResults[it.url]?.related == true }
+    }
+    val relatedInCategoryCount = remember(filteredNotices, matchResults) {
+        filteredNotices.count { matchResults[it.url]?.related == true }
+    }
+    val showOnlyRelatedEffective = showOnlyRelated && relatedTotalCount > 0
+    val displayedNotices = remember(filteredNotices, showOnlyRelatedEffective, matchResults) {
+        if (showOnlyRelatedEffective) {
+            filteredNotices.filter { matchResults[it.url]?.related == true }
+        } else {
+            filteredNotices
+        }
+    }
+    // 未启用「只看相关」时保持既有的最多 15 条；启用后展示当前分类的全部相关公告，保证与“相关 N 条”一致。
+    val visibleNotices = remember(displayedNotices, showOnlyRelatedEffective) {
+        if (showOnlyRelatedEffective) displayedNotices else displayedNotices.take(15)
+    }
+    LaunchedEffect(relatedTotalCount) {
+        if (relatedTotalCount == 0) showOnlyRelated = false
     }
 
     val portals = CampusOfficialService.OFFICIAL_PORTALS
@@ -383,6 +422,53 @@ fun CampusServicesBottomSheet(
                             )
                         }
                     }
+                    if (matchProfile.hasAnyData) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = showOnlyRelatedEffective,
+                                enabled = relatedTotalCount > 0,
+                                onClick = { showOnlyRelated = !showOnlyRelatedEffective },
+                                leadingIcon = if (showOnlyRelatedEffective) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                } else null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                label = {
+                                    Text(
+                                        text = "只看与我相关",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (showOnlyRelatedEffective) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            )
+                            Text(
+                                text = "相关 $relatedInCategoryCount 条",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (relatedInCategoryCount > 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -434,7 +520,7 @@ fun CampusServicesBottomSheet(
                         }
                     }
                 }
-            } else if (filteredNotices.isEmpty()) {
+            } else if (displayedNotices.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier
@@ -443,16 +529,21 @@ fun CampusServicesBottomSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "该分类近期暂无公告，切换「全部」查看最新通知",
+                            text = if (showOnlyRelatedEffective) {
+                                "该分类暂无与你相关的公告，可切换分类或关闭「只看与我相关」"
+                            } else {
+                                "该分类近期暂无公告，切换「全部」查看最新通知"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             } else {
-                items(filteredNotices.take(15), key = { it.url }) { notice ->
+                items(visibleNotices, key = { it.url }) { notice ->
                     NoticeStreamCard(
                         notice = notice,
+                        matchResult = matchResults[notice.url],
                         onOpenArticle = { onOpenUrl(notice.title, notice.url) },
                         onAddAsTask = {
                             onDismiss()
@@ -541,6 +632,7 @@ private fun PortalQuickTile(
 @Composable
 private fun NoticeStreamCard(
     notice: CampusNoticeItem,
+    matchResult: CampusNoticeMatcher.MatchResult? = null,
     onOpenArticle: () -> Unit,
     onAddAsTask: () -> Unit
 ) {
@@ -614,6 +706,48 @@ private fun NoticeStreamCard(
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+            val matchBadge = matchResult?.badgeText
+            if (matchBadge != null) {
+                val direct = matchResult?.relevance == CampusNoticeMatcher.Relevance.DIRECT
+                Surface(
+                    color = if (direct) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    border = if (direct) null else BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (direct) Icons.Rounded.Check else Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = if (direct) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = matchBadge,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (direct) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
