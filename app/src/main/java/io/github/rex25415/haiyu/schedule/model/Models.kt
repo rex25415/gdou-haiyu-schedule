@@ -177,8 +177,26 @@ data class TodoTaskItem(
     val dueDate: String = "", // yyyy-MM-dd
     val isDone: Boolean = false,
     val note: String = "",
-    val isDemo: Boolean = false
-)
+    val isDemo: Boolean = false,
+    /** 可选截止时间 HH:mm（24 小时制）；空串 = 旧行为，只按日期处理。 */
+    val dueTime: String = "",
+    /** 0 普通 / 1 重要 / 2 紧急。 */
+    val priority: Int = 0,
+    /**
+     * -1 沿用旧默认提醒（前晚 20:00 + 当天 09:00）；-2 不提醒；
+     * >=0 表示在截止日期（加有效 dueTime，空/非法时按当天 09:00）前 N 分钟提醒。
+     */
+    val reminderMinutesBefore: Int = -1
+) {
+    companion object {
+        const val PRIORITY_NORMAL = 0
+        const val PRIORITY_IMPORTANT = 1
+        const val PRIORITY_URGENT = 2
+
+        const val REMINDER_LEGACY_DEFAULT = -1
+        const val REMINDER_NONE = -2
+    }
+}
 
 /**
  * 本地单周调课 / 调休的持久化覆盖记录。

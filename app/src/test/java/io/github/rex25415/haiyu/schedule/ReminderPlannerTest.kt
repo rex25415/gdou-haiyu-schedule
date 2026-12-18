@@ -150,4 +150,129 @@ class ReminderPlannerTest {
         assertEquals(LocalDateTime.of(2027, 1, 10, 8, 0), exam.triggerAt)
         assertFalse(exam.exams.isEmpty())
     }
+
+    @Test
+    fun customTimedReminderFiresSixtyMinutesBeforeDueTime() {
+        val task = TodoTaskItem(
+            title = "实验报告",
+            dueDate = "2026-12-20",
+            dueTime = "23:59",
+            reminderMinutesBefore = 60
+        )
+
+        val batch = planNextDdlReminder(listOf(task), LocalDateTime.of(2026, 12, 20, 22, 0))!!
+        assertEquals(LocalDateTime.of(2026, 12, 20, 22, 59), batch.triggerAt)
+        assertEquals(listOf("实验报告"), batch.tasks.map { it.title })
+
+        // 触发时刻恰好等于 now 时已过，不再排。
+        assertNull(planNextDdlReminder(listOf(task), LocalDateTime.of(2026, 12, 20, 22, 59)))
+    }
+
+    @Test
+    fun customOneDayReminderFiresAtDueTimeOnPreviousDay() {
+        val task = TodoTaskItem(
+            title = "大作业",
+            dueDate = "2026-12-20",
+            dueTime = "23:59",
+            reminderMinutesBefore = 1440
+        )
+
+        val batch = planNextDdlReminder(listOf(task), LocalDateTime.of(2026, 12, 19, 22, 0))!!
+        assertEquals(LocalDateTime.of(2026, 12, 19, 23, 59), batch.triggerAt)
+    }
+
+    @Test
+    fun customReminderFallsBackToNineAmWhenDueTimeBlankOrInvalid() {
+        val blankTime = TodoTaskItem(
+            title = "空时间任务",
+            dueDate = "2026-12-20",
+            dueTime = "",
+            reminderMinutesBefore = 60
+        )
+        val invalidTime = blankTime.copy(id = "invalid", title = "非法时间任务", dueTime = "25:99")
+        val now = LocalDateTime.of(2026, 12, 20, 7, 30)
+
+        val blankBatch = planNextDdlReminder(listOf(blankTime), now)!!
+        assertEquals(LocalDateTime.of(2026, 12, 20, 8, 0), blankBatch.triggerAt)
+
+        val invalidBatch = planNextDdlReminder(listOf(invalidTime), now)!!
+        assertEquals(LocalDateTime.of(2026, 12, 20, 8, 0), invalidBatch.triggerAt)
+    }
+
+    @Test
+    fun noReminderTaskIsNeverScheduled() {
+        val task = TodoTaskItem(
+            title = "不需要提醒",
+            dueDate = "2026-12-20",
+            dueTime = "23:59",
+            reminderMinutesBefore = TodoTaskItem.REMINDER_NONE
+        )
+        assertNull(planNextDdlReminder(listOf(task), LocalDateTime.of(2026, 12, 18, 10, 0)))
+    }
+
+    @Test
+    fun overdueAndCompletedTasksAreSkipped() {
+        val now = LocalDateTime.of(2026, 12, 20, 9, 0)
+        val tasks = listOf(
+            TodoTaskItem(
+                title = "今天早上已逾期",
+                dueDate = "2026-12-20",
+                dueTime = "08:00",
+                reminderMinutesBefore = 60
+            ),
+            TodoTaskItem(title = "昨天已逾期", dueDate = "2026-12-19"),
+            TodoTaskItem(
+                title = "已完成",
+                dueDate = "2026-12-22",
+                dueTime = "23:59",
+                reminderMinutesBefore = 60,
+                isDone = true
+            ),
+            TodoTaskItem(
+                title = "有效任务",
+                dueDate = "2026-12-21",
+                dueTime = "23:59",
+                reminderMinutesBefore = 60
+            )
+        )
+
+        val batch = planNextDdlReminder(tasks, now)!!
+        assertEquals(LocalDateTime.of(2026, 12, 21, 22, 59), batch.triggerAt)
+        assertEquals(listOf("有效任务"), batch.tasks.map { it.title })
+    }
+
+    @Test
+    fun sameTriggerCustomTasksAreStillMergedIntoOneBatch() {
+        val tasks = listOf(
+            TodoTaskItem(title = "同一时刻A", dueDate = "2026-12-20", dueTime = "23:59", reminderMinutesBefore = 60),
+            TodoTaskItem(title = "同一时刻B", dueDate = "2026-12-20", dueTime = "23:59", reminderMinutesBefore = 60),
+            TodoTaskItem(title = "更早的", dueDate = "2026-12-20", dueTime = "20:00", reminderMinutesBefore = 60)
+        )
+
+        val batch = planNextDdlReminder(tasks, LocalDateTime.of(2026, 12, 20, 18, 0))!!
+        assertEquals(LocalDateTime.of(2026, 12, 20, 19, 0), batch.triggerAt)
+        assertEquals(listOf("更早的"), batch.tasks.map { it.title })
+
+        val laterBatch = planNextDdlReminder(tasks, LocalDateTime.of(2026, 12, 20, 20, 0))!!
+        assertEquals(LocalDateTime.of(2026, 12, 20, 22, 59), laterBatch.triggerAt)
+        assertEquals(listOf("同一时刻A", "同一时刻B"), laterBatch.tasks.map { it.title })
+    }
+
+    @Test
+    fun legacyDefaultWithValidDueTimeDoesNotFireAfterDeadline() {
+        val earlyTask = TodoTaskItem(
+            title = "早八截止",
+            dueDate = "2026-12-20",
+            dueTime = "08:00"
+        )
+        val eveBatch = planNextDdlReminder(listOf(earlyTask), LocalDateTime.of(2026, 12, 19, 10, 0))!!
+        assertEquals(LocalDateTime.of(2026, 12, 19, 20, 0), eveBatch.triggerAt)
+
+        // 旧默认的当天 09:00 已晚于 08:00 截止时间，不能补发“截止后提醒”。
+        assertNull(planNextDdlReminder(listOf(earlyTask), LocalDateTime.of(2026, 12, 20, 7, 0)))
+
+        val lateTask = earlyTask.copy(title = "深夜截止", dueTime = "23:59")
+        val morningBatch = planNextDdlReminder(listOf(lateTask), LocalDateTime.of(2026, 12, 19, 21, 0))!!
+        assertEquals(LocalDateTime.of(2026, 12, 20, 9, 0), morningBatch.triggerAt)
+    }
 }
