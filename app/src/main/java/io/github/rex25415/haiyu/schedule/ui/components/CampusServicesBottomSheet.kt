@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AddTask
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Info
@@ -70,6 +71,7 @@ import io.github.rex25415.haiyu.schedule.data.CampusNoticeMatcher
 import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialFeed
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
+import io.github.rex25415.haiyu.schedule.data.NoticeSeen
 import io.github.rex25415.haiyu.schedule.data.OfficialPortalLink
 
 private val NOTICE_CATEGORIES = listOf("全部", "考试/考核", "选课/重修", "成绩/学籍", "教学通知")
@@ -89,12 +91,45 @@ fun CampusServicesBottomSheet(
     val context = LocalContext.current
     val repo = remember(context) { AppRepository.getInstance(context) }
     val snapshot by repo.state.collectAsState()
-    var feed by remember { mutableStateOf<CampusOfficialFeed?>(CampusOfficialService.loadCachedFeed(context)) }
+    val initialFeed = remember(context) { CampusOfficialService.loadCachedFeed(context) }
+    var feed by remember { mutableStateOf<CampusOfficialFeed?>(initialFeed) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf("全部") }
     var showOnlyRelated by remember { mutableStateOf(false) }
+    // Snapshot the "new" keys for this sheet session. They stay visible until the user marks
+    // everything read or closes the sheet, even after the repository's seen keys are updated.
+    var sessionNewNoticeKeys by remember {
+        mutableStateOf(
+            if (NoticeSeen.hasSeenHistory(snapshot.settings.lastSeenNoticeKeys)) {
+                NoticeSeen.newNoticeKeys(initialFeed, snapshot.settings.lastSeenNoticeKeys).toSet()
+            } else {
+                emptySet()
+            }
+        )
+    }
+    var baselineNoticeCount by remember { mutableStateOf<Int?>(null) }
+
+    fun markLoadedNoticesSeen() {
+        val urls = feed?.notices.orEmpty().map { it.url }
+        if (urls.isNotEmpty()) {
+            repo.updateSettings { current ->
+                current.copy(
+                    lastSeenNoticeKeys = NoticeSeen.mergeSeenKeys(
+                        existingKeys = current.lastSeenNoticeKeys,
+                        newlySeenKeys = urls
+                    )
+                )
+            }
+        }
+        sessionNewNoticeKeys = emptySet()
+    }
+
+    fun dismissAfterMarkingSeen() {
+        markLoadedNoticesSeen()
+        onDismiss()
+    }
 
     LaunchedEffect(refreshNonce) {
         isLoading = true
@@ -103,6 +138,27 @@ fun CampusServicesBottomSheet(
         val result = CampusOfficialService.fetchOfficialFeed(context, forceRefresh = force)
         result.onSuccess { fetched ->
             feed = fetched
+            val seenNow = repo.state.value.settings.lastSeenNoticeKeys
+            if (!NoticeSeen.hasSeenHistory(seenNow)) {
+                // First successful feed: establish the read baseline so historical notices are
+                // not presented as an alarming batch of "new" items on a fresh install.
+                val urls = fetched.notices.map { it.url }
+                if (urls.isNotEmpty()) {
+                    repo.updateSettings { current ->
+                        current.copy(
+                            lastSeenNoticeKeys = NoticeSeen.mergeSeenKeys(
+                                existingKeys = current.lastSeenNoticeKeys,
+                                newlySeenKeys = urls
+                            )
+                        )
+                    }
+                }
+                sessionNewNoticeKeys = emptySet()
+                baselineNoticeCount = fetched.notices.size.takeIf { it > 0 }
+            } else {
+                sessionNewNoticeKeys = NoticeSeen.newNoticeKeys(fetched.notices, seenNow).toSet()
+                baselineNoticeCount = null
+            }
         }.onFailure { err ->
             if (feed == null || feed?.notices.isNullOrEmpty()) {
                 errorMsg = err.message ?: "无法连接教务部官网"
@@ -153,7 +209,7 @@ fun CampusServicesBottomSheet(
     val portalRows = remember(portals) { portals.chunked(3) }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { dismissAfterMarkingSeen() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         LazyColumn(
@@ -301,7 +357,7 @@ fun CampusServicesBottomSheet(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(9.dp))
                                     .clickable {
-                                        onDismiss()
+                                        dismissAfterMarkingSeen()
                                         onOpenWebSyncPortal()
                                     }
                             ) {
@@ -362,6 +418,80 @@ fun CampusServicesBottomSheet(
             // Academic Affairs Notice Stream Header + Category Filter Chips
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (sessionNewNoticeKeys.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "新公告 ${sessionNewNoticeKeys.size} 条",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    onClick = { markLoadedNoticesSeen() },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "全部标为已读",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (baselineNoticeCount != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "已同步 ${baselineNoticeCount} 条公告，后续新增会标为「新」",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -544,9 +674,10 @@ fun CampusServicesBottomSheet(
                     NoticeStreamCard(
                         notice = notice,
                         matchResult = matchResults[notice.url],
+                        isNew = notice.url.trim() in sessionNewNoticeKeys,
                         onOpenArticle = { onOpenUrl(notice.title, notice.url) },
                         onAddAsTask = {
-                            onDismiss()
+                            dismissAfterMarkingSeen()
                             onAddNoticeAsTask(notice)
                         }
                     )
@@ -633,6 +764,7 @@ private fun PortalQuickTile(
 private fun NoticeStreamCard(
     notice: CampusNoticeItem,
     matchResult: CampusNoticeMatcher.MatchResult? = null,
+    isNew: Boolean = false,
     onOpenArticle: () -> Unit,
     onAddAsTask: () -> Unit
 ) {
@@ -681,6 +813,31 @@ private fun NoticeStreamCard(
                             color = tagFg,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                         )
+                    }
+                    if (isNew) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "新",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
                     }
                 }
                 Surface(

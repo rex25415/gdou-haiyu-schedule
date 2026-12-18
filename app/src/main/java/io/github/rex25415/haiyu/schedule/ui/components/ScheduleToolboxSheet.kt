@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
@@ -40,16 +43,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
+import io.github.rex25415.haiyu.schedule.data.CsvExporter
+import io.github.rex25415.haiyu.schedule.data.NoticeSeen
 
 private data class ToolboxTileSpec(
     val title: String,
@@ -86,8 +97,28 @@ fun ScheduleToolboxBottomSheet(
     onOpenTimetableArchive: () -> Unit = {},
     onOpenPracticeCourses: () -> Unit,
     onCopyWeekText: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onExportTimetableCsv: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val repo = remember(context) { AppRepository.getInstance(context) }
+    val currentSnapshot by repo.state.collectAsState()
+    val cachedFeed = remember(context) { CampusOfficialService.loadCachedFeed(context) }
+    val unseenNoticeCount = remember(cachedFeed, currentSnapshot.settings.lastSeenNoticeKeys) {
+        NoticeSeen.newNoticeCount(cachedFeed, currentSnapshot.settings.lastSeenNoticeKeys)
+    }
+    val exportTimetableCsv: () -> Unit = {
+        if (onExportTimetableCsv != null) {
+            onExportTimetableCsv.invoke()
+        } else {
+            val ok = CsvExporter.exportTimetableCsvAndShare(context, repo.state.value)
+            Toast.makeText(
+                context,
+                if (ok) "已生成课表 CSV，请选择保存或发送" else "导出课表 CSV 失败，请稍后重试",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
     val primaryBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
     val primaryTint = MaterialTheme.colorScheme.primary
     val secondaryBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
@@ -435,6 +466,25 @@ fun ScheduleToolboxBottomSheet(
                             )
                         }
                     }
+                    if (unseenNoticeCount > 0) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.error,
+                                shape = CircleShape,
+                                modifier = Modifier.size(7.dp)
+                            ) {}
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "有新公告 $unseenNoticeCount",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
@@ -508,6 +558,50 @@ fun ScheduleToolboxBottomSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            }
+
+            Surface(
+                onClick = { onDismiss(); exportTimetableCsv() },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileDownload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "导出课表 CSV",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "含周次、教师与备注 · Excel / WPS 可直接打开",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
