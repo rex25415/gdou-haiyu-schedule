@@ -4,8 +4,10 @@ import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.widget.CountdownWidgetProvider
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
+import java.time.LocalDateTime
 
 class ClassReminderReceiver : BroadcastReceiver() {
 
@@ -30,6 +32,24 @@ class ClassReminderReceiver : BroadcastReceiver() {
         if (action == ClassReminderScheduler.ACTION_MIDNIGHT_WIDGET_REFRESH) {
             refreshAllDesktopWidgets(context)
             ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
+            return
+        }
+        if (action == ACTION_DAILY_BRIEFING) {
+            try {
+                val snapshot = AppRepository.getInstance(context).state.value
+                if (snapshot.settings.dailyBriefingEnabled) {
+                    val briefing = buildDailyBriefing(snapshot, LocalDateTime.now())
+                    ClassReminderScheduler.showDailyBriefingNotification(context, briefing)
+                }
+            } catch (_: Exception) {
+                // 简报数据异常或通知权限被撤回不应导致广播接收器崩溃。
+            } finally {
+                // 无论本次是否展示成功都续排下一天，避免单次失败让 07:00 简报永久停摆。
+                try {
+                    ClassReminderScheduler.rescheduleNextReminder(context)
+                } catch (_: Exception) {
+                }
+            }
             return
         }
         if (action == ClassReminderScheduler.ACTION_CLASS_REMINDER) {

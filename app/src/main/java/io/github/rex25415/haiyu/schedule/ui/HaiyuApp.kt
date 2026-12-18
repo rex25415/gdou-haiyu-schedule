@@ -1017,6 +1017,23 @@ fun HaiyuApp(
                                         }
                                     }
                                 },
+                                onToggleDailyBriefing = { enabled ->
+                                    if (!enabled) {
+                                        repo.updateSettings { it.copy(dailyBriefingEnabled = false) }
+                                        syncWidgetsAndReminders()
+                                        showToast("已关闭每日课程简报")
+                                    } else {
+                                        onRequestNotificationPermission { granted ->
+                                            repo.updateSettings { it.copy(dailyBriefingEnabled = granted) }
+                                            syncWidgetsAndReminders()
+                                            if (granted) {
+                                                showToast("已开启每日课程简报，每天 07:00 查看今日安排")
+                                            } else {
+                                                showToast("未授予通知权限，无法开启每日课程简报")
+                                            }
+                                        }
+                                    }
+                                },
                                 onTestNotification = {
                                     // Android 13+ 先在系统弹窗拿到通知权限，再真正发通知；不能先发后授权导致静默丢失
                                     onRequestNotificationPermission { granted ->

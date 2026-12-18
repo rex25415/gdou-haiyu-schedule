@@ -1,15 +1,19 @@
 package io.github.rex25415.haiyu.schedule.reminder
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
@@ -44,6 +48,8 @@ object ClassReminderScheduler {
     private const val REQUEST_CODE_DDL = 202602
     private const val REQUEST_CODE_EXAM = 202603
     private const val REQUEST_CODE_MIDNIGHT_WIDGET = 202604
+    private const val REQUEST_CODE_DAILY_BRIEFING = 202605
+    private const val REQUEST_CODE_DAILY_BRIEFING_CONTENT = 3
 
     fun canScheduleExactAlarms(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -82,6 +88,23 @@ object ClassReminderScheduler {
             enableVibration(true)
         }
         nm.createNotificationChannel(channel)
+        ensureDailyBriefingChannel(context)
+    }
+
+    /**
+     * 每日简报独立频道：默认优先级，避免与高优先级的上课提醒混在一起造成打扰。
+     */
+    fun ensureDailyBriefingChannel(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            DAILY_BRIEFING_CHANNEL_ID,
+            "每日课程简报",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "每天 07:00 推送今日课程、考试与作业 DDL 摘要（需手动开启，默认关闭）"
+            enableVibration(false)
+        }
+        nm.createNotificationChannel(channel)
     }
 
     fun rescheduleNextReminder(context: Context) {
@@ -94,6 +117,11 @@ object ClassReminderScheduler {
         cancelExisting(context, am)
         cancelExistingDdl(context, am)
         cancelExistingExam(context, am)
+        if (settings.dailyBriefingEnabled) {
+            scheduleDailyBriefingInternal(context, am)
+        } else {
+            cancelDailyBriefing(context, am)
+        }
         scheduleMidnightWidgetRefresh(context)
         if (!settings.reminderEnabled) return
 
@@ -268,6 +296,36 @@ object ClassReminderScheduler {
         scheduleAlarmCompat(am, triggerMillis, pi)
     }
 
+    private fun scheduleDailyBriefingInternal(context: Context, am: AlarmManager) {
+        val triggerMillis = nextDailyBriefingTriggerMs(
+            nowMs = System.currentTimeMillis(),
+            zoneId = ZoneId.systemDefault()
+        )
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_DAILY_BRIEFING
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_DAILY_BRIEFING,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleAlarmCompat(am, triggerMillis, pi)
+    }
+
+    private fun cancelDailyBriefing(context: Context, am: AlarmManager) {
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_DAILY_BRIEFING
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_DAILY_BRIEFING,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) am.cancel(pi)
+    }
+
     private fun scheduleAlarmCompat(am: AlarmManager, triggerMillis: Long, pi: PendingIntent) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
@@ -437,5 +495,44 @@ object ClassReminderScheduler {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(((System.currentTimeMillis() % 80000) + 20000).toInt(), notification)
+    }
+
+    /**
+     * 展示 07:00 每日简报；权限被撤回时静默跳过而不是让广播接收器崩溃。
+     */
+    fun showDailyBriefingNotification(context: Context, briefing: DailyBriefing) {
+        ensureDailyBriefingChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPi = PendingIntent.getActivity(
+            context,
+            REQUEST_CODE_DAILY_BRIEFING_CONTENT,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, DAILY_BRIEFING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(briefing.title)
+            .setContentText(briefing.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(briefing.body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(contentPi)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(DAILY_BRIEFING_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // 权限在检查与发送之间被撤回时保持安全，不中断广播接收器的续排逻辑。
+        }
     }
 }
