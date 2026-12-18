@@ -8,6 +8,7 @@ import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -35,6 +36,7 @@ import java.net.UnknownHostException
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -220,7 +222,8 @@ class GdouNativeSyncEngine(
     private val allowLoopbackForTest: Boolean = false,
     private val casLoginBaseOverride: String? = null,
     private val webVpnHostOverride: String? = null,
-    private val wfwHostOverride: String? = null
+    private val wfwHostOverride: String? = null,
+    private val warmEndpointStore: SyncWarmEndpointStore? = null
 ) {
 
     private sealed class CasTicketMintResult {
@@ -242,9 +245,80 @@ class GdouNativeSyncEngine(
     private val lastVerifiedLatencyMs = ConcurrentHashMap<SyncChannel, Long>()
     // 会话代次：退出登录/清缓存时 +1；在途请求回来发现代次变了就不得再写回 Cookie 或继续翻页。
     private val sessionEpoch = AtomicLong(0L)
+    // 单飞（共享 in-flight 结果，而不是失败后让后来者再排队重试）：同一通道的“学年学期选项 / 菜单发现 /
+    // 非强制会话校验”同一时刻只让一个调用真正发包，其余并发调用（如 prefetch 与手动点击、初始校验与刷新）
+    // 直接复用这同一个结果（成功或失败都共享，避免网络故障时被 mutex 串成多次超时）。
+    private val optionsFlights = ConcurrentHashMap<SyncChannel, CompletableDeferred<NativeCallResult<TermOptionsPayload>>>()
+    private val menuFlights = ConcurrentHashMap<SyncChannel, CompletableDeferred<DiscoveredMenuEndpoints>>()
+    private val verifyFlights = ConcurrentHashMap<SyncChannel, CompletableDeferred<SessionCheckResult>>()
+    // 轻量遥测：累计真实网络请求次数（含重试与 CAS 换票；供单次操作前后差值与诊断/基准使用）。
+    private val httpRequestCounter = AtomicInteger(0)
+    @Volatile
+    var lastPerfProfile: SyncPerfProfile? = null
+        private set
     @Volatile
     var lastReadyChannel: SyncChannel? = null
         private set
+
+    fun formatLastPerfProfileBrief(): String? = formatSyncPerfProfile(lastPerfProfile)
+
+    private fun recordPerfProfile(
+        action: String,
+        channel: SyncChannel,
+        startMs: Long,
+        requestStart: Int,
+        phases: Map<String, Long>
+    ) {
+        val now = System.currentTimeMillis()
+        lastPerfProfile = SyncPerfProfile(
+            action = action,
+            channelLabel = channel.label,
+            totalMs = (now - startMs).coerceAtLeast(1L),
+            phasesMs = phases.toMap(),
+            requestCount = (httpRequestCounter.get() - requestStart).coerceAtLeast(0),
+            recordedAtMs = now
+        )
+    }
+
+    /**
+     * 通用单飞：同通道并发调用共享一个 in-flight 结果。
+     * - leader 正常完成（含失败的结果对象，如 NeedsAuth/NetworkError）→ 所有等待者拿同一结果，不会重复发包；
+     * - leader 被取消或抛异常 → 等待者如果自身仍活跃，会重新尝试成为 leader 自己执行，避免被别人的取消误伤。
+     */
+    private suspend fun <T> singleFlight(
+        flights: ConcurrentHashMap<SyncChannel, CompletableDeferred<T>>,
+        channel: SyncChannel,
+        block: suspend () -> T
+    ): T {
+        while (true) {
+            val mine = CompletableDeferred<T>()
+            val existing = flights.putIfAbsent(channel, mine)
+            if (existing != null) {
+                try {
+                    return existing.await()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // 自身被取消：照常传播；若只是 leader 被取消（本协程仍活跃），重新抢当 leader。
+                    currentCoroutineContext().ensureActive()
+                    flights.remove(channel, existing)
+                    continue
+                } catch (_: Throwable) {
+                    // leader 抛了普通异常：本轮不可复用，自己重试。
+                    flights.remove(channel, existing)
+                    continue
+                }
+            }
+            try {
+                val result = block()
+                mine.complete(result)
+                return result
+            } catch (e: Throwable) {
+                mine.completeExceptionally(e)
+                throw e
+            } finally {
+                flights.remove(channel, mine)
+            }
+        }
+    }
 
     /**
      * 判断指定通道的登录会话在内存缓存期内（90 秒）是否已校验就绪（0ms 同步查询，避免切页首帧闪烁）。
@@ -323,11 +397,13 @@ class GdouNativeSyncEngine(
             lastVerifiedAt.clear()
             lastVerifiedLatencyMs.clear()
             lastReadyChannel = null
+            warmEndpointStore?.clear(null)
         } else {
             menuCache.remove(channel)
             termOptionsCache.remove(channel)
             workingGradeEpCache.remove(channel)
             workingExamEpCache.remove(channel)
+            warmEndpointStore?.clear(channel)
             val prefix = "${channel.name}|"
             semesterInfoCache.keys.removeIf { it.startsWith(prefix) }
             emptyRoomCtxCache.keys.removeIf { it.startsWith(prefix) }
@@ -392,6 +468,41 @@ class GdouNativeSyncEngine(
             emptyRoomCtxCache.keys.removeIf { it.startsWith(prefix) }
             emptyRoomQueryCache.keys.removeIf { it.startsWith(prefix) }
         }
+    }
+
+    /**
+     * 已证明可用的成绩/考试端点：先查进程内缓存，再查可选的跨进程 [SyncWarmEndpointStore]。
+     * 从持久存储读出的值必须先通过白名单校验（只允许该模块的相对路径，不能带 scheme/host/换行），
+     * 且后续一定会被真实请求验证；验证失败会走原有 warmup + 候选探测回退并清除条目。
+     */
+    private fun warmGradeEndpoint(channel: SyncChannel): String? {
+        workingGradeEpCache[channel]?.takeIf { it.isNotBlank() }?.let { return it }
+        val stored = sanitizeWarmGradeEndpoint(warmEndpointStore?.gradeEndpoint(channel)) ?: return null
+        workingGradeEpCache[channel] = stored
+        return stored
+    }
+
+    private fun warmExamEndpoint(channel: SyncChannel): String? {
+        workingExamEpCache[channel]?.takeIf { it.isNotBlank() }?.let { return it }
+        val stored = sanitizeWarmExamEndpoint(warmEndpointStore?.examEndpoint(channel)) ?: return null
+        workingExamEpCache[channel] = stored
+        return stored
+    }
+
+    private fun sanitizeWarmGradeEndpoint(raw: String?): String? {
+        val s = raw?.trim().orEmpty()
+        if (s.length !in 1..300) return null
+        if (!s.startsWith("/cjcx/") || s.contains("djks")) return null
+        if (s.contains("://") || s.contains("\\") || s.any { it.isWhitespace() || it.isISOControl() }) return null
+        return s
+    }
+
+    private fun sanitizeWarmExamEndpoint(raw: String?): String? {
+        val s = raw?.trim().orEmpty()
+        if (s.length !in 1..300) return null
+        if (!s.startsWith("/kwgl/") || !s.contains("kscx")) return null
+        if (s.contains("://") || s.contains("\\") || s.any { it.isWhitespace() || it.isISOControl() }) return null
+        return s
     }
 
     private fun casLoginEndpoint(): String = casLoginBaseOverride?.trimEnd('/') ?: GdouSyncScript.URL_AUTH_SERVER
@@ -473,6 +584,7 @@ class GdouNativeSyncEngine(
         if (!isAllowedRequestUrl(reqUrl)) {
             return CasTicketMintResult.NetworkError("拦截了非官方统一认证地址")
         }
+        httpRequestCounter.incrementAndGet()
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(reqUrl).openConnection() as HttpURLConnection).apply {
@@ -612,10 +724,17 @@ class GdouNativeSyncEngine(
         channel: SyncChannel,
         forceReverify: Boolean = false,
         allowAutoWfwFailover: Boolean = true
-    ): SessionCheckResult = runSyncOperation(
-        onAborted = { SessionCheckResult.NetworkError(channel, "会话已退出，请求已作废") }
-    ) {
-        establishOrVerifySessionInternal(channel, forceReverify, allowAutoWfwFailover)
+    ): SessionCheckResult {
+        val run: suspend () -> SessionCheckResult = {
+            runSyncOperation(
+                onAborted = { SessionCheckResult.NetworkError(channel, "会话已退出，请求已作废") }
+            ) {
+                establishOrVerifySessionInternal(channel, forceReverify, allowAutoWfwFailover)
+            }
+        }
+        // 非强制校验共享 in-flight 结果：首屏 LaunchedEffect 校验与「刷新课表」等几乎同时触发时只发一轮请求，
+        // 失败结果也共享（不会串行多次超时）；forceReverify=true 仍独立执行。
+        return if (forceReverify) run() else singleFlight(verifyFlights, channel, run)
     }
 
     private suspend fun establishOrVerifySessionInternal(
@@ -982,10 +1101,17 @@ class GdouNativeSyncEngine(
     suspend fun fetchAcademicOptions(
         channel: SyncChannel,
         forceRefresh: Boolean = false
-    ): NativeCallResult<TermOptionsPayload> = runSyncOperation(
-        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
-    ) {
-        fetchAcademicOptionsInternal(channel, forceRefresh)
+    ): NativeCallResult<TermOptionsPayload> {
+        val run: suspend () -> NativeCallResult<TermOptionsPayload> = {
+            runSyncOperation(
+                onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+            ) {
+                fetchAcademicOptionsInternal(channel, forceRefresh)
+            }
+        }
+        // 非强制调用共享 in-flight 结果：prefetch 与用户手动点击同时进入时只发一轮请求（失败也共享，
+        // 不会串行多次超时）。forceRefresh=true 保持独立执行，始终绕过缓存重新获取。
+        return if (forceRefresh) run() else singleFlight(optionsFlights, channel, run)
     }
 
     private suspend fun fetchAcademicOptionsInternal(
@@ -1146,10 +1272,20 @@ class GdouNativeSyncEngine(
         semesterCode: String,
         termLabel: String,
         onProgress: (String) -> Unit = {}
-    ): FullSyncNativeOutcome = runSyncOperation(
-        onAborted = { FullSyncNativeOutcome(errorText = "会话已退出，本次同步已取消") }
-    ) {
-        syncModulesInternal(channel, mode, academicYear, semesterCode, termLabel, onProgress)
+    ): FullSyncNativeOutcome {
+        val perfStartMs = System.currentTimeMillis()
+        val perfReqStart = httpRequestCounter.get()
+        val perfPhases = ConcurrentHashMap<String, Long>()
+        val outcome = runSyncOperation(
+            onAborted = { FullSyncNativeOutcome(errorText = "会话已退出，本次同步已取消") }
+        ) {
+            syncModulesInternal(channel, mode, academicYear, semesterCode, termLabel, onProgress, perfPhases)
+        }
+        recordPerfProfile(
+            if (mode == "all") "一键全同步" else "单模块同步($mode)",
+            channel, perfStartMs, perfReqStart, perfPhases
+        )
+        return outcome
     }
 
     private suspend fun syncModulesInternal(
@@ -1158,7 +1294,8 @@ class GdouNativeSyncEngine(
         academicYear: String,
         semesterCode: String,
         termLabel: String,
-        onProgress: (String) -> Unit = {}
+        onProgress: (String) -> Unit = {},
+        perfPhases: MutableMap<String, Long> = ConcurrentHashMap()
     ): FullSyncNativeOutcome = withSilentCasRetry(
         channel = channel,
         isRetryableAuthExpired = { out ->
@@ -1170,11 +1307,27 @@ class GdouNativeSyncEngine(
         withContext(Dispatchers.IO) {
         if (mode == "all") {
             onProgress("正在并发同步课表、成绩与考试...")
-            ensureMenuEndpoints(channel)
+            // 不再在启动三模块前串行等待菜单发现：课表模块不需要菜单；成绩/等级考/考试模块会各自调用
+            // ensureMenuEndpoints，由单飞 singleFlight 保证只 GET 一次并与其他模块的课表/成绩请求并行。
             val (cRes, gRes, eRes) = coroutineScope {
-                val cDef = async { syncCoursesAndCalendar(channel, academicYear, semesterCode) }
-                val gDef = async { syncGradesAndLevelExams(channel) }
-                val eDef = async { syncExams(channel, academicYear, semesterCode) }
+                val cDef = async {
+                    val t0 = System.currentTimeMillis()
+                    val r = syncCoursesAndCalendar(channel, academicYear, semesterCode)
+                    perfPhases["courses"] = System.currentTimeMillis() - t0
+                    r
+                }
+                val gDef = async {
+                    val t0 = System.currentTimeMillis()
+                    val r = syncGradesAndLevelExams(channel)
+                    perfPhases["grades"] = System.currentTimeMillis() - t0
+                    r
+                }
+                val eDef = async {
+                    val t0 = System.currentTimeMillis()
+                    val r = syncExams(channel, academicYear, semesterCode)
+                    perfPhases["exams"] = System.currentTimeMillis() - t0
+                    r
+                }
                 Triple(cDef.await(), gDef.await(), eDef.await())
             }
             val summary = mutableListOf<String>()
@@ -1337,12 +1490,24 @@ class GdouNativeSyncEngine(
         savedTermLabel: String,
         preferLegacyWfw: Boolean = false,
         onProgress: (String) -> Unit = {}
-    ): QuickRefreshNativeOutcome = runSyncOperation(
-        onAborted = { QuickRefreshNativeOutcome.Error("会话已退出，本次刷新已取消") }
-    ) {
-        quickRefreshCoursesInternal(
-            context, preferredChannel, savedYear, savedSem, savedTermLabel, preferLegacyWfw, onProgress
-        )
+    ): QuickRefreshNativeOutcome {
+        val perfStartMs = System.currentTimeMillis()
+        val perfReqStart = httpRequestCounter.get()
+        val perfPhases = ConcurrentHashMap<String, Long>()
+        val outcome = runSyncOperation(
+            onAborted = { QuickRefreshNativeOutcome.Error("会话已退出，本次刷新已取消") }
+        ) {
+            quickRefreshCoursesInternal(
+                context, preferredChannel, savedYear, savedSem, savedTermLabel, preferLegacyWfw, onProgress, perfPhases
+            )
+        }
+        val perfChannel = when (outcome) {
+            is QuickRefreshNativeOutcome.Success -> outcome.channel
+            is QuickRefreshNativeOutcome.NeedsLogin -> outcome.channel
+            else -> preferredChannel
+        }
+        recordPerfProfile("一键刷新", perfChannel, perfStartMs, perfReqStart, perfPhases)
+        return outcome
     }
 
     private suspend fun quickRefreshCoursesInternal(
@@ -1352,8 +1517,10 @@ class GdouNativeSyncEngine(
         savedSem: String,
         savedTermLabel: String,
         preferLegacyWfw: Boolean = false,
-        onProgress: (String) -> Unit = {}
+        onProgress: (String) -> Unit = {},
+        perfPhases: MutableMap<String, Long> = ConcurrentHashMap()
     ): QuickRefreshNativeOutcome = withContext(Dispatchers.IO) {
+        val verifyStartMs = System.currentTimeMillis()
         val offCampusTarget = SyncChannel.preferredOffCampus(preferLegacyWfw)
         var activeChannel = when {
             preferredChannel == SyncChannel.WEBVPN && preferLegacyWfw -> SyncChannel.WFW_LEGACY
@@ -1412,54 +1579,114 @@ class GdouNativeSyncEngine(
                 activeChannel = session.channel
             }
         }
+        perfPhases["verify"] = System.currentTimeMillis() - verifyStartMs
 
         var targetYear = savedYear.trim()
         var targetSem = savedSem.trim()
         var targetLabel = savedTermLabel.trim()
+        val savedTermYear = targetYear
+        val savedTermSem = targetSem
+        val canPrefetchSavedTerm = savedTermYear.isNotEmpty() && savedTermSem.isNotEmpty()
+        var optionsSucceeded = false
         // 每次快刷都确认一次「教务当前默认学年学期」（有 10 分钟缓存，命中 0 请求）：
         // 不能一直沿用上次同步保存的旧代码，否则新学期点「刷新课表」仍刷新上学期。
+        //
+        // 性能优化：本地已有 savedYear/savedSem 时，把「按 saved 学期拉课表」与「探测当前学期」并行：
+        // 正常情况下两者同时返回，省掉 options 这一整跳串行 RTT；若 options 真正解析出不同学期，再取消并
+        // 等待 saved 学期结果收尾，然后按新学期重新拉取（见下方 target 比较分支），绝不返回旧学期结果。
         onProgress("正在确认当前学年学期...")
-        when (val opts = fetchAcademicOptions(activeChannel)) {
-            is NativeCallResult.Success -> {
-                val data = opts.data
-                val yOpt = data.yearOptions.getOrNull(data.defaultYearIndex) ?: data.yearOptions.firstOrNull()
-                val sOpt = data.semesterOptions.getOrNull(data.defaultSemesterIndex) ?: data.semesterOptions.firstOrNull()
-                if (yOpt != null && sOpt != null && (!data.isFallback || targetYear.isEmpty() || targetSem.isEmpty())) {
-                    if (!data.isFallback && targetYear.isNotEmpty() && targetSem.isNotEmpty() &&
-                        (targetYear != yOpt.value || targetSem != sOpt.value)
-                    ) {
-                        onProgress("已识别新学期：${yOpt.text} ${sOpt.text}，改为刷新当前学期")
+        var savedCourseResult: NativeCallResult<SyncedCoursesNativeResult>? = null
+        var earlyOutcome: QuickRefreshNativeOutcome? = null
+        coroutineScope {
+            val savedCourseJob = if (canPrefetchSavedTerm) {
+                async {
+                    val t0 = System.currentTimeMillis()
+                    val r = syncCoursesAndCalendar(activeChannel, savedTermYear, savedTermSem)
+                    perfPhases["courses"] = System.currentTimeMillis() - t0
+                    r
+                }
+            } else {
+                null
+            }
+            val optionsStartMs = System.currentTimeMillis()
+            val opts = fetchAcademicOptions(activeChannel)
+            perfPhases["options"] = System.currentTimeMillis() - optionsStartMs
+            when (opts) {
+                is NativeCallResult.Success -> {
+                    optionsSucceeded = true
+                    val data = opts.data
+                    val yOpt = data.yearOptions.getOrNull(data.defaultYearIndex) ?: data.yearOptions.firstOrNull()
+                    val sOpt = data.semesterOptions.getOrNull(data.defaultSemesterIndex) ?: data.semesterOptions.firstOrNull()
+                    if (yOpt != null && sOpt != null && (!data.isFallback || targetYear.isEmpty() || targetSem.isEmpty())) {
+                        if (!data.isFallback && targetYear.isNotEmpty() && targetSem.isNotEmpty() &&
+                            (targetYear != yOpt.value || targetSem != sOpt.value)
+                        ) {
+                            onProgress("已识别新学期：${yOpt.text} ${sOpt.text}，改为刷新当前学期")
+                        }
+                        targetYear = yOpt.value
+                        targetSem = sOpt.value
+                        targetLabel = "${yOpt.text} ${sOpt.text}"
                     }
-                    targetYear = yOpt.value
-                    targetSem = sOpt.value
-                    targetLabel = "${yOpt.text} ${sOpt.text}"
+                }
+                is NativeCallResult.AuthExpired -> {
+                    earlyOutcome = QuickRefreshNativeOutcome.NeedsLogin(
+                        channel = activeChannel,
+                        resumeUrl = opts.resumeUrl,
+                        reason = opts.message,
+                        isMfa = opts.isMfa,
+                        isWebVpnDenied = opts.isWebVpnDenied
+                    )
+                }
+                is NativeCallResult.EvalIntercept -> {
+                    earlyOutcome = QuickRefreshNativeOutcome.Error(opts.message, isEvalIntercept = true)
+                }
+                is NativeCallResult.Failure -> {
+                    if (targetYear.isEmpty() || targetSem.isEmpty()) {
+                        val defY = getDefaultAcademicYear()
+                        val isFirst = isDefaultFirstSemester()
+                        targetYear = defY.toString()
+                        targetSem = if (isFirst) "3" else "12"
+                        targetLabel = "$defY-${defY + 1} " + if (isFirst) "第一学期" else "第二学期"
+                    }
                 }
             }
-            is NativeCallResult.AuthExpired -> {
-                return@withContext QuickRefreshNativeOutcome.NeedsLogin(
-                    channel = activeChannel,
-                    resumeUrl = opts.resumeUrl,
-                    reason = opts.message,
-                    isMfa = opts.isMfa,
-                    isWebVpnDenied = opts.isWebVpnDenied
-                )
-            }
-            is NativeCallResult.EvalIntercept -> {
-                return@withContext QuickRefreshNativeOutcome.Error(opts.message, isEvalIntercept = true)
-            }
-            is NativeCallResult.Failure -> {
-                if (targetYear.isEmpty() || targetSem.isEmpty()) {
-                    val defY = getDefaultAcademicYear()
-                    val isFirst = isDefaultFirstSemester()
-                    targetYear = defY.toString()
-                    targetSem = if (isFirst) "3" else "12"
-                    targetLabel = "$defY-${defY + 1} " + if (isFirst) "第一学期" else "第二学期"
+            if (savedCourseJob != null) {
+                if (earlyOutcome == null && targetYear == savedTermYear && targetSem == savedTermSem) {
+                    // 正常情况：options 与 saved 学期一致（或 options fallback/失败但 saved 仍可用），
+                    // 直接复用并行拉到的课表，不再重复 POST。
+                    savedCourseResult = savedCourseJob.await()
+                } else {
+                    // 新学期或 options 要求先登录/评教：取消 saved 学期任务并等它收尾（阻塞 IO 不会立刻响应取消），
+                    // 避免旧学期课表请求与新学期请求同时打在同一个 Struts 会话上。
+                    savedCourseJob.cancel()
+                    savedCourseJob.join()
                 }
             }
         }
+        if (earlyOutcome != null) return@withContext earlyOutcome
 
         onProgress("正在极速拉取最新课表与校历...")
-        when (val cRes = syncCoursesAndCalendar(activeChannel, targetYear, targetSem)) {
+        val cachedCourse = savedCourseResult
+        val cRes: NativeCallResult<SyncedCoursesNativeResult> = if (cachedCourse != null) {
+            if (optionsSucceeded && cachedCourse is NativeCallResult.AuthExpired &&
+                !cachedCourse.isMfa && !cachedCourse.isWebVpnDenied
+            ) {
+                // options 在并行分支里可能刚完成静默 CAS 续期（原串行顺序是先 options 后课表），
+                // 此时 saved 课表拿到的是续期前的过期结果：按原语义再试一次课表。
+                val t0 = System.currentTimeMillis()
+                val retried = syncCoursesAndCalendar(activeChannel, targetYear, targetSem)
+                perfPhases["courses"] = System.currentTimeMillis() - t0
+                retried
+            } else {
+                cachedCourse
+            }
+        } else {
+            val t0 = System.currentTimeMillis()
+            val fetched = syncCoursesAndCalendar(activeChannel, targetYear, targetSem)
+            perfPhases["courses"] = System.currentTimeMillis() - t0
+            fetched
+        }
+        when (cRes) {
             is NativeCallResult.Success -> {
                 cookieStore.flushAsync()
                 QuickRefreshNativeOutcome.Success(
@@ -1692,7 +1919,7 @@ class GdouNativeSyncEngine(
                 val lvDef = async { syncLevelExamsGentle(channel) }
 
                 // Fast path: reuse last proven grade endpoint to skip heavy HTML warmup & sequential probing!
-                val cachedEp = workingGradeEpCache[channel]
+                val cachedEp = warmGradeEndpoint(channel)
                 if (!cachedEp.isNullOrBlank()) {
                     val fastRes = queryGradesOnce(cachedEp, "", "")
                     if (fastRes.ok) {
@@ -1711,6 +1938,7 @@ class GdouNativeSyncEngine(
                         )
                     } else {
                         workingGradeEpCache.remove(channel)
+                        warmEndpointStore?.removeGradeEndpoint(channel)
                     }
                 }
 
@@ -1776,6 +2004,7 @@ class GdouNativeSyncEngine(
                     val mapped = mapGradeItems(res.items)
                     if (mapped.isNotEmpty()) {
                         workingGradeEpCache[channel] = ep
+                        warmEndpointStore?.saveGradeEndpoint(channel, ep)
                         return@coroutineScope NativeCallResult.Success(SyncedGradesNativeResult(mapped, lvDef.await()))
                     }
                 }
@@ -1921,7 +2150,7 @@ class GdouNativeSyncEngine(
         }
 
         // Fast path: reuse last proven exam endpoint to skip heavy HTML warmup GET
-        val cachedExamEp = workingExamEpCache[channel]
+        val cachedExamEp = warmExamEndpoint(channel)
         if (!cachedExamEp.isNullOrBlank()) {
             val (fastRes, fastExams) = queryExamsOnce(cachedExamEp, academicYear, semesterCode)
             if (fastRes.ok && fastExams.isNotEmpty()) {
@@ -1936,6 +2165,7 @@ class GdouNativeSyncEngine(
                 )
             } else if (!fastRes.ok) {
                 workingExamEpCache.remove(channel)
+                warmEndpointStore?.removeExamEndpoint(channel)
             }
         }
 
@@ -1980,6 +2210,7 @@ class GdouNativeSyncEngine(
             if (workingEp == null) workingEp = ep
             if (exams.isNotEmpty()) {
                 workingExamEpCache[channel] = ep
+                warmEndpointStore?.saveExamEndpoint(channel, ep)
                 return@withContext NativeCallResult.Success(exams)
             }
         }
@@ -2019,13 +2250,19 @@ class GdouNativeSyncEngine(
         buildingKeyword: String,
         fallbackAcademicYear: String = "",
         fallbackSemesterCode: String = ""
-    ): NativeCallResult<EmptyClassroomQueryNativeResult> = runSyncOperation(
-        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
-    ) {
-        queryEmptyClassroomsInternal(
-            channel, campusKeyword, weekNumber, dayOfWeek, startSection, endSection,
-            buildingKeyword, fallbackAcademicYear, fallbackSemesterCode
-        )
+    ): NativeCallResult<EmptyClassroomQueryNativeResult> {
+        val perfStartMs = System.currentTimeMillis()
+        val perfReqStart = httpRequestCounter.get()
+        val outcome = runSyncOperation(
+            onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+        ) {
+            queryEmptyClassroomsInternal(
+                channel, campusKeyword, weekNumber, dayOfWeek, startSection, endSection,
+                buildingKeyword, fallbackAcademicYear, fallbackSemesterCode
+            )
+        }
+        recordPerfProfile("查空教室", channel, perfStartMs, perfReqStart, emptyMap())
+        return outcome
     }
 
     private suspend fun queryEmptyClassroomsInternal(
@@ -2512,13 +2749,19 @@ class GdouNativeSyncEngine(
 
     private suspend fun ensureMenuEndpoints(channel: SyncChannel): DiscoveredMenuEndpoints {
         menuCache[channel]?.let { return it }
-        val resp = executeHttp(buildJwUrl(channel, "/xtgl/index_initMenu.html?jsdm=xs"), "GET", channel)
-        if (resp.statusCode in 200..299 && resp.body.isNotBlank() && !isAuthExpiredHtml(resp.body)) {
-            val parsed = parseMenuEndpoints(resp.body)
-            menuCache[channel] = parsed
-            return parsed
+        // 单飞菜单发现：成绩/等级考/考试模块并发启动时只会真正 GET 一次 index_initMenu；等待者共享这一次
+        // 的成功或失败（空结果）——失败后不会被串行放大成多轮超时。
+        return singleFlight(menuFlights, channel) {
+            menuCache[channel]?.let { return@singleFlight it }
+            val resp = executeHttp(buildJwUrl(channel, "/xtgl/index_initMenu.html?jsdm=xs"), "GET", channel)
+            if (resp.statusCode in 200..299 && resp.body.isNotBlank() && !isAuthExpiredHtml(resp.body)) {
+                val parsed = parseMenuEndpoints(resp.body)
+                menuCache[channel] = parsed
+                parsed
+            } else {
+                DiscoveredMenuEndpoints()
+            }
         }
-        return DiscoveredMenuEndpoints()
     }
 
     private suspend fun fetchPaginatedJwItems(
@@ -2750,6 +2993,7 @@ class GdouNativeSyncEngine(
         for (attempt in 0 until cap) {
             currentCoroutineContext().ensureActive()
             if (sessionEpoch.get() != opEpoch) return abortedHttpOutcome(urlStr)
+            httpRequestCounter.incrementAndGet()
             val outcome = executeHttpOnce(urlStr, method, channel, formBody, expectJson, timeoutMs, opEpoch)
             lastOutcome = outcome
             if (sessionEpoch.get() != opEpoch) return abortedHttpOutcome(urlStr)
