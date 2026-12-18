@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -133,6 +134,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.FreeSlotMatcherBottomShee
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleToolboxBottomSheet
+import io.github.rex25415.haiyu.schedule.ui.components.SyncChangeCenterDialog
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -181,6 +183,9 @@ fun ScheduleScreen(
     onOpenCampusServices: () -> Unit = {}
 ) {
     val settings = snapshot.settings
+    // 「调课动态」角标：最近一次有变化的同步共发现多少项变更
+    val latestSyncEvent = remember(snapshot.syncEvents) { snapshot.syncEvents.maxByOrNull { it.epochMs } }
+    val latestSyncChangeCount = latestSyncEvent?.changes?.size ?: 0
     // Isolate day/section transitions at screen level so the 30s banner countdown never recomposes the 7-day grid!
     val lifecycleOwner = LocalLifecycleOwner.current
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -328,6 +333,7 @@ fun ScheduleScreen(
     var showAllWeekExamsSheet by remember { mutableStateOf(false) }
     var showPracticeCoursesDialog by remember { mutableStateOf(false) }
     var showLoadDemoConfirm by remember { mutableStateOf(false) }
+    var showSyncChangeCenter by remember { mutableStateOf(false) }
 
     val weekPracticeCourses = remember(snapshot.practiceCourses, selectedWeek) {
         snapshot.practiceCourses.filter { it.weeks.isEmpty() || selectedWeek in it.weeks }
@@ -652,7 +658,9 @@ fun ScheduleScreen(
             }
 
             // Unified Smart Status Pill Row (compact side-by-side Exam + Practice + Conflict + DDL chips, zero vertical bloat!)
-            if (selectedWeekExams.isNotEmpty() || urgentTasks.isNotEmpty() || weekConflictClusters.isNotEmpty() || weekPracticeCourses.isNotEmpty()) {
+            if (selectedWeekExams.isNotEmpty() || urgentTasks.isNotEmpty() || weekConflictClusters.isNotEmpty() ||
+                weekPracticeCourses.isNotEmpty() || latestSyncChangeCount > 0
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -661,6 +669,37 @@ fun ScheduleScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 「调课动态」入口：最近一次同步发现的变化数量一眼可见，点开看明细
+                    if (latestSyncChangeCount > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.9f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showSyncChangeCenter = true }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = "打开调课动态",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "调课动态 · $latestSyncChangeCount",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                     if (weekPracticeCourses.isNotEmpty()) {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
@@ -1898,9 +1937,18 @@ fun ScheduleScreen(
             onOpenHolidayShift = { showHolidayShiftDialog = true },
             onOpenShareCode = { showShareCodeDialog = true },
             onOpenCampusServices = onOpenCampusServices,
+            recentChangeCount = latestSyncChangeCount,
+            onOpenSyncChangeCenter = { showSyncChangeCenter = true },
             onOpenPracticeCourses = { showPracticeCoursesDialog = true },
             onCopyWeekText = { onCopyWeekScheduleText(selectedWeek) },
             onDismiss = { showToolsMenu = false }
+        )
+    }
+
+    if (showSyncChangeCenter) {
+        SyncChangeCenterDialog(
+            events = snapshot.syncEvents,
+            onDismiss = { showSyncChangeCenter = false }
         )
     }
 
