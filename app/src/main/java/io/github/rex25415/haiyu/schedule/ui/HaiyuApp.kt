@@ -69,6 +69,8 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.IcsExporter
 import io.github.rex25415.haiyu.schedule.data.ScheduleImageExporter
+import io.github.rex25415.haiyu.schedule.model.BackupContentSummary
+import io.github.rex25415.haiyu.schedule.model.backupContentSummary
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
@@ -98,6 +100,7 @@ import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -114,7 +117,8 @@ private data class ActiveWebSheetSession(
 
 private data class PendingBackupRestore(
     val rawJson: String,
-    val displayName: String?
+    val displayName: String?,
+    val summary: BackupContentSummary
 )
 
 @Composable
@@ -217,6 +221,13 @@ fun HaiyuApp(
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // 本地落盘失败时不再完全静默：存储空间不足等情况下及时告知用户“刚才的修改可能未保存”。
+    LaunchedEffect(repo) {
+        repo.persistError.collect { message ->
+            if (!message.isNullOrBlank()) showToast(message)
         }
     }
 
@@ -374,30 +385,52 @@ fun HaiyuApp(
                     val input = context.contentResolver.openInputStream(uri)
                         ?: return@withContext Result.failure<String>(IllegalArgumentException("无法读取所选备份文件"))
                     input.use { stream ->
-                        val bytes = stream.readBytes()
-                        if (bytes.size > 5 * 1024 * 1024) {
-                            Result.failure<String>(IllegalArgumentException("备份文件过大（超过 5MB）"))
-                        } else {
-                            Result.success(bytes.toString(Charsets.UTF_8))
+                        // 边读边计数，超过 5MB 立即放弃；不要先把超大文件全部读进内存。
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > 5 * 1024 * 1024) {
+                                return@withContext Result.failure<String>(
+                                    IllegalArgumentException("备份文件过大（超过 5MB）")
+                                )
+                            }
+                            out.write(buffer, 0, read)
                         }
+                        Result.success(out.toByteArray().toString(Charsets.UTF_8))
                     }
                 } catch (e: Exception) {
                     Result.failure<String>(IllegalArgumentException("读取备份失败：${e.message ?: "未知错误"}"))
                 }
             }
             readResult.onSuccess { raw ->
-                pendingBackupRestore = PendingBackupRestore(raw, uri.lastPathSegment)
+                val inspection = withContext(Dispatchers.IO) { repo.inspectFullBackupJson(raw) }
+                inspection.onSuccess { summary ->
+                    if (!summary.isRecoverable) {
+                        showToast("备份文件中没有可恢复的数据")
+                    } else {
+                        pendingBackupRestore = PendingBackupRestore(raw, uri.lastPathSegment, summary)
+                    }
+                }.onFailure { err ->
+                    showToast(err.message ?: "备份文件格式无效")
+                }
             }.onFailure { err ->
                 showToast(err.message ?: "读取备份失败")
             }
         }
     }
 
-    fun applyFullBackupRestore(rawJson: String) {
+    fun applyFullBackupRestore(rawJson: String, allowSettingsOnlyOverwrite: Boolean = false) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    repo.importFullBackupJson(rawJson)
+                    repo.importFullBackupJson(
+                        rawJson,
+                        allowSettingsOnlyOverwrite = allowSettingsOnlyOverwrite
+                    )
                 } catch (e: Exception) {
                     Result.failure(IllegalArgumentException("备份恢复失败：${e.message ?: "未知错误"}"))
                 }
@@ -1209,22 +1242,39 @@ fun HaiyuApp(
 
         pendingBackupRestore?.let { pending ->
             val displayName = pending.displayName?.takeIf { it.isNotBlank() }?.take(48)
+            val backupSummary = pending.summary
+            val localSummary = snapshot.backupContentSummary()
+            val settingsOnlyWarning = if (backupSummary.isSettingsOnly) {
+                "注意：该备份仅含个性化设置，不含课表/成绩/考试/作业；恢复会清空本机现有学业数据。"
+            } else null
             AlertDialog(
                 onDismissRequest = { pendingBackupRestore = null },
                 title = { Text("从备份恢复并覆盖本机数据？") },
                 text = {
-                    Text(
-                        "将从${if (displayName != null) "「$displayName」" else "所选备份文件"}恢复课表、作业 DDL、成绩、考试与设置，并替换本机现有数据。此操作不可撤销，建议先导出当前全量备份。"
-                    )
+                    Text(buildString {
+                        append("将从${if (displayName != null) "「$displayName」" else "所选备份文件"}恢复，并替换本机现有数据。\n")
+                        append("备份内容：${backupSummary.summaryText()}。\n")
+                        if (localSummary.totalAcademicCount > 0) {
+                            append("本机现有：课表 ${localSummary.courseCount} 条、成绩 ${localSummary.gradeCount} 门、")
+                            append("考试 ${localSummary.examCount} 场、作业 ${localSummary.taskCount} 项。\n")
+                        }
+                        if (settingsOnlyWarning != null) {
+                            append(settingsOnlyWarning).append('\n')
+                        }
+                        append("此操作不可撤销，建议先导出当前全量备份。")
+                    })
                 },
                 confirmButton = {
                     Button(
                         onClick = {
                             pendingBackupRestore = null
                             cancelHostSync()
-                            applyFullBackupRestore(pending.rawJson)
+                            applyFullBackupRestore(
+                                pending.rawJson,
+                                allowSettingsOnlyOverwrite = backupSummary.isSettingsOnly
+                            )
                         }
-                    ) { Text("确认恢复") }
+                    ) { Text(if (backupSummary.isSettingsOnly) "仍然覆盖" else "确认恢复") }
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingBackupRestore = null }) { Text("取消") }
