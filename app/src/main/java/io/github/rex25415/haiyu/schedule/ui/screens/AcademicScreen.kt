@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -134,6 +135,9 @@ fun AcademicScreen(
     var showAddGradeDialog by remember { mutableStateOf(false) }
     var showAddExamDialog by remember { mutableStateOf(false) }
     var editingExam by remember { mutableStateOf<ExamItem?>(null) }
+    var pendingDeleteTask by remember { mutableStateOf<TodoTaskItem?>(null) }
+    var pendingDeleteExam by remember { mutableStateOf<ExamItem?>(null) }
+    var showClearCompletedConfirm by remember { mutableStateOf(false) }
 
     val pendingTaskCount = remember(snapshot.tasks) { snapshot.tasks.count { !it.isDone } }
     val courseNames = remember(snapshot.courses) { snapshot.courses.map { it.name }.distinct() }
@@ -230,8 +234,10 @@ fun AcademicScreen(
                         showAddTaskDialog = true
                     },
                     onToggleDone = onToggleTaskDone,
-                    onDeleteTask = onDeleteTask,
-                    onClearCompleted = onClearCompletedTasks
+                    onDeleteTask = { id ->
+                        pendingDeleteTask = snapshot.tasks.firstOrNull { it.id == id }
+                    },
+                    onClearCompleted = { showClearCompletedConfirm = true }
                 )
 
                 1 -> io.github.rex25415.haiyu.schedule.ui.components.AcademicGradesPane(
@@ -257,7 +263,9 @@ fun AcademicScreen(
                         editingExam = exam
                         showAddExamDialog = true
                     },
-                    onDeleteExam = onDeleteExam,
+                    onDeleteExam = { id ->
+                        pendingDeleteExam = snapshot.exams.firstOrNull { it.id == id }
+                    },
                     onToggleExamPin = onToggleExamPin,
                     onCopyExamsText = onCopyExamsText,
                     onJumpToExamWeek = onJumpToExamWeek
@@ -310,6 +318,70 @@ fun AcademicScreen(
                 onAddExam(it)
                 showAddExamDialog = false
                 editingExam = null
+            }
+        )
+    }
+
+    pendingDeleteTask?.let { task ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTask = null },
+            title = { Text("删除这条作业 DDL？") },
+            text = {
+                Text("「${task.title.take(40)}」将从本机永久删除，无法恢复。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteTask = null
+                        onDeleteTask(task.id)
+                    }
+                ) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTask = null }) { Text("取消") }
+            }
+        )
+    }
+
+    pendingDeleteExam?.let { exam ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteExam = null },
+            title = { Text("删除这项考试 / 倒数日？") },
+            text = {
+                Text("「${exam.courseName.take(40)}」将从本机永久删除，无法恢复。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteExam = null
+                        onDeleteExam(exam.id)
+                    }
+                ) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteExam = null }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showClearCompletedConfirm) {
+        val doneCount = snapshot.tasks.count { it.isDone }
+        AlertDialog(
+            onDismissRequest = { showClearCompletedConfirm = false },
+            title = { Text("清理已完成的作业？") },
+            text = {
+                Text("将永久删除 $doneCount 条已勾选完成的记录，无法恢复。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearCompletedConfirm = false
+                        onClearCompletedTasks()
+                    }
+                ) { Text("清理") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCompletedConfirm = false }) { Text("取消") }
             }
         )
     }
@@ -506,24 +578,24 @@ private fun TasksContent(
                     }
                     IconButton(
                         onClick = { onEditTask(task) },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Edit,
                             contentDescription = "编辑任务",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     IconButton(
                         onClick = { onDeleteTask(task.id) },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
                             contentDescription = "删除任务",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

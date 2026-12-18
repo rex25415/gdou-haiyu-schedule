@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -17,18 +16,14 @@ import io.github.rex25415.haiyu.schedule.ui.HaiyuApp
 
 class MainActivity : ComponentActivity() {
 
-    private var pendingAfterNotificationPermission: (() -> Unit)? = null
+    private var pendingNotificationPermissionResult: ((Boolean) -> Unit)? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             ClassReminderScheduler.rescheduleNextReminder(this)
-            if (granted) {
-                pendingAfterNotificationPermission?.invoke()
-                pendingAfterNotificationPermission = null
-            } else if (pendingAfterNotificationPermission != null) {
-                pendingAfterNotificationPermission = null
-                Toast.makeText(this, "未授予通知权限，无法发送测试通知", Toast.LENGTH_SHORT).show()
-            }
+            val callback = pendingNotificationPermissionResult
+            pendingNotificationPermissionResult = null
+            callback?.invoke(granted)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,8 +33,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             HaiyuApp(
-                onRequestNotificationPermission = { afterGranted ->
-                    requestNotificationPermissionIfNeeded(afterGranted)
+                onRequestNotificationPermission = { onResult ->
+                    requestNotificationPermissionIfNeeded(onResult)
                 },
                 onSystemBarThemeChanged = { isDark ->
                     enableEdgeToEdge(
@@ -59,20 +54,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestNotificationPermissionIfNeeded(afterGranted: (() -> Unit)? = null) {
+    private fun requestNotificationPermissionIfNeeded(onResult: (Boolean) -> Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                afterGranted?.invoke()
+                onResult(true)
             } else {
-                pendingAfterNotificationPermission = afterGranted
+                pendingNotificationPermissionResult = onResult
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
-            afterGranted?.invoke()
+            onResult(true)
         }
     }
 }

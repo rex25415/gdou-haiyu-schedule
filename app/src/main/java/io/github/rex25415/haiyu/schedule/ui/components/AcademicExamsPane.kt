@@ -309,36 +309,36 @@ internal fun AcademicExamsPane(
                             if (!isPast) {
                                 IconButton(
                                     onClick = { onToggleExamPin(exam.id) },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.PushPin,
                                         contentDescription = if (exam.isPinned) "取消置顶" else "置顶到小组件首行",
                                         tint = if (exam.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
                             IconButton(
                                 onClick = { onEditExam(exam) },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.Edit,
                                     contentDescription = "编辑",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             IconButton(
                                 onClick = { onDeleteExam(exam.id) },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.DeleteOutline,
                                     contentDescription = "删除",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
