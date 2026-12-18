@@ -1,0 +1,86 @@
+package io.github.rex25415.haiyu.schedule.data
+
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.BackupContentSummary
+import io.github.rex25415.haiyu.schedule.model.backupContentSummary
+import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/**
+ * 破坏性批量操作（加载示例、清空、导入分享码、恢复备份）前的自动本地快照。
+ * 只保留最近一份，用于“撤销上一次批量覆盖”；不是全量备份的替代品。
+ */
+@Serializable
+internal data class SafetySnapshotEnvelope(
+    val savedAtMs: Long = 0L,
+    val reason: String = "",
+    val snapshot: AppDataSnapshot = AppDataSnapshot()
+)
+
+data class SafetySnapshotInfo(
+    val savedAtMs: Long,
+    val reason: String,
+    val summary: BackupContentSummary
+) {
+    val summaryText: String get() = summary.summaryText()
+}
+
+internal fun SafetySnapshotEnvelope.toInfo(): SafetySnapshotInfo =
+    SafetySnapshotInfo(
+        savedAtMs = savedAtMs,
+        reason = reason,
+        summary = snapshot.backupContentSummary()
+    )
+
+/**
+ * 简单可靠的本地单槽快照文件：
+ * - 先写 .tmp 再 rename，避免半截 JSON 被当成可恢复快照；
+ * - 文件损坏/不存在时返回 null，不影响正常启动；
+ * - 读-改-删都在单例仓库内同步调用（批量操作本来频率极低）。
+ */
+internal class SafetySnapshotStore(
+    private val file: File,
+    private val json: Json
+) {
+    private fun tmpFile(): File = File(file.parentFile, "${file.name}.tmp")
+
+    fun readEnvelope(): SafetySnapshotEnvelope? {
+        return try {
+            if (!file.exists() || file.length() <= 0L) return null
+            val decoded = json.decodeFromString(SafetySnapshotEnvelope.serializer(), file.readText(Charsets.UTF_8))
+            // 没有可识别内容的空壳快照视为无效，避免 UI 给出无意义的撤销入口
+            if (decoded.savedAtMs <= 0L || !decoded.snapshot.hasRecoverableBackupContent()) {
+                return null
+            }
+            decoded
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun readInfo(): SafetySnapshotInfo? = readEnvelope()?.toInfo()
+
+    fun save(snapshot: AppDataSnapshot, reason: String, nowMs: Long = System.currentTimeMillis()): SafetySnapshotInfo? {
+        if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
+        val envelope = SafetySnapshotEnvelope(savedAtMs = nowMs, reason = reason, snapshot = snapshot)
+        val tmp = tmpFile()
+        return try {
+            tmp.writeText(json.encodeToString(SafetySnapshotEnvelope.serializer(), envelope), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+            envelope.toInfo()
+        } catch (_: Throwable) {
+            runCatching { tmp.delete() }
+            null
+        }
+    }
+
+    fun clear() {
+        runCatching { file.delete() }
+        runCatching { tmpFile().delete() }
+    }
+}
