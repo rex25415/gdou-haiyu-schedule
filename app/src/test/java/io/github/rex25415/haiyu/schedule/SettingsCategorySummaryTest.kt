@@ -114,8 +114,13 @@ class SettingsCategorySummaryTest {
     fun scheduleDisplaySummary_reflectsEveryToggleAndDensity() {
         val defaults = AppSettings()
         assertEquals(
-            "含其他周 · 标准舒适 · 含周末 · 显示考试",
+            "仅本周 · 标准舒适 · 含周末 · 显示考试",
             summary(SettingsCategory.SCHEDULE_DISPLAY, defaults)
+        )
+        val withOtherWeeks = defaults.copy(showNonCurrentWeekCourses = true)
+        assertEquals(
+            "含其他周 · 标准舒适 · 含周末 · 显示考试",
+            summary(SettingsCategory.SCHEDULE_DISPLAY, withOtherWeeks)
         )
 
         val compactOnlyThisWeek = defaults.copy(
@@ -140,8 +145,8 @@ class SettingsCategorySummaryTest {
 
         // 每个开关单独改动都应改变摘要
         assertNotEquals(
-            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults),
-            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults.copy(showNonCurrentWeekCourses = false))
+            summary(SettingsCategory.SCHEDULE_DISPLAY, withOtherWeeks),
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults)
         )
         assertNotEquals(
             summary(SettingsCategory.SCHEDULE_DISPLAY, defaults),
