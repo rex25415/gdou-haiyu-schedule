@@ -5,12 +5,16 @@ import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.ui.components.GRADES_PRIVACY_HIDE_LABEL
 import io.github.rex25415.haiyu.schedule.ui.components.GRADES_PRIVACY_ONCE_TEXT
 import io.github.rex25415.haiyu.schedule.ui.components.GpaCalcMode
+import io.github.rex25415.haiyu.schedule.ui.components.GradeNatureFilter
 import io.github.rex25415.haiyu.schedule.ui.components.SupersededGradeInfo
 import io.github.rex25415.haiyu.schedule.ui.components.compactGradeDedupHint
+import io.github.rex25415.haiyu.schedule.ui.components.computeGradeMetrics
 import io.github.rex25415.haiyu.schedule.ui.components.deduplicateEffectiveGrades
 import io.github.rex25415.haiyu.schedule.ui.components.examPastFoldActionLabel
 import io.github.rex25415.haiyu.schedule.ui.components.examPastFoldSubtitle
 import io.github.rex25415.haiyu.schedule.ui.components.examPastFoldTitle
+import io.github.rex25415.haiyu.schedule.ui.components.filterAcademicGrades
+import io.github.rex25415.haiyu.schedule.ui.components.gpaDedupScopeLabel
 import io.github.rex25415.haiyu.schedule.ui.components.gpaDedupDetailLines
 import io.github.rex25415.haiyu.schedule.ui.components.gpaDedupStripText
 import io.github.rex25415.haiyu.schedule.ui.components.gpaDedupSummaryText
@@ -30,6 +34,7 @@ import java.time.LocalDateTime
  * - 成绩卡短去重标签保留关键提示，完整原文在详情弹窗仍可达；
  * - 成绩卡 meta / 分项 / 备注的紧凑展示不丢字段；
  * - GPA 去重说明三种口径原文不变、单行摘要与详情弹窗文案正确；
+ * - GPA 去重统计与 Hero 使用同一「学期 + 性质 + 搜索」范围（L-2 回归）；
  * - 考试分区（待考 / 已结束折叠）沿用原「已结束」判定，折叠行文案与无障碍操作标签正确；
  * - 隐私条关键文案常量不变。
  */
@@ -137,38 +142,60 @@ class AcademicListDisplayLogicTest {
     }
 
     @Test
-    fun gpaDedupStripText_showsOriginalSummaryOnlyForAllTermsWithDuplicates() {
+    fun gpaDedupStripText_showsOriginalSummaryOnlyWhenScopeHasDuplicates() {
         val dedup = deduplicateEffectiveGrades(dedupSample())
         assertEquals(
             gpaDedupSummaryText(GpaCalcMode.EFFECTIVE_BEST, dedup),
-            gpaDedupStripText(GpaCalcMode.EFFECTIVE_BEST, dedup, "全部学期")
+            gpaDedupStripText(GpaCalcMode.EFFECTIVE_BEST, dedup)
         )
-        // 按学期筛选时不再把「全部学期」去重说明铺在单行摘要条里，改为口径摘要 + 可点详情。
+        // 当前范围（如按学期 / 搜索「补考」）只剩一条记录时没有重复可合并 → 显示口径摘要 + 可点详情。
+        val singleScoped = deduplicateEffectiveGrades(listOf(dedupSample().last()))
+        assertEquals(0, singleScoped.duplicateCourseCount)
         assertEquals(
             "口径 · 有效去重 · 去重与统计说明",
-            gpaDedupStripText(GpaCalcMode.EFFECTIVE_BEST, dedup, "2025-2026 第一学期")
+            gpaDedupStripText(GpaCalcMode.EFFECTIVE_BEST, singleScoped)
         )
         // 没有重复记录时，条上仍保留可发现的口径摘要入口。
         val noDup = deduplicateEffectiveGrades(listOf(grade(id = "only")))
         assertEquals(0, noDup.duplicateCourseCount)
         assertEquals(
             "口径 · 原始全计 · 去重与统计说明",
-            gpaDedupStripText(GpaCalcMode.RAW_ALL, noDup, "全部学期")
+            gpaDedupStripText(GpaCalcMode.RAW_ALL, noDup)
         )
     }
 
     @Test
-    fun gpaDedupDetailLines_alwaysReachableAndCarryModeHintAndSummary() {
+    fun gpaScopeLabel_describesTermNatureAndSearchCombinations() {
+        assertEquals("全部学期", gpaDedupScopeLabel("全部学期", GradeNatureFilter.ALL, ""))
+        assertEquals(
+            "全部学期 · 性质「≥90满绩」",
+            gpaDedupScopeLabel("全部学期", GradeNatureFilter.HIGH_SCORE, "   ")
+        )
+        assertEquals(
+            "2025-2026 第一学期 · 搜索「高数」",
+            gpaDedupScopeLabel("2025-2026 第一学期", GradeNatureFilter.ALL, " 高数 ")
+        )
+        assertEquals(
+            "全部学期 · 性质「挂科/补重」 · 搜索「补考」",
+            gpaDedupScopeLabel("全部学期", GradeNatureFilter.RETAKE_OR_FAILED, "补考")
+        )
+    }
+
+    @Test
+    fun gpaDedupDetailLines_alwaysReachableAndCarryScopeTitleModeHintSummary() {
         val dedup = deduplicateEffectiveGrades(dedupSample())
 
         val effectiveAll = gpaDedupDetailLines(GpaCalcMode.EFFECTIVE_BEST, dedup, "全部学期")
+        assertEquals("当前统计范围：全部学期", effectiveAll.first())
         assertTrue(effectiveAll.contains(GpaCalcMode.EFFECTIVE_BEST.shortHint))
         assertTrue(effectiveAll.any { it.contains("已自动合并 1 门补考/重修重复记录") })
         assertTrue(effectiveAll.any { it.contains("已获 3.0 学分") })
-        assertFalse(effectiveAll.any { it.startsWith("当前按「") })
+        assertTrue(effectiveAll.last().contains("同一统计范围"))
+        assertFalse(effectiveAll.any { it.contains("以下为全部学期") })
 
-        val passedTerm = gpaDedupDetailLines(GpaCalcMode.PASSED_ONLY, dedup, "2025-2026 第一学期")
-        assertTrue(passedTerm.first().startsWith("当前按「2025-2026 第一学期」筛选统计"))
+        val filteredScope = "全部学期 · 性质「≥90满绩」 · 搜索「高数」"
+        val passedTerm = gpaDedupDetailLines(GpaCalcMode.PASSED_ONLY, dedup, filteredScope)
+        assertEquals("当前统计范围：$filteredScope", passedTerm.first())
         assertTrue(passedTerm.contains(GpaCalcMode.PASSED_ONLY.shortHint))
         assertTrue(passedTerm.any { it.contains("已通过 1 门") })
 
@@ -178,9 +205,109 @@ class AcademicListDisplayLogicTest {
 
         val noDup = deduplicateEffectiveGrades(listOf(grade(id = "only")))
         val effectiveNoDup = gpaDedupDetailLines(GpaCalcMode.EFFECTIVE_BEST, noDup, "全部学期")
-        assertTrue(effectiveNoDup.any { it.contains("当前没有补考/重修重复记录") })
+        assertTrue(effectiveNoDup.any { it.contains("当前统计范围内没有补考/重修重复记录") })
         val rawNoDup = gpaDedupDetailLines(GpaCalcMode.RAW_ALL, noDup, "全部学期")
         assertTrue(rawNoDup.any { it.contains("原始记录与有效记录一致") })
+    }
+
+    @Test
+    fun gpaDedup_followsCurrentFilterAndSearchScopeLikeHeroMetrics() {
+        val all = listOf(
+            grade(id = "retakeOld", name = "同一门课", score = "45", gradePoint = 0.0, credit = 3.0, examNature = "正常考试"),
+            grade(id = "retakeNew", name = "同一门课", score = "95", gradePoint = 4.5, credit = 3.0, examNature = "补考"),
+            grade(id = "other", name = "另一门课", score = "92", gradePoint = 4.2, credit = 1.0, examNature = "正常考试")
+        )
+
+        // 1) 默认全部学期 / 全部性质 / 空搜索：范围去重等价于全量去重，且与 Hero 的门数 / 学分 / 修读学分对上。
+        val allFiltered = filterAcademicGrades(all, "全部学期", GradeNatureFilter.ALL, "")
+        val allMetrics = computeGradeMetrics(allFiltered, GpaCalcMode.EFFECTIVE_BEST)
+        val allScoped = deduplicateEffectiveGrades(allFiltered)
+        assertEquals(1, allScoped.duplicateCourseCount)
+        assertEquals(allMetrics.courseCount, allScoped.effectiveGrades.size)
+        assertEquals(allMetrics.earnedCredits, allScoped.earnedCredits, 0.0001)
+        assertEquals(allMetrics.totalCredits, allScoped.attemptedDistinctCredits, 0.0001)
+
+        // 2) ≥90满绩：旧的低分重复记录被筛掉，当前范围里没有重复；摘要与弹窗必须是范围口径，而不是「合并 1 门」。
+        val highFiltered = filterAcademicGrades(all, "全部学期", GradeNatureFilter.HIGH_SCORE, "")
+        val highMetrics = computeGradeMetrics(highFiltered, GpaCalcMode.EFFECTIVE_BEST)
+        val highScoped = deduplicateEffectiveGrades(highFiltered)
+        assertEquals(listOf("retakeNew", "other"), highFiltered.map { it.id })
+        assertEquals(0, highScoped.duplicateCourseCount)
+        assertEquals(highMetrics.courseCount, highScoped.effectiveGrades.size)
+        assertEquals(highMetrics.earnedCredits, highScoped.earnedCredits, 0.0001)
+        assertEquals(2, highMetrics.courseCount)
+        assertEquals(
+            "口径 · 有效去重 · 去重与统计说明",
+            gpaDedupStripText(GpaCalcMode.EFFECTIVE_BEST, highScoped)
+        )
+        val highLines = gpaDedupDetailLines(
+            GpaCalcMode.EFFECTIVE_BEST,
+            highScoped,
+            gpaDedupScopeLabel("全部学期", GradeNatureFilter.HIGH_SCORE, "")
+        )
+        assertEquals("当前统计范围：全部学期 · 性质「≥90满绩」", highLines.first())
+        assertTrue(highLines.any { it.contains("当前统计范围内没有补考/重修重复记录") })
+        assertTrue(highLines.any { it.contains("有效计入 2 门") })
+        assertTrue(highLines.any { it.contains("已获 4.0 学分 / 修读 4.0 学分") })
+        assertFalse(highLines.any { it.contains("已自动合并 1 门") })
+
+        // 3) 挂科/补重：两条记录都在当前范围内 → 范围内合并 1 门、有效 1 门，与 Hero 的学分 / 门数一致。
+        val failFiltered = filterAcademicGrades(all, "全部学期", GradeNatureFilter.RETAKE_OR_FAILED, "")
+        val failMetrics = computeGradeMetrics(failFiltered, GpaCalcMode.EFFECTIVE_BEST)
+        val failScoped = deduplicateEffectiveGrades(failFiltered)
+        assertEquals(listOf("retakeOld", "retakeNew"), failFiltered.map { it.id })
+        assertEquals(1, failScoped.duplicateCourseCount)
+        assertEquals(failMetrics.courseCount, failScoped.effectiveGrades.size)
+        assertEquals(failMetrics.earnedCredits, failScoped.earnedCredits, 0.0001)
+        assertEquals(failMetrics.totalCredits, failScoped.attemptedDistinctCredits, 0.0001)
+        assertEquals(
+            gpaDedupSummaryText(GpaCalcMode.EFFECTIVE_BEST, failScoped),
+            gpaDedupStripText(GpaCalcMode.EFFECTIVE_BEST, failScoped)
+        )
+        val failLines = gpaDedupDetailLines(
+            GpaCalcMode.EFFECTIVE_BEST,
+            failScoped,
+            gpaDedupScopeLabel("全部学期", GradeNatureFilter.RETAKE_OR_FAILED, "")
+        )
+        assertTrue(failLines.first().contains("性质「挂科/补重」"))
+        assertTrue(failLines.any { it.contains("有效计入 1 门") })
+        assertTrue(failLines.any { it.contains("已获 3.0 学分 / 修读 3.0 学分") })
+        assertFalse(failLines.any { it.contains("以下为全部学期") })
+
+        // 4) 搜索只命中补考记录：范围内无重复，Hero 也是 1 门 / 3.0 学分 → 摘要与弹窗数字与 Hero 一致。
+        val searchFiltered = filterAcademicGrades(all, "全部学期", GradeNatureFilter.ALL, "补考")
+        val searchMetrics = computeGradeMetrics(searchFiltered, GpaCalcMode.EFFECTIVE_BEST)
+        val searchScoped = deduplicateEffectiveGrades(searchFiltered)
+        assertEquals(listOf("retakeNew"), searchFiltered.map { it.id })
+        assertEquals(0, searchScoped.duplicateCourseCount)
+        assertEquals(searchMetrics.courseCount, searchScoped.effectiveGrades.size)
+        assertEquals(searchMetrics.earnedCredits, searchScoped.earnedCredits, 0.0001)
+        assertEquals(
+            "口径 · 有效去重 · 去重与统计说明",
+            gpaDedupStripText(GpaCalcMode.EFFECTIVE_BEST, searchScoped)
+        )
+        val searchLines = gpaDedupDetailLines(
+            GpaCalcMode.EFFECTIVE_BEST,
+            searchScoped,
+            gpaDedupScopeLabel("全部学期", GradeNatureFilter.ALL, "补考")
+        )
+        assertEquals("当前统计范围：全部学期 · 搜索「补考」", searchLines.first())
+        assertTrue(searchLines.any { it.contains("有效计入 1 门") })
+        assertTrue(searchLines.any { it.contains("已获 3.0 学分 / 修读 3.0 学分") })
+        assertFalse(searchLines.any { it.contains("已自动合并 1 门") })
+
+        // 5) 按学期筛选 + 同名重复均在该学期：范围内去重仍生效，弹窗说明当前学期而非「全部学期概览」。
+        val term = "2025-2026 第一学期"
+        val termFiltered = filterAcademicGrades(all, term, GradeNatureFilter.ALL, "")
+        val termScoped = deduplicateEffectiveGrades(termFiltered)
+        assertEquals(1, termScoped.duplicateCourseCount)
+        val termLines = gpaDedupDetailLines(
+            GpaCalcMode.EFFECTIVE_BEST,
+            termScoped,
+            gpaDedupScopeLabel(term, GradeNatureFilter.ALL, "")
+        )
+        assertEquals("当前统计范围：$term", termLines.first())
+        assertFalse(termLines.any { it.contains("以下为全部学期") })
     }
 
     // -----------------------------------------------------------------------

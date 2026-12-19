@@ -78,8 +78,26 @@ internal fun compactGradeDedupHint(info: SupersededGradeInfo): String = if (info
 // ---------------------------------------------------------------------------
 
 /**
+ * 当前「口径与去重详情」的统计范围描述：学期 / 性质筛选 / 搜索词 的组合。
+ * 传入的 dedup 必须由同一 `filtered` 结果计算，才能与主卡 Hero 的 GPA、学分、门数一致。
+ */
+internal fun gpaDedupScopeLabel(
+    selectedTerm: String,
+    natureFilter: GradeNatureFilter,
+    searchQuery: String
+): String {
+    val parts = ArrayList<String>(3)
+    parts += if (selectedTerm == "全部学期") "全部学期" else selectedTerm
+    if (natureFilter != GradeNatureFilter.ALL) parts += "性质「${natureFilter.label}」"
+    val query = searchQuery.trim()
+    if (query.isNotEmpty()) parts += "搜索「$query」"
+    return parts.joinToString(" · ")
+}
+
+/**
  * 原 GPA 主卡底部去重说明的完整文案（按口径区分）。未做去重时不直接铺在主卡上，
  * 但弹窗里仍可通过 [gpaDedupDetailLines] 查看口径解释。
+ * 传入的 [dedup] 应与主卡使用同一统计范围（当前过滤 + 搜索后的成绩），数字才能与 Hero 对上。
  */
 internal fun gpaDedupSummaryText(calcMode: GpaCalcMode, dedup: DeduplicatedGradesResult): String = when (calcMode) {
     GpaCalcMode.EFFECTIVE_BEST ->
@@ -92,16 +110,15 @@ internal fun gpaDedupSummaryText(calcMode: GpaCalcMode, dedup: DeduplicatedGrade
 
 /**
  * GPA 主卡单行摘要条的文案：
- * - 存在重复记录且为全部学期时，保持原去重说明的完整措辞（主卡单行省略，点按看全文）；
- * - 其余情况给出口径摘要，同样可点开「口径与去重详情」。
+ * - 当前筛选 / 搜索范围内存在重复记录时，保持原去重说明的完整措辞（主卡单行省略，点按看全文）；
+ * - 范围内没有重复记录时给出口径摘要，同样可点开「口径与去重详情」。
+ * 传入的 [dedup] 必须由当前过滤 + 搜索后的成绩计算，不能传全量成绩的去重结果。
  */
 internal fun gpaDedupStripText(
     calcMode: GpaCalcMode,
-    dedup: DeduplicatedGradesResult,
-    selectedTerm: String
+    dedup: DeduplicatedGradesResult
 ): String {
-    val showOriginalSummary = dedup.duplicateCourseCount > 0 && selectedTerm == "全部学期"
-    return if (showOriginalSummary) {
+    return if (dedup.duplicateCourseCount > 0) {
         gpaDedupSummaryText(calcMode, dedup)
     } else {
         "口径 · ${calcMode.label} · 去重与统计说明"
@@ -109,24 +126,23 @@ internal fun gpaDedupStripText(
 }
 
 /**
- * 「口径与去重详情」弹窗正文：口径提示 + 去重/学分统计完整说明。
+ * 「口径与去重详情」弹窗正文：当前统计范围 + 口径提示 + 去重/学分统计完整说明。
+ * 传入的 [dedup] 必须由当前过滤 + 搜索后的成绩计算，弹窗数字才与 Hero 的 GPA、学分、门数同口径。
  */
 internal fun gpaDedupDetailLines(
     calcMode: GpaCalcMode,
     dedup: DeduplicatedGradesResult,
-    selectedTerm: String
+    scopeLabel: String
 ): List<String> {
     val lines = ArrayList<String>()
-    if (selectedTerm != "全部学期") {
-        lines += "当前按「$selectedTerm」筛选统计；以下为全部学期的口径与去重概览。"
-    }
+    lines += "当前统计范围：$scopeLabel"
     lines += calcMode.shortHint
     when (calcMode) {
         GpaCalcMode.EFFECTIVE_BEST -> {
             lines += if (dedup.duplicateCourseCount > 0) {
                 gpaDedupSummaryText(calcMode, dedup)
             } else {
-                "当前没有补考/重修重复记录，全部有效课程直接计入。"
+                "当前统计范围内没有补考/重修重复记录，全部有效课程直接计入。"
             }
             lines += "有效计入 ${dedup.effectiveGrades.size} 门 · 已获 ${formatScoreDecimal(dedup.earnedCredits, 1)} 学分 / 修读 ${formatScoreDecimal(dedup.attemptedDistinctCredits, 1)} 学分。"
         }
@@ -140,10 +156,11 @@ internal fun gpaDedupDetailLines(
             lines += if (dedup.duplicateCourseCount > 0) {
                 "提示：原始全计包含 ${dedup.duplicateCourseCount} 门初修与补考重复记录（多计 ${formatScoreDecimal(dedup.duplicateCreditsRemoved)} 学分）。"
             } else {
-                "当前没有补考/重修重复记录，原始记录与有效记录一致。"
+                "当前统计范围内没有补考/重修重复记录，原始记录与有效记录一致。"
             }
         }
     }
+    lines += "以上数字与主卡 GPA、学分、门数使用同一统计范围。"
     return lines
 }
 

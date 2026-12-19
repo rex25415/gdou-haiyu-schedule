@@ -217,11 +217,17 @@ internal fun AcademicGradesPane(
     var selectedGradeDetail by remember { mutableStateOf<GradeItem?>(null) }
     var showEditTargetsDialog by remember { mutableStateOf(false) }
 
-    val globalDedup = remember(grades) { deduplicateEffectiveGrades(grades) }
     val retakeOrFailedCount = remember(grades) { grades.count { isRetakeOrFailedGrade(it) } }
 
     val filtered = remember(grades, selectedTerm, selectedNatureFilter, searchQuery) {
         filterAcademicGrades(grades, selectedTerm, selectedNatureFilter, searchQuery)
+    }
+    // 去重统计与主卡 Hero（computeGradeMetrics(filtered, …)）使用同一数据范围：当前学期 + 性质 + 搜索后的成绩。
+    // 这样摘要条 /「口径与去重详情」弹窗里的合并门数、有效门数、已获/修读学分与 Hero 的 GPA、学分、门数一致。
+    // 默认（全部学期 / 全部性质 / 空搜索）时 filtered == grades，与原全量结果完全等价。
+    val filteredDedup = remember(filtered) { deduplicateEffectiveGrades(filtered) }
+    val dedupScopeLabel = remember(selectedTerm, selectedNatureFilter, searchQuery) {
+        gpaDedupScopeLabel(selectedTerm, selectedNatureFilter, searchQuery)
     }
 
     val groupedByTerm = remember(filtered) {
@@ -265,7 +271,7 @@ internal fun AcademicGradesPane(
                 GpaCalcMode.PASSED_ONLY -> String.format(Locale.US, "%.1f", metrics.earnedCredits)
                 GpaCalcMode.RAW_ALL -> String.format(Locale.US, "%.1f", metrics.totalCredits)
             }
-            val dedupStripText = gpaDedupStripText(calcMode, globalDedup, selectedTerm)
+            val dedupStripText = gpaDedupStripText(calcMode, filteredDedup)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -813,10 +819,10 @@ internal fun AcademicGradesPane(
         groupedByTerm.forEach { (termKey, termGrades) ->
             val isCollapsed = termKey in collapsedTerms
             item(key = "header_$termKey") {
-                val termStat = remember(termGrades, calcMode, globalDedup) {
+                val termStat = remember(termGrades, calcMode, filteredDedup) {
                     val activeGrades = when (calcMode) {
-                        GpaCalcMode.EFFECTIVE_BEST -> termGrades.filter { it.id !in globalDedup.supersededByMap }
-                        GpaCalcMode.PASSED_ONLY -> termGrades.filter { it.id !in globalDedup.supersededByMap && isGradePassed(it) }
+                        GpaCalcMode.EFFECTIVE_BEST -> termGrades.filter { it.id !in filteredDedup.supersededByMap }
+                        GpaCalcMode.PASSED_ONLY -> termGrades.filter { it.id !in filteredDedup.supersededByMap && isGradePassed(it) }
                         GpaCalcMode.RAW_ALL -> termGrades
                     }
                     val skippedDuplicates = termGrades.size - activeGrades.size
@@ -895,7 +901,7 @@ internal fun AcademicGradesPane(
             if (!isCollapsed) {
                 items(termGrades, key = { it.id }) { grade ->
                     val numeric = parseScoreNumeric(grade.score)
-                    val supersededInfo = globalDedup.supersededByMap[grade.id]
+                    val supersededInfo = filteredDedup.supersededByMap[grade.id]
                     val scoreColor = when {
                         numeric == null -> MaterialTheme.colorScheme.primary
                         numeric >= 90 -> if (isDark) Color(0xFF4ADE80) else Color(0xFF0E8A5F)
@@ -1135,7 +1141,7 @@ internal fun AcademicGradesPane(
                         Text("任课教师：${g.teacher}", style = MaterialTheme.typography.bodySmall)
                     }
                     // 原卡片上的去重长说明搬到详情弹窗，保证完整原文仍可达；与卡片口径一致（原始全计不显示去重提示）。
-                    val detailSuperseded = globalDedup.supersededByMap[g.id]
+                    val detailSuperseded = filteredDedup.supersededByMap[g.id]
                     if (detailSuperseded != null && calcMode != GpaCalcMode.RAW_ALL) {
                         Surface(
                             color = if (detailSuperseded.isBestPassed) MaterialTheme.colorScheme.primaryContainer
@@ -1198,7 +1204,7 @@ internal fun AcademicGradesPane(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    gpaDedupDetailLines(calcMode, globalDedup, selectedTerm).forEach { line ->
+                    gpaDedupDetailLines(calcMode, filteredDedup, dedupScopeLabel).forEach { line ->
                         Text(
                             text = line,
                             style = MaterialTheme.typography.bodySmall,

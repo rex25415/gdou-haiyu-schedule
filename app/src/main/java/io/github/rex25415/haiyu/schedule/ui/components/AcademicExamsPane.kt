@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,7 +145,8 @@ internal fun AcademicExamsPane(
     val sectionPlan = remember(sortedExams, now) { planExamSections(sortedExams, now) }
     val pastCount = sectionPlan.past.size
     val upcomingExams = sectionPlan.upcoming
-    var pastExpanded by remember { mutableStateOf(false) }
+    // 展开「已结束 N 场」后旋屏 / 进程重建时保持展开状态（默认仍是折叠）；仅保存 Boolean，无需额外 key。
+    var pastExpanded by rememberSaveable { mutableStateOf(false) }
     val nearestDaysLeft = remember(upcomingExams, today) {
         upcomingExams.mapNotNull { it.startDateTime?.toLocalDate() }
             .minOrNull()
