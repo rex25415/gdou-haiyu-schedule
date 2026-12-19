@@ -4,6 +4,7 @@
  "downloadUrl": "https://rex25415.github.io/gdou-haiyu-schedule/",
  "repoUrl": "https://github.com/rex25415/gdou-haiyu-schedule",
  "highlights": [
+  "v3.9.0 已正式发布（2026-12-20）：GitHub Release https://github.com/rex25415/gdou-haiyu-schedule/releases/tag/v3.9.0 ，官网 https://rex25415.github.io/gdou-haiyu-schedule/ 已切换；资产 HaiyuSchedule-GDOU-v3.9.0.apk 2,476,337 bytes，SHA-256 fa3cf18336d80b094767a66f8207f35808b6b18b286990ac065776975f3e01e0。发布 run 50512147003，tag v3.9.0 / origin/main fb87106",
   "v3.9.0 Coastal Editorial 海岸编辑：设计系统级前端重构。暖燕麦纸/松墨绿/海玻璃青/黄铜/陶土，宋体大标题与数字，纸+发丝线卡片、TideMark 潮汐线；六套浅/暗主题与 12 套低饱和课程色重写，底栏线性轮廓图标+主色短下划线",
   "首页刊头与宋体大周号、纸面工具条/安静预告条、周网格 serif 日期/节次/书签课块、周选择 serif 索引弹窗、1.3× 默认「日课 · DAILY」日签时间线、欢迎页 editorial cover、百宝箱 contents 面板；保留默认仅本周、范围胶囊与旧 v3→v4 迁移",
   "设置 serif 编号 01–05 目录一屏全见；学业深松绿 GPA 封面与纸页成绩账本、学期/口径下拉同排；考试 serif 倒计时、1.0× 五场待考完整；DDL「学业手账」纸面快记/编辑与纸页列表；教务纸面账本/真实 CHECKING、空教室 serif 大计数/紧凑筛选 Sheet",
