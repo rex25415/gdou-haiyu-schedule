@@ -19,8 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -60,6 +63,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -83,14 +90,18 @@ import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.model.postponeTaskOneDay
 import io.github.rex25415.haiyu.schedule.model.taskPriorityLabel
 import io.github.rex25415.haiyu.schedule.model.taskReminderSummary
-import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.gradesTabTitle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialPageTitleBlock
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AcademicScreen(
     snapshot: AppDataSnapshot,
@@ -205,76 +216,89 @@ fun AcademicScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
         ) {
-            // Top Header with 3-Segment Switch
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp
+            // Coastal Editorial masthead：serif 刊头「学业中心」+ 纸面/细线三段章节 tab。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = HaiyuEditorial.PageHorizontal)
+                    .padding(top = HaiyuEditorial.PageTop + 6.dp, bottom = 2.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    EditorialPageTitleBlock(
+                        overline = "海屿空间 · 学业",
+                        title = "学业中心",
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     ) {
-                        Text(
-                            text = "学业中心",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = {
-                                    when (tabIndex) {
-                                        0 -> {
-                                            editingTask = null
-                                            showAddTaskDialog = true
-                                        }
-                                        1 -> showAddGradeDialog = true
-                                        else -> {
-                                            editingExam = null
-                                            showAddExamDialog = true
-                                        }
+                        TextButton(
+                            onClick = {
+                                when (tabIndex) {
+                                    0 -> {
+                                        editingTask = null
+                                        showAddTaskDialog = true
+                                    }
+                                    1 -> showAddGradeDialog = true
+                                    else -> {
+                                        editingExam = null
+                                        showAddExamDialog = true
                                     }
                                 }
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text(
-                                    when (tabIndex) {
-                                        0 -> "记 DDL"
-                                        1 -> "模拟算分"
-                                        else -> "加倒计时"
-                                    }
-                                )
-                            }
-                            TextButton(onClick = onJumpToSync) {
-                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("同步")
-                            }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                when (tabIndex) {
+                                    0 -> "记 DDL"
+                                    1 -> "模拟算分"
+                                    else -> "加倒计时"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        TextButton(
+                            onClick = onJumpToSync,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("同步", fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HaiyuSoftSegmentedTabRow(
-                        options = listOf(
-                            if (pendingTaskCount > 0) "作业($pendingTaskCount)" else "作业 DDL",
-                            gradesTabTitle(
-                                privacyShieldEnabled = privacyShieldEnabled,
-                                gradesRevealed = gradesRevealedForVisit,
-                                gradeCount = snapshot.grades.size
-                            ),
-                            "考试(${snapshot.exams.size})"
-                        ),
-                        selectedIndex = tabIndex,
-                        onSelect = { idx ->
-                            tabIndex = idx
-                            onSubTabChanged(idx)
-                        }
-                    )
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                AcademicChapterTabRow(
+                    options = listOf(
+                        if (pendingTaskCount > 0) "作业($pendingTaskCount)" else "作业 DDL",
+                        gradesTabTitle(
+                            privacyShieldEnabled = privacyShieldEnabled,
+                            gradesRevealed = gradesRevealedForVisit,
+                            gradeCount = snapshot.grades.size
+                        ),
+                        "考试(${snapshot.exams.size})"
+                    ),
+                    selectedIndex = tabIndex,
+                    onSelect = { idx ->
+                        tabIndex = idx
+                        onSubTabChanged(idx)
+                    }
+                )
+                EditorialHairline(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                )
             }
 
             when (tabIndex) {
@@ -452,6 +476,64 @@ fun AcademicScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun AcademicChapterTabRow(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val selectedContainer = if (darkSurface) colorScheme.primaryContainer else colorScheme.primary
+    val selectedContent = if (darkSurface) colorScheme.onPrimaryContainer else colorScheme.onPrimary
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Surface(
+                color = if (selected) selectedContainer else Color.Transparent,
+                contentColor = if (selected) selectedContent else colorScheme.onSurfaceVariant,
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+                    .selectable(
+                        selected = selected,
+                        role = Role.Tab,
+                        onClick = { onSelect(idx) }
+                    )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) selectedContent else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun TasksContent(
     tasks: List<TodoTaskItem>,
     now: LocalDateTime,
@@ -473,34 +555,51 @@ private fun TasksContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AssignmentTurnedIn,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                    modifier = Modifier.size(56.dp)
+                HaiyuTideMark(
+                    modifier = Modifier.width(76.dp).height(26.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    alpha = 0.6f,
+                    strokeWidth = 1.3.dp
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.AssignmentTurnedIn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = "暂无待办作业与实验 DDL",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "随时记下实验报告、课后作业或 PPT 汇报截止时间，也可以直接在课表点任意课程一键添加；临近截止前会在课表顶部贴心提醒你。",
                     style = MaterialTheme.typography.bodySmall,
+                    lineHeight = 19.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(max = 340.dp)
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 Button(
                     onClick = onAddClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -530,13 +629,15 @@ private fun TasksContent(
     }.joinToString(" · ")
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 84.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -554,7 +655,7 @@ private fun TasksContent(
                     TextButton(
                         onClick = onClearCompleted,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.heightIn(min = 40.dp)
+                        modifier = Modifier.heightIn(min = 44.dp)
                     ) {
                         Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -565,7 +666,12 @@ private fun TasksContent(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+            ) {
                 OutlinedTextField(
                     value = taskQuery,
                     onValueChange = { taskQuery = it },
@@ -573,6 +679,7 @@ private fun TasksContent(
                     placeholder = { Text("标题 / 课程 / 备注") },
                     supportingText = { Text("支持标题、课程、备注；多个关键词用空格分隔") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     trailingIcon = if (taskQuery.isNotEmpty()) {
                         {
                             IconButton(onClick = { taskQuery = "" }) {
@@ -587,8 +694,11 @@ private fun TasksContent(
                     modifier = Modifier.fillMaxWidth()
                 )
                 // 筛选 chips 可自动换行：小屏 / 放大字号下不会再被右边缘裁切。
+                // 纸感标签：未选中是暖纸底 + 细线，选中为深松绿 + onPrimary（暗色自动走主题角色）。
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -607,6 +717,8 @@ private fun TasksContent(
                                 }
                             } else null,
                             colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                                 selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
@@ -635,14 +747,19 @@ private fun TasksContent(
                         .padding(horizontal = 20.dp, vertical = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SearchOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                        modifier = Modifier.size(40.dp)
+                    HaiyuTideMark(
+                        modifier = Modifier.width(56.dp).height(19.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        alpha = 0.5f,
+                        strokeWidth = 1.2.dp
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("没有符合条件的任务", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "没有符合条件的任务",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (hasActiveTaskFilter) {
@@ -667,202 +784,227 @@ private fun TasksContent(
                 }
             }
         } else {
-            items(filteredTasks, key = { it.id }) { task ->
-            val dueDateObj = remember(task.dueDate) { parseTaskDueDate(task.dueDate) }
-            val daysLeft = remember(dueDateObj, today) {
-                dueDateObj?.let { ChronoUnit.DAYS.between(today, it) }
-            }
-            val overdue = isTaskOverdue(task, now)
-            val priority = normalizeTaskPriority(task.priority)
-            val (badgeText, badgeBg, badgeFg) = when {
-                task.isDone -> Triple("已完成", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
-                daysLeft == null -> Triple("无期限", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
-                overdue && daysLeft < 0L -> Triple("逾期${-daysLeft}天", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                overdue -> Triple("已逾期", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                daysLeft == 0L -> Triple("今天截止", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                daysLeft == 1L -> Triple("明天截止", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-                daysLeft <= 3L -> Triple("剩${daysLeft}天", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
-                else -> Triple("剩${daysLeft}天", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (task.isDone) MaterialTheme.colorScheme.surfaceContainerLow
-                    else MaterialTheme.colorScheme.surfaceContainerLowest
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (task.isDone) 0.72f else 1f)
-            ) {
-                Row(
+            itemsIndexed(filteredTasks, key = { _, task -> task.id }) { index, task ->
+                val dueDateObj = remember(task.dueDate) { parseTaskDueDate(task.dueDate) }
+                val daysLeft = remember(dueDateObj, today) {
+                    dueDateObj?.let { ChronoUnit.DAYS.between(today, it) }
+                }
+                val overdue = isTaskOverdue(task, now)
+                val priority = normalizeTaskPriority(task.priority)
+                val (badgeText, badgeBg, badgeFg) = when {
+                    task.isDone -> Triple("已完成", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
+                    daysLeft == null -> Triple("无期限", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
+                    overdue && daysLeft < 0L -> Triple("逾期${-daysLeft}天", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                    overdue -> Triple("已逾期", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                    daysLeft == 0L -> Triple("今天截止", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                    daysLeft == 1L -> Triple("明天截止", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                    daysLeft <= 3L -> Triple("剩${daysLeft}天", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                    else -> Triple("剩${daysLeft}天", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val isFirstRow = index == 0
+                val isLastRow = index == filteredTasks.lastIndex
+                // 暖纸账页：行与行之间只用 1dp 发丝线分隔，首尾圆角套成一块连续的「作业清单」纸面，
+                // 不再是一叠等重的圆角灰卡。
+                Surface(
+                    color = if (task.isDone) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = RoundedCornerShape(
+                        topStart = if (isFirstRow) 16.dp else 0.dp,
+                        topEnd = if (isFirstRow) 16.dp else 0.dp,
+                        bottomStart = if (isLastRow) 16.dp else 0.dp,
+                        bottomEnd = if (isLastRow) 16.dp else 0.dp
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onToggleDone(task.id) }
-                        .padding(start = 6.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .alpha(if (task.isDone) 0.72f else 1f)
                 ) {
-                    Checkbox(
-                        checked = task.isDone,
-                        onCheckedChange = { onToggleDone(task.id) }
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = task.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (task.courseName.isNotBlank() || priority > 0) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (task.courseName.isNotBlank()) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.weight(1f, fill = false)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (isFirstRow) {
+                            EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleDone(task.id) }
+                                .padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = task.isDone,
+                                onCheckedChange = { onToggleDone(task.id) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = task.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 21.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (task.courseName.isNotBlank() || priority > 0) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(
-                                            text = task.courseName,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                                if (priority > 0) {
-                                    val isUrgent = priority == TodoTaskItem.PRIORITY_URGENT
-                                    val priorityContainer = if (isUrgent) {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.tertiaryContainer
-                                    }
-                                    val priorityContent = if (isUrgent) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                    }
-                                    Surface(
-                                        color = priorityContainer,
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Flag,
-                                                contentDescription = null,
-                                                tint = priorityContent,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(2.dp))
+                                        if (task.courseName.isNotBlank()) {
                                             Text(
-                                                text = taskPriorityLabel(priority),
+                                                text = task.courseName,
                                                 fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 15.sp,
+                                                fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
-                                                color = priorityContent
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.primary
                                             )
+                                        }
+                                        if (priority > 0) {
+                                            val isUrgent = priority == TodoTaskItem.PRIORITY_URGENT
+                                            val priorityContainer = if (isUrgent) {
+                                                MaterialTheme.colorScheme.errorContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.tertiaryContainer
+                                            }
+                                            val priorityContent = if (isUrgent) {
+                                                MaterialTheme.colorScheme.onErrorContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onTertiaryContainer
+                                            }
+                                            Surface(
+                                                color = priorityContainer,
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Flag,
+                                                        contentDescription = null,
+                                                        tint = priorityContent,
+                                                        modifier = Modifier.size(11.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(2.dp))
+                                                    Text(
+                                                        text = taskPriorityLabel(priority),
+                                                        fontSize = 10.5.sp,
+                                                        lineHeight = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        color = priorityContent
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
-                        val dueLabel = formatTaskDueDateTime(task, now)
-                        if (dueLabel.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = dueLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 11.sp,
-                                fontWeight = if (overdue) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (overdue) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                Spacer(modifier = Modifier.height(4.dp))
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Surface(
+                                        color = badgeBg,
+                                        shape = RoundedCornerShape(5.dp)
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            color = badgeFg,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                        )
+                                    }
+                                    val dueLabel = formatTaskDueDateTime(task, now)
+                                    if (dueLabel.isNotBlank()) {
+                                        Text(
+                                            text = dueLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp,
+                                            fontWeight = if (overdue) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = if (overdue) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
                                 }
-                            )
-                        }
-                        val reminderLabel = taskReminderSummary(task.reminderMinutesBefore)
-                        if (reminderLabel != null) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "提醒：$reminderLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (task.note.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = task.note,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!task.isDone && dueDateObj != null) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            TextButton(
-                                onClick = { onPostponeTask(task) },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                val reminderLabel = taskReminderSummary(task.reminderMinutesBefore)
+                                if (reminderLabel != null) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "提醒：$reminderLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (task.note.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = task.note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!task.isDone && dueDateObj != null) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    TextButton(
+                                        onClick = { onPostponeTask(task) },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        modifier = Modifier.heightIn(min = 44.dp)
+                                    ) {
+                                        Text("延后1天", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(2.dp))
+                            IconButton(
+                                onClick = { onEditTask(task) },
+                                modifier = Modifier.size(48.dp)
                             ) {
-                                Text("延后1天", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "编辑任务",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteTask(task.id) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除任务",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                         }
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        color = badgeBg,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            color = badgeFg,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { onEditTask(task) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Edit,
-                            contentDescription = "编辑任务",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { onDeleteTask(task.id) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.DeleteOutline,
-                            contentDescription = "删除任务",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                        EditorialHairline(
+                            modifier = Modifier.padding(horizontal = if (isLastRow) 0.dp else 12.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                         )
                     }
                 }
-            }
             }
         }
     }

@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -42,8 +44,6 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -62,11 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -75,7 +73,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +85,10 @@ import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import java.util.Locale
 
 internal enum class GradeNatureFilter(val label: String) {
@@ -181,7 +185,11 @@ internal fun AcademicGradesPane(
             Column(modifier = Modifier.fillMaxSize()) {
                 GradesPrivacyRevealedBar(
                     onHide = onHideGrades,
-                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)
+                    modifier = Modifier.padding(
+                        start = HaiyuEditorial.PageHorizontal,
+                        end = HaiyuEditorial.PageHorizontal,
+                        top = 12.dp
+                    )
                 )
                 Box(
                     modifier = Modifier
@@ -242,25 +250,37 @@ internal fun AcademicGradesPane(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 84.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(
+            start = HaiyuEditorial.PageHorizontal,
+            end = HaiyuEditorial.PageHorizontal,
+            top = 10.dp,
+            bottom = 84.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         if (privacyShieldEnabled && gradesRevealed) {
             item(key = "grades_privacy_revealed_bar") {
-                GradesPrivacyRevealedBar(onHide = onHideGrades)
+                GradesPrivacyRevealedBar(
+                    onHide = onHideGrades,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
             }
         }
 
-        // GPA Gradient Summary Card + Analytics Report entry（v5 紧凑版，1.0× 约 126dp / 1.3× 约 145–155dp）
-        // 层级：左上「口径标题 + 去重摘要（整块可点开详情）」+ 右上报告入口（40dp 触控）→ GPA 主数字 + 口径/性质标签
-        // → 三列统计（值在上、标签在下，1.3× 允许换行不裁切）。
+        // Coastal Editorial GPA 封面：深松绿横向渐变（primary → lerp(primary, black, 0.24f)；暗色用
+        // primaryContainer → lerp(primaryContainer, black, 0.18f)）+ 淡潮汐水印 + serif 展示体主数字。
+        // 层级：口径摘要（整块可点开详情）+ 右上报告入口 → 大号 serif GPA + 口径/性质小标签
+        // → 发丝线 → 三列统计（细竖线切分，值在上/标签在下，1.3× 允许换行不裁切）。
         item {
             val heroStart = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
-            val heroEnd = if (isDark) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.tertiary
-            val heroFg = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+            val heroEnd = if (isDark) {
+                lerp(MaterialTheme.colorScheme.primaryContainer, Color.Black, 0.18f)
+            } else {
+                lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.24f)
+            }
+            val heroFg = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
             val heroScopeTitle = if (selectedTerm == "全部学期") "累计加权绩点 (GPA)" else "$selectedTerm · GPA"
-            val heroTopContainer = heroFg.copy(alpha = if (isDark) 0.10f else 0.14f)
             val creditLabel = when (calcMode) {
                 GpaCalcMode.EFFECTIVE_BEST -> "已获/修读学分"
                 GpaCalcMode.PASSED_ONLY -> "已获学分"
@@ -275,14 +295,28 @@ internal fun AcademicGradesPane(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.linearGradient(listOf(heroStart, heroEnd)))
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(top = 6.dp, bottom = 12.dp)
+                    .clip(RoundedCornerShape(HaiyuEditorial.CardRadius))
+                    .background(Brush.horizontalGradient(listOf(heroStart, heroEnd)))
             ) {
-                Column {
+                HaiyuTideMark(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = 12.dp)
+                        .width(126.dp)
+                        .height(44.dp),
+                    color = heroFg,
+                    alpha = 0.13f,
+                    strokeWidth = 1.6.dp
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 14.dp, top = 10.dp, bottom = 14.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
                         // 左上：口径标题 + 单行去重摘要。整块 40dp 高可点，打开「口径与去重详情」弹窗；
                         // 长说明在主卡只显示一行摘要（超出省略），完整原文与口径解释在弹窗中可达。
@@ -328,20 +362,21 @@ internal fun AcademicGradesPane(
                             }
                         }
                         Spacer(modifier = Modifier.width(6.dp))
-                        // 报告入口保留 40dp 触控，但降低容器对比，不抢 GPA 主数字层级。
+                        // 报告入口保留 40dp 触控，改用发丝描边的纸签，不抢 GPA 主数字层级。
                         Surface(
-                            color = heroTopContainer,
-                            shape = RoundedCornerShape(999.dp),
+                            color = heroFg.copy(alpha = 0.08f),
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                            border = BorderStroke(HaiyuEditorial.Hairline, heroFg.copy(alpha = 0.30f)),
                             modifier = Modifier
                                 .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                                 .clickable(role = Role.Button, onClickLabel = "查看学业分析报告") {
                                     showAnalyticsSheet = true
                                 }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Insights,
@@ -362,21 +397,23 @@ internal fun AcademicGradesPane(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = String.format(Locale.US, "%.2f", metrics.gpa),
                             color = heroFg,
-                            fontSize = 30.sp,
-                            lineHeight = 32.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            style = HaiyuEditorial.DisplayNumber,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        // 口径 / 性质用小标签随 GPA 反映；FlowRow 保证窄屏或放大字号时换行而不裁切。
+                        Spacer(modifier = Modifier.width(10.dp))
+                        // 口径 / 性质用小字 + 主色圆点随 GPA 反映；FlowRow 保证窄屏或放大字号时换行而不裁切。
                         FlowRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(bottom = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             HeroScopeTag("口径 · ${calcMode.label}", heroFg)
                             if (selectedNatureFilter != GradeNatureFilter.ALL) {
@@ -384,11 +421,18 @@ internal fun AcademicGradesPane(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(3.dp))
-                    // 三个统计列移到 GPA 下方独立一行，等分宽度、左对齐，窄屏不再被 30sp 主数字挤压。
-                    Row(
+                    Spacer(modifier = Modifier.height(10.dp))
+                    EditorialHairline(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        color = heroFg.copy(alpha = 0.20f)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // 三列统计：细竖线切分（发丝线而不是三枚同重胶囊），等分宽度、左对齐。
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.Top
                     ) {
                         StatSmallColumn(
                             label = "加权均分",
@@ -396,11 +440,25 @@ internal fun AcademicGradesPane(
                             fgColor = heroFg,
                             modifier = Modifier.weight(1f)
                         )
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp)
+                                .width(HaiyuEditorial.Hairline)
+                                .fillMaxHeight()
+                                .background(heroFg.copy(alpha = 0.22f))
+                        )
                         StatSmallColumn(
                             label = creditLabel,
                             value = creditVal,
                             fgColor = heroFg,
                             modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp)
+                                .width(HaiyuEditorial.Hairline)
+                                .fillMaxHeight()
+                                .background(heroFg.copy(alpha = 0.22f))
                         )
                         StatSmallColumn(
                             label = "门数",
@@ -419,7 +477,7 @@ internal fun AcademicGradesPane(
                     text = "暂无普通课程成绩。已同步的等级考 / 实践环节可在下方「更多」中查看。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 10.dp)
                 )
             }
         }
@@ -431,11 +489,13 @@ internal fun AcademicGradesPane(
         item {
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.semantics {
-                    // 读屏：筛选 / 搜索 / 学期 / 口径变化后，不移动焦点也能听到「筛选后 N 门」。
-                    stateDescription = "筛选后 ${filtered.size} 门"
-                    liveRegion = LiveRegionMode.Polite
-                }
+                modifier = Modifier
+                    .padding(bottom = 10.dp)
+                    .semantics {
+                        // 读屏：筛选 / 搜索 / 学期 / 口径变化后，不移动焦点也能听到「筛选后 N 门」。
+                        stateDescription = "筛选后 ${filtered.size} 门"
+                        liveRegion = LiveRegionMode.Polite
+                    }
             ) {
                 val searchActive = showSearchField || searchQuery.isNotBlank()
                 val moreActionsLabel = buildString {
@@ -456,40 +516,13 @@ internal fun AcademicGradesPane(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // 学期下拉：中性白底 + 0.7dp outlineVariant，与性质 chips 共用同一套外形。
+                        // 学期下拉：下划线式纸面触发（无填充、无外框），点开仍是原学期菜单。
                         Box {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(role = Role.Button, onClickLabel = "切换统计学期") {
-                                        showTermDropdown = true
-                                    }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                ) {
-                                    Text(
-                                        text = selectedTerm,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
+                            GradeFilterTrigger(
+                                text = selectedTerm,
+                                onClickLabel = "切换统计学期",
+                                onClick = { showTermDropdown = true }
+                            )
                             DropdownMenu(
                                 expanded = showTermDropdown,
                                 onDismissRequest = { showTermDropdown = false }
@@ -501,7 +534,7 @@ internal fun AcademicGradesPane(
                                             Text(
                                                 text = tag,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                                             )
                                         },
                                         trailingIcon = if (isSelected) {
@@ -509,12 +542,12 @@ internal fun AcademicGradesPane(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Check,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         } else null,
-                                        modifier = (if (isSelected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
+                                        modifier = (if (isSelected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
                                             .semantics { selected = isSelected },
                                         onClick = {
                                             selectedTerm = tag
@@ -525,40 +558,13 @@ internal fun AcademicGradesPane(
                             }
                         }
 
-                        // 绩点口径下拉：与学期下拉同一套中性语法，选中项在菜单内用 secondaryContainer + Check 标出。
+                        // 绩点口径下拉：同一套下划线纸签语法，选中项在菜单内用 primaryContainer + Check 标出。
                         Box {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(role = Role.Button, onClickLabel = "切换绩点口径") {
-                                        showCalcModeDropdown = true
-                                    }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                ) {
-                                    Text(
-                                        text = calcMode.label,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            }
+                            GradeFilterTrigger(
+                                text = calcMode.label,
+                                onClickLabel = "切换绩点口径",
+                                onClick = { showCalcModeDropdown = true }
+                            )
                             DropdownMenu(
                                 expanded = showCalcModeDropdown,
                                 onDismissRequest = { showCalcModeDropdown = false }
@@ -571,12 +577,12 @@ internal fun AcademicGradesPane(
                                                 Text(
                                                     text = if (mode == GpaCalcMode.EFFECTIVE_BEST) "${mode.label}（推荐）" else mode.label,
                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                                                 )
                                                 Text(
                                                     text = mode.shortHint,
                                                     fontSize = 11.sp,
-                                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     lineHeight = 14.sp
                                                 )
                                             }
@@ -586,12 +592,12 @@ internal fun AcademicGradesPane(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Check,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         } else null,
-                                        modifier = (if (isSelected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
+                                        modifier = (if (isSelected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
                                             .semantics { selected = isSelected },
                                         onClick = {
                                             calcMode = mode
@@ -605,11 +611,11 @@ internal fun AcademicGradesPane(
 
                     // 搜索入口：40dp 触控的图标按钮；展开后仍复用原内联搜索框、筛选与清空逻辑。
                     Surface(
-                        color = if (searchActive) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                        shape = RoundedCornerShape(10.dp),
+                        color = if (searchActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = if (searchActive) "收起搜索框" else "打开搜索框"
@@ -626,7 +632,7 @@ internal fun AcademicGradesPane(
                             Icon(
                                 imageVector = if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
                                 contentDescription = if (searchActive) "收起搜索" else "搜索课程成绩",
-                                tint = if (searchActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.primary,
+                                tint = if (searchActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -746,13 +752,16 @@ internal fun AcademicGradesPane(
                             nat.label
                         }
                         Surface(
-                            color = if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-                            shape = RoundedCornerShape(10.dp),
-                            border = if (sel) null else BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                            color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                            border = if (sel) null else BorderStroke(
+                                HaiyuEditorial.Hairline,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                            ),
                             modifier = Modifier
                                 .heightIn(min = 40.dp)
                                 .widthIn(min = 40.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                                 .selectable(selected = sel, role = Role.RadioButton) { selectedNatureFilter = nat }
                         ) {
                             Row(
@@ -763,7 +772,7 @@ internal fun AcademicGradesPane(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
@@ -772,7 +781,7 @@ internal fun AcademicGradesPane(
                                     text = chipLabel,
                                     fontSize = 12.sp,
                                     fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -811,7 +820,9 @@ internal fun AcademicGradesPane(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
                 )
             }
         }
@@ -846,12 +857,11 @@ internal fun AcademicGradesPane(
                     listOf(gpa, avg, cr, skippedDuplicates.toDouble())
                 }
                 val skippedCount = termStat[3].toInt()
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(12.dp),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .padding(top = 12.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                         .clickable(
                             role = Role.Button,
                             onClickLabel = if (isCollapsed) "展开该学期成绩" else "折叠该学期成绩"
@@ -859,23 +869,27 @@ internal fun AcademicGradesPane(
                             collapsedTerms = if (isCollapsed) collapsedTerms - termKey else collapsedTerms + termKey
                         }
                         .semantics { stateDescription = if (isCollapsed) "已折叠" else "已展开" }
+                        .padding(vertical = 2.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 40.dp)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .heightIn(min = 44.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            EditorialOverline(
+                                text = "学期成绩",
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "$termKey（${termGrades.size} 门）",
-                                style = MaterialTheme.typography.labelLarge,
-                                lineHeight = 18.sp,
-                                fontWeight = FontWeight.Bold,
+                                style = HaiyuEditorial.SectionTitle,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = buildString {
                                     append("学期 GPA ${String.format(Locale.US, "%.2f", termStat[0])} · 加权均分 ${String.format(Locale.US, "%.1f", termStat[1])} · 计入 ${String.format(Locale.US, "%.2f", termStat[2]).removeSuffix("0").removeSuffix(".")} 学分")
@@ -884,10 +898,11 @@ internal fun AcademicGradesPane(
                                     }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                lineHeight = 14.sp,
-                                color = MaterialTheme.colorScheme.primary
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Icon(
                             imageVector = if (isCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
                             contentDescription = null,
@@ -899,167 +914,172 @@ internal fun AcademicGradesPane(
             }
 
             if (!isCollapsed) {
-                items(termGrades, key = { it.id }) { grade ->
+                itemsIndexed(termGrades, key = { _, grade -> grade.id }) { rowIndex, grade ->
                     val numeric = parseScoreNumeric(grade.score)
                     val supersededInfo = filteredDedup.supersededByMap[grade.id]
                     val scoreColor = when {
                         numeric == null -> MaterialTheme.colorScheme.primary
-                        numeric >= 90 -> if (isDark) Color(0xFF4ADE80) else Color(0xFF0E8A5F)
-                        numeric >= 80 -> if (isDark) Color(0xFF60A5FA) else Color(0xFF1A6FD4)
+                        numeric >= 90 -> MaterialTheme.colorScheme.primary
                         numeric >= 60 -> MaterialTheme.colorScheme.onSurface
                         supersededInfo?.isBestPassed == true -> MaterialTheme.colorScheme.onSurfaceVariant
                         else -> MaterialTheme.colorScheme.error
                     }
-                    val accentBarColor = when {
-                        supersededInfo != null && calcMode != GpaCalcMode.RAW_ALL -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                        numeric == null -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
-                        numeric >= 90 -> (if (isDark) Color(0xFF4ADE80) else Color(0xFF0E8A5F)).copy(alpha = 0.82f)
-                        numeric >= 80 -> (if (isDark) Color(0xFF60A5FA) else Color(0xFF1A6FD4)).copy(alpha = 0.78f)
-                        numeric >= 60 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                        else -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
-                    }
-                    // v5 紧凑成绩卡：课程名 + 性质/模拟徽标 / 性质·学分·教师 + 短去重标签（同一行自动换行）/
-                    // 分项与备注收成一行（超出省略，完整内容在详情弹窗）；右侧仍是分数 + 绩点主视觉。
+                    // v6 成绩册内页：同一学期的成绩排成一张暖纸账页（16dp 首尾圆角 + 1dp 发丝线行分隔），
+                    // 课程名 / 分数用 serif，分数与绩点在右侧形成清楚的主次；完整信息与备注 / 分项仍可达。
                     val dedupHint = supersededInfo
                         ?.takeIf { calcMode != GpaCalcMode.RAW_ALL }
                         ?.let { compactGradeDedupHint(it) }
                     val inlineExtras = gradeInlineExtras(grade)
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    val isFirstRow = rowIndex == 0
+                    val isLastRow = rowIndex == termGrades.lastIndex
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(
+                            topStart = if (isFirstRow) 16.dp else 0.dp,
+                            topEnd = if (isFirstRow) 16.dp else 0.dp,
+                            bottomStart = if (isLastRow) 16.dp else 0.dp,
+                            bottomEnd = if (isLastRow) 16.dp else 0.dp
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(role = Role.Button, onClickLabel = "查看成绩详情") { selectedGradeDetail = grade }
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .drawBehind {
-                                    val barW = 3.2.dp.toPx()
-                                    drawRect(
-                                        color = accentBarColor,
-                                        topLeft = Offset.Zero,
-                                        size = Size(barW, size.height)
-                                    )
-                                }
-                                .padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = grade.courseName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        lineHeight = 20.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (grade.examNature.isNotBlank() && grade.examNature != "正常考试") {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        val isPassMakeup = isGradePassed(grade)
-                                        Surface(
-                                            color = if (isPassMakeup) MaterialTheme.colorScheme.primaryContainer
-                                            else MaterialTheme.colorScheme.tertiaryContainer,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = grade.examNature,
-                                                fontSize = 10.sp,
-                                                lineHeight = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                color = if (isPassMakeup) MaterialTheme.colorScheme.onPrimaryContainer
-                                                else MaterialTheme.colorScheme.onTertiaryContainer,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                    if (grade.isSimulated) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "模拟",
-                                                fontSize = 10.sp,
-                                                lineHeight = 13.sp,
-                                                maxLines = 1,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    val metaLine = gradeMetaLine(grade)
-                                    if (metaLine.isNotBlank()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (isFirstRow) {
+                                EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = metaLine,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            lineHeight = 16.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = grade.courseName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontFamily = FontFamily.Serif,
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 21.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (grade.examNature.isNotBlank() && grade.examNature != "正常考试") {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            val isPassMakeup = isGradePassed(grade)
+                                            Surface(
+                                                color = if (isPassMakeup) MaterialTheme.colorScheme.primaryContainer
+                                                else MaterialTheme.colorScheme.tertiaryContainer,
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = grade.examNature,
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    color = if (isPassMakeup) MaterialTheme.colorScheme.onPrimaryContainer
+                                                    else MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        if (grade.isSimulated) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "模拟",
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
+                                                    maxLines = 1,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        val metaLine = gradeMetaLine(grade)
+                                        if (metaLine.isNotBlank()) {
+                                            Text(
+                                                text = metaLine,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                lineHeight = 16.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (dedupHint != null) {
+                                            GradeDedupTag(
+                                                text = dedupHint,
+                                                emphasized = supersededInfo?.isBestPassed == true
+                                            )
+                                        }
+                                    }
+                                    if (inlineExtras.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = inlineExtras,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            lineHeight = 14.sp,
+                                            color = if (grade.breakdown.isNotBlank()) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (dedupHint != null) {
-                                        GradeDedupTag(
-                                            text = dedupHint,
-                                            emphasized = supersededInfo?.isBestPassed == true
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = grade.score.ifBlank { "--" },
+                                        fontSize = 24.sp,
+                                        lineHeight = 27.sp,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scoreColor,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = "绩点 ${String.format(Locale.US, "%.2f", grade.gradePoint)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                if (grade.isSimulated) {
+                                    IconButton(
+                                        onClick = { onDeleteGrade(grade.id) },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "删除模拟成绩",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
-                                if (inlineExtras.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = inlineExtras,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        lineHeight = 14.sp,
-                                        color = if (grade.breakdown.isNotBlank()) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = grade.score.ifBlank { "--" },
-                                    fontSize = 20.sp,
-                                    lineHeight = 22.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = scoreColor,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = "绩点 ${String.format(Locale.US, "%.2f", grade.gradePoint)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    lineHeight = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            if (grade.isSimulated) {
-                                IconButton(
-                                    onClick = { onDeleteGrade(grade.id) },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "删除模拟成绩",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                            EditorialHairline(
+                                modifier = Modifier.padding(horizontal = if (isLastRow) 0.dp else 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
                         }
                     }
                 }
@@ -1307,6 +1327,53 @@ internal fun AcademicGradesPane(
     }
 }
 
+/**
+ * 学业筛选区的下划线式纸面触发器（学期 / 绩点口径共用）：无填充、无外框，仅文字 + 主色小箭头 +
+ * 1dp 发丝下划线；触控高度保持 40dp 以上（与旧触发块同高）。
+ */
+@Composable
+private fun GradeFilterTrigger(
+    text: String,
+    onClickLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+            .padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = text,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(HaiyuEditorial.Hairline)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+        )
+    }
+}
+
+/** 学业空态：潮汐线 + serif 标题 + 纸面说明 + 主色 CTA，替代旧的大图标 + 糖果提示块。 */
 @Composable
 internal fun EmptyAcademicHint(
     title: String,
@@ -1317,30 +1384,59 @@ internal fun EmptyAcademicHint(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(28.dp),
+            .padding(horizontal = HaiyuEditorial.PageHorizontal, vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            imageVector = Icons.Rounded.School,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-            modifier = Modifier.size(56.dp)
+        HaiyuTideMark(
+            modifier = Modifier.width(76.dp).height(26.dp),
+            color = MaterialTheme.colorScheme.primary,
+            alpha = 0.6f,
+            strokeWidth = 1.3.dp
         )
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.School,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = desc,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            lineHeight = 19.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 340.dp)
         )
         if (!extraNotice.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                border = BorderStroke(
+                    HaiyuEditorial.Hairline,
+                    MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.14f)
+                ),
+                modifier = Modifier
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -1361,16 +1457,20 @@ internal fun EmptyAcademicHint(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(onClick = onJumpToSync, shape = RoundedCornerShape(12.dp)) {
+        Spacer(modifier = Modifier.height(18.dp))
+        Button(
+            onClick = onJumpToSync,
+            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
             Text("前往广海教务同步")
         }
     }
 }
 
 /**
- * GPA 主卡里的 3 个等分统计列（v5 紧凑版）：数值在上、标签在下，左对齐；
- * 数值 14.5sp / 标签 10.5sp，窄屏或 1.3× 时各自最多折两行、不截断。
+ * GPA 封面里的 3 个等分统计列：数值用 serif 展示体在上、标签在下，左对齐；
+ * 窄屏或 1.3× 时各自最多折两行、不截断，列间由调用方的发丝竖线切分。
  */
 @Composable
 private fun StatSmallColumn(
@@ -1383,36 +1483,40 @@ private fun StatSmallColumn(
         Text(
             text = value,
             color = fgColor,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.5.sp,
-            lineHeight = 18.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 19.sp,
+            lineHeight = 23.sp,
             maxLines = 2
         )
         Text(
             text = label,
-            color = fgColor.copy(alpha = 0.82f),
+            color = fgColor.copy(alpha = 0.78f),
             fontSize = 10.5.sp,
-            lineHeight = 13.sp,
+            lineHeight = 14.sp,
             maxLines = 2
         )
     }
 }
 
-/** GPA 主卡上随主数字展示的只读口径标签（非控件，不占触控区）；样式与主卡前景 token 绑定，浅/暗主题通用。 */
+/** GPA 封面上随主数字展示的只读口径标签（非控件，不占触控区）：主色圆点 + 小字，不再用胶囊底。 */
 @Composable
 private fun HeroScopeTag(text: String, fgColor: Color) {
-    Surface(
-        color = fgColor.copy(alpha = 0.16f),
-        shape = RoundedCornerShape(999.dp)
-    ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(fgColor.copy(alpha = 0.72f))
+        )
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = text,
-            color = fgColor,
+            color = fgColor.copy(alpha = 0.94f),
             fontSize = 11.sp,
             lineHeight = 14.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            maxLines = 2
         )
     }
 }

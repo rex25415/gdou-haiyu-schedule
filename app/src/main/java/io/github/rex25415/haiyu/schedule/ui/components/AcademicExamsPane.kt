@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +78,10 @@ import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -154,62 +160,80 @@ internal fun AcademicExamsPane(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 84.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(
+            start = HaiyuEditorial.PageHorizontal,
+            end = HaiyuEditorial.PageHorizontal,
+            top = 8.dp,
+            bottom = 84.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item(key = "exams_summary") {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
+            // Coastal Editorial 待考汇总：暖纸 + 1dp 发丝线；serif 标题句 + 2dp 进度细线 + 纸面「复制清单」。
+            EditorialCard(
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = when {
-                                    upcomingExams.isEmpty() -> "本学期 ${sortedExams.size} 项考试已全部结束"
-                                    nearestDaysLeft == 0L -> "待考 ${upcomingExams.size} 场 · 今天有考试，加油！"
-                                    nearestDaysLeft != null -> "待考 ${upcomingExams.size} 场 · 最近 $nearestDaysLeft 天后开考"
-                                    else -> "待考 ${upcomingExams.size} 场 · 共 ${sortedExams.size} 项"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (pastCount > 0) {
-                                    "已结束 $pastCount 场 / 共 ${sortedExams.size} 场 · 点图钉可置顶到桌面组件"
-                                } else {
-                                    "点图钉可置顶到桌面倒计时首行 · 点周次可直达课表"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        EditorialOverline(
+                            text = "考试 · 待考汇总",
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                            modifier = Modifier.weight(1f)
+                        )
                         TextButton(
                             onClick = onCopyExamsText,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = 44.dp)
                         ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("复制清单", fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false)
                         }
                     }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = when {
+                            upcomingExams.isEmpty() -> "本学期 ${sortedExams.size} 项考试已全部结束"
+                            nearestDaysLeft == 0L -> "待考 ${upcomingExams.size} 场 · 今天有考试，加油！"
+                            nearestDaysLeft != null -> "待考 ${upcomingExams.size} 场 · 最近 $nearestDaysLeft 天后开考"
+                            else -> "待考 ${upcomingExams.size} 场 · 共 ${sortedExams.size} 项"
+                        },
+                        style = HaiyuEditorial.SectionTitle.copy(fontSize = 19.sp, lineHeight = 25.sp),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = if (pastCount > 0) {
+                            "已结束 $pastCount 场 / 共 ${sortedExams.size} 场 · 点图钉可置顶到桌面组件"
+                        } else {
+                            "点图钉可置顶到桌面倒计时首行 · 点周次可直达课表"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (sortedExams.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         LinearProgressIndicator(
                             progress = { (pastCount.toFloat() / sortedExams.size.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp))
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(1.dp)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
                     }
                 }
@@ -288,30 +312,42 @@ private fun AcademicExamCard(
     }
     var actionsMenuExpanded by remember(exam.id) { mutableStateOf(false) }
 
+    // Coastal Editorial 考试卡：暖纸 + 1dp 发丝线；左侧 serif 倒计时数字与一条细竖线把「剩余天数」
+    // 从考试信息中切分出来，课程名用 serif 作为卡片标题。
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isPast) MaterialTheme.colorScheme.surfaceContainerLow
             else MaterialTheme.colorScheme.surfaceContainerLowest
         ),
+        border = BorderStroke(
+            HaiyuEditorial.Hairline,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isPast) 0.45f else 0.7f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(bottom = 8.dp)
             .alpha(if (isPast) 0.68f else 1f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 0.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 12.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ExamCountdownBadge(
                 daysLeft = daysLeft,
                 isPast = isPast,
                 isOngoing = isOngoing,
-                modifier = Modifier.widthIn(min = 46.dp)
+                modifier = Modifier.widthIn(min = 44.dp)
             )
-
-            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .width(HaiyuEditorial.Hairline)
+                    .height(34.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            )
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -321,7 +357,11 @@ private fun AcademicExamCard(
                     Text(
                         text = exam.courseName,
                         style = MaterialTheme.typography.titleSmall,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
                         fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -408,11 +448,15 @@ private fun AcademicExamCard(
                         if (weekJumpTarget != null) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
-                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                                border = BorderStroke(
+                                    HaiyuEditorial.Hairline,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                ),
                                 modifier = Modifier
                                     .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                                     .clickable(role = Role.Button, onClickLabel = "跳到第${weekJumpTarget}周课表") {
                                         onJumpToExamWeek?.invoke(weekJumpTarget)
                                     }
@@ -425,8 +469,8 @@ private fun AcademicExamCard(
                                         text = "第${weekJumpTarget}周 →",
                                         fontSize = 11.5.sp,
                                         lineHeight = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -509,7 +553,10 @@ private fun AcademicExamCard(
     }
 }
 
-/** 紧凑倒计时徽标：替代原先 60dp 宽的大方块，仍保持一眼可辨的剩余天数 / 今天 / 进行中 / 待定状态。 */
+/**
+ * 编辑式倒计时：不再用填充色块徽标，而是像日历页边码一样直接落在纸面上 —— serif 大数字 + 「天后」小字，
+ * 右侧由调用方的一条发丝竖线与考试信息切分。临近 / 今天 / 进行中用 error 墨色，其余用 primary。
+ */
 @Composable
 private fun ExamCountdownBadge(
     daysLeft: Long?,
@@ -517,65 +564,48 @@ private fun ExamCountdownBadge(
     isOngoing: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val container = when {
-        isPast -> MaterialTheme.colorScheme.surfaceContainerHigh
-        isOngoing -> MaterialTheme.colorScheme.errorContainer
-        daysLeft != null && daysLeft <= 3 -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.primaryContainer
-    }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = container,
-        modifier = modifier
-    ) {
+    val columns = modifier.widthIn(min = 44.dp)
+    Box(contentAlignment = Alignment.Center, modifier = columns) {
         when {
             isOngoing -> Text(
                 text = "进行中",
                 fontSize = 11.5.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
                 maxLines = 1,
                 softWrap = false,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .padding(horizontal = 6.dp, vertical = 9.dp)
+                textAlign = TextAlign.Center
             )
             isPast -> Text(
                 text = "已结束",
                 fontSize = 11.5.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight.Bold,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .padding(horizontal = 6.dp, vertical = 9.dp)
+                textAlign = TextAlign.Center
             )
             daysLeft == null -> Text(
                 text = "待定",
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                fontFamily = FontFamily.Serif,
+                fontSize = 15.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 softWrap = false,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                textAlign = TextAlign.Center
             )
-            daysLeft == 0L -> Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .padding(horizontal = 5.dp, vertical = 5.dp)
-            ) {
+            daysLeft == 0L -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = "今天",
-                    fontSize = 14.sp,
-                    lineHeight = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 20.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -583,22 +613,19 @@ private fun ExamCountdownBadge(
                     text = "加油!",
                     fontSize = 9.5.sp,
                     lineHeight = 12.sp,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    color = MaterialTheme.colorScheme.error,
                     maxLines = 1,
                     softWrap = false
                 )
             }
-            else -> Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .padding(horizontal = 5.dp, vertical = 5.dp)
-            ) {
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = "$daysLeft",
-                    fontSize = 18.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (daysLeft <= 3) MaterialTheme.colorScheme.onErrorContainer
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 25.sp,
+                    lineHeight = 27.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (daysLeft <= 3) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     softWrap = false
@@ -607,8 +634,8 @@ private fun ExamCountdownBadge(
                     text = "天后",
                     fontSize = 9.5.sp,
                     lineHeight = 12.sp,
-                    color = if (daysLeft <= 3) MaterialTheme.colorScheme.onErrorContainer
-                    else MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = if (daysLeft <= 3) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -617,7 +644,7 @@ private fun ExamCountdownBadge(
     }
 }
 
-/** 已结束考试的折叠 / 展开行：48dp 触控，stateDescription 标明当前折叠状态。 */
+/** 已结束考试的折叠 / 展开行：两张发丝线之间的一行 serif 目录条目，48dp 触控，stateDescription 标明折叠状态。 */
 @Composable
 private fun PastExamsFoldRow(
     pastCount: Int,
@@ -625,37 +652,35 @@ private fun PastExamsFoldRow(
     expanded: Boolean,
     onToggle: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(12.dp),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .padding(top = 2.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
             .clickable(
                 role = Role.Button,
                 onClickLabel = examPastFoldActionLabel(expanded)
             ) { onToggle() }
             .semantics { stateDescription = if (expanded) "已展开" else "已折叠" }
     ) {
+        EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = examPastFoldTitle(pastCount),
-                    style = MaterialTheme.typography.labelLarge,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = HaiyuEditorial.SectionTitle.copy(fontSize = 17.sp, lineHeight = 22.sp),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = examPastFoldSubtitle(upcomingCount, expanded),
                     style = MaterialTheme.typography.labelSmall,
-                    lineHeight = 14.sp,
+                    lineHeight = 15.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -675,6 +700,7 @@ private fun PastExamsFoldRow(
                 modifier = Modifier.size(18.dp)
             )
         }
+        EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     }
 }
 
