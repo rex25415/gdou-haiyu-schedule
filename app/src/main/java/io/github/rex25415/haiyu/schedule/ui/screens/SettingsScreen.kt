@@ -87,7 +87,7 @@ import java.time.format.DateTimeFormatter
 /**
  * v5 设置首页：一屏 5 组可展开目录（默认全部折叠、一次只展开一组）。
  *
- * 分组顺序按日常高频在前：课表显示 → 提醒与简报 → 隐私与安全 → 学期与校区 → 外观、备份与关于。
+ * 分组顺序按日常高频在前：课表显示 → 提醒与简报 → 应用锁与隐私保护 → 学期与校区 → 外观、备份与关于。
  * 折叠态只显示标题 + 实时摘要；点整行展开后，原有全部开关/分段器/按钮/说明/弹窗/回调原样保留。
  * 展开键用 rememberSaveable 保存（HaiyuApp 的 tab SaveableStateProvider 会在切 tab 后恢复）。
  * 纯逻辑（分组枚举、展开键、摘要）见 SettingsCategoryLogic.kt；展开区内容见 SettingsCategoryParts.kt。

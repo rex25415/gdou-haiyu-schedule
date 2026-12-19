@@ -39,7 +39,7 @@ class SettingsCategorySummaryTest {
     @Test
     fun directory_hasFiveGroups_inDailyFirstOrder() {
         assertEquals(
-            listOf("课表显示", "提醒与简报", "隐私与安全", "学期与校区", "外观、备份与关于"),
+            listOf("课表显示", "提醒与简报", "应用锁与隐私保护", "学期与校区", "外观、备份与关于"),
             SettingsCategory.entries.map { it.title }
         )
         assertEquals(5, SettingsCategory.entries.size)
@@ -57,6 +57,14 @@ class SettingsCategorySummaryTest {
         SettingsCategory.entries.forEach { category ->
             assertFalse(isSettingsCategoryExpanded(DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY, category))
         }
+    }
+
+    @Test
+    fun privacyGroupTitle_differsFromInnerSecurityCardHeading() {
+        // SecuritySettingsCard 自带「隐私与安全」标题且没有隐藏该标题的参数（组件不在本任务文件域），
+        // 目录行标题必须与它区分，展开后才不会出现两个同名 heading（审查 L-3）。
+        assertNotEquals("隐私与安全", SettingsCategory.PRIVACY_SECURITY.title)
+        assertEquals("应用锁与隐私保护", SettingsCategory.PRIVACY_SECURITY.title)
     }
 
     @Test

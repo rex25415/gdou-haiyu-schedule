@@ -318,14 +318,14 @@ internal fun RemindersCategoryBody(
             verticalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
             modifier = Modifier
                 .fillMaxWidth()
+                // 唯一的 selectableGroup：1.3× 拆成 2×2 两行时 4 个分钟档仍是同一单选组（1/4）。
+                .selectableGroup()
                 .then(if (!settings.reminderEnabled) Modifier.alpha(INACTIVE_SEGMENT_ALPHA) else Modifier)
         ) {
             listOf(10, 15, 20, 30).chunked(reminderMinuteChunkSize).forEach { rowMinutes ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     rowMinutes.forEach { mins ->
                         HaiyuCompactSegmentButton(
@@ -438,14 +438,14 @@ internal fun RemindersCategoryBody(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                // 5 个简报时刻预设分 3+2 两行展示，单选组挂在外层 Column 上（1/5），不按行拆组。
+                .selectableGroup()
                 .alpha(if (settings.dailyBriefingEnabled) 1f else INACTIVE_SEGMENT_ALPHA)
         ) {
             DAILY_BRIEFING_TIME_PRESET_MINUTES.chunked(3).forEach { rowPresets ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     rowPresets.forEach { minuteOfDay ->
                         val selected = settings.dailyBriefingMinuteOfDay == minuteOfDay
@@ -507,7 +507,8 @@ internal fun RemindersCategoryBody(
 }
 
 // ---------------------------------------------------------------------------
-// ③ 隐私与安全（成绩隐私遮罩 + 原样复用 SecuritySettingsCard）
+// ③ 应用锁与隐私保护（成绩隐私遮罩 + 原样复用 SecuritySettingsCard）
+// 目录行标题用「应用锁与隐私保护」，避免与卡内自带的「隐私与安全」标题重名（审查 L-3）。
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -563,7 +564,11 @@ internal fun PrivacySecurityCategoryBody(
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
-        // 与目录卡同为 surfaceContainerLowest，视觉上无缝嵌入；组件本体与回调保持原样。
+        // 用一条分隔线明确切到下一子节；SecuritySettingsCard 组件本体与回调保持原样（无标题/容器参数可隐藏内层头）。
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
         SecuritySettingsCard(
             settings = settings,
             onUpdateSettings = onUpdateSettings

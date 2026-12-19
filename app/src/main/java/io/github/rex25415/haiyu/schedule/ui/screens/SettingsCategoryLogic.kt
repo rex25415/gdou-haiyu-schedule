@@ -5,7 +5,7 @@ import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
 
 /**
  * v5 设置一屏目录的 5 个分组，顺序按「日常高频在前、低频在后」排列：
- * 课表显示 → 提醒与简报 → 隐私与安全 → 学期与校区 → 外观、备份与关于。
+ * 课表显示 → 提醒与简报 → 应用锁与隐私保护 → 学期与校区 → 外观、备份与关于。
  *
  * 首页默认全部折叠，点整行才展开该组原有全部控件；一次只展开一组（手风琴）。
  * 本文件只放纯逻辑（枚举、展开键、折叠摘要），不引用 Android / Compose 运行时，
@@ -17,7 +17,10 @@ enum class SettingsCategory(
 ) {
     SCHEDULE_DISPLAY("schedule_display", "课表显示"),
     REMINDERS("reminders", "提醒与简报"),
-    PRIVACY_SECURITY("privacy_security", "隐私与安全"),
+    // 目录行标题刻意不与 SecuritySettingsCard 自带的「隐私与安全」标题重名：
+    // 展开后组内依次是「成绩隐私遮罩」与卡内「隐私与安全」（应用锁/防截屏/锁屏隐私），
+    // 读屏不会读到一个页面两个同名 heading（审查 L-3）。
+    PRIVACY_SECURITY("privacy_security", "应用锁与隐私保护"),
     CAMPUS_TERM("campus_term", "学期与校区"),
     APPEARANCE_BACKUP_ABOUT("appearance_backup_about", "外观、备份与关于");
 
@@ -87,7 +90,7 @@ internal fun remindersSummary(settings: AppSettings): String {
     return "$reminder · $briefing"
 }
 
-/** 隐私与安全：应用锁（含宽限）/防截屏/锁屏通知隐私 + 成绩隐私遮罩。 */
+/** 应用锁与隐私保护：应用锁（含宽限）/防截屏/锁屏通知隐私 + 成绩隐私遮罩。 */
 internal fun privacySecuritySummary(settings: AppSettings): String {
     val appLock = if (settings.appLockEnabled) {
         "应用锁开（宽限${settings.appLockGraceMinutes}分钟）"
