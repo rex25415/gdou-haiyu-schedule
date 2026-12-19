@@ -3,6 +3,7 @@ package io.github.rex25415.haiyu.schedule.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -138,7 +139,7 @@ internal fun GradesPrivacyShieldCard(
     }
 }
 
-/** 临时显示期间固定在成绩列表顶部的提示条，提供一键「收起」。 */
+/** 临时显示期间固定在成绩列表顶部的提示条，提供一键「重新隐藏」。 */
 @Composable
 internal fun GradesPrivacyRevealedBar(
     onHide: () -> Unit,
@@ -170,11 +171,12 @@ internal fun GradesPrivacyRevealedBar(
                 Text(
                     text = "隐私遮罩已开启 · 成绩仅本次可见",
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onTertiaryContainer
                 )
             }
-            TextButton(onClick = onHide) {
-                Text("收起", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            TextButton(onClick = onHide, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                Text("重新隐藏", fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
     }

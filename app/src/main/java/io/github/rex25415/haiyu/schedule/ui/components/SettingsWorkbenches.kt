@@ -503,9 +503,9 @@ fun WidgetsBackupWorkbenchSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("桌面微件支持（4 款深浅自适应）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text("桌面小组件支持（4 款深浅自适应）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "可直接点右侧「放到桌面」快捷添置；若部分桌面拦截，也可长按桌面空白处 →「微件 / 小组件」手动添加。",
+                text = "可直接点右侧「放到桌面」快捷添置；若部分桌面拦截，也可长按桌面空白处 →「小组件」手动添加。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
