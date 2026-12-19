@@ -324,9 +324,12 @@ class GdouNativeSyncEngine(
 
     /**
      * 判断指定通道的登录会话在内存缓存期内（90 秒）是否已校验就绪（0ms 同步查询，避免切页首帧闪烁）。
+     *
+     * 只以 [lastVerifiedAt] 为准：options 默认端点直连成功、课表同步成功或 verify 成功都会刷新它
+     * （三种都是对同一 JW 会话的实时有效证明）。不再额外要求 menuCache 非空——否则“默认端点直连成功、
+     * 从未发过 initMenu”的会话会被误判为未校验，进而在后续操作里白白多发一次菜单 GET。
      */
     fun isSessionWarm(channel: SyncChannel, nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (menuCache[channel] == null) return false
         val verifiedTs = lastVerifiedAt[channel] ?: return false
         return nowMs - verifiedTs < 90_000L
     }
@@ -489,22 +492,6 @@ class GdouNativeSyncEngine(
         val stored = sanitizeWarmExamEndpoint(warmEndpointStore?.examEndpoint(channel)) ?: return null
         workingExamEpCache[channel] = stored
         return stored
-    }
-
-    private fun sanitizeWarmGradeEndpoint(raw: String?): String? {
-        val s = raw?.trim().orEmpty()
-        if (s.length !in 1..300) return null
-        if (!s.startsWith("/cjcx/") || s.contains("djks")) return null
-        if (s.contains("://") || s.contains("\\") || s.any { it.isWhitespace() || it.isISOControl() }) return null
-        return s
-    }
-
-    private fun sanitizeWarmExamEndpoint(raw: String?): String? {
-        val s = raw?.trim().orEmpty()
-        if (s.length !in 1..300) return null
-        if (!s.startsWith("/kwgl/") || !s.contains("kscx")) return null
-        if (s.contains("://") || s.contains("\\") || s.any { it.isWhitespace() || it.isISOControl() }) return null
-        return s
     }
 
     private fun casLoginEndpoint(): String = casLoginBaseOverride?.trimEnd('/') ?: GdouSyncScript.URL_AUTH_SERVER
@@ -747,9 +734,11 @@ class GdouNativeSyncEngine(
         val startMs = System.currentTimeMillis()
         engineLog(msg = "verifyStart ch=${channel.name} force=$forceReverify failover=$allowAutoWfwFailover ${cookieFlagsSummary()}")
         if (!forceReverify) {
-            val cachedMenu = menuCache[channel]
             val verifiedTs = lastVerifiedAt[channel] ?: 0L
-            if (cachedMenu != null && startMs - verifiedTs < 90_000L) {
+            if (startMs - verifiedTs < 90_000L) {
+                // 会话刚被实时证明有效：options 直连/课表同步成功时可能从未发过 initMenu，此时返回空菜单
+                // （不伪造菜单内容），但依然是 Ready——后续真正需要菜单的模块会按需再拉取。
+                val cachedMenu = menuCache[channel] ?: DiscoveredMenuEndpoints()
                 engineLog(msg = "verifyCacheHit ch=${channel.name} menu=${cachedMenu.dynamicLinks.size}")
                 return@withContext SessionCheckResult.Ready(channel, cachedMenu, 0L)
             }
@@ -838,7 +827,7 @@ class GdouNativeSyncEngine(
             }
         }
 
-        val url = buildJwUrl(channel, "/xtgl/index_initMenu.html?jsdm=xs")
+        val url = buildJwUrl(channel, GdouSyncEndpoints.MENU)
         var resp = if (channel == SyncChannel.ON_CAMPUS) {
             executeHttp(urlStr = url, method = "GET", channel = channel, timeoutMs = 4_500, maxAttempts = 2)
         } else {
@@ -1020,9 +1009,9 @@ class GdouNativeSyncEngine(
             val discovered = parseMenuEndpoints(resp.body)
             if (discovered.dynamicLinks.isEmpty()) {
                 val hasClick = resp.body.contains("clickMenu", ignoreCase = true)
-                val menuAttrSamples = Regex("""(?:onclick|href|data-[a-z0-9-]+)\s*=\s*["'][^"']*(?:kbcx|cjcx|kwgl|cdjy|gnmkdm|Menu|\.html)[^"']*["']""", RegexOption.IGNORE_CASE)
+                val menuAttrSamples = MENU_ATTR_SAMPLE_RE
                     .findAll(resp.body)
-                    .map { it.value.replace(Regex("[\\u4e00-\\u9fa5]"), "*").take(90) }
+                    .map { it.value.replace(CJK_RE, "*").take(90) }
                     .distinct()
                     .take(4)
                     .joinToString(" | ")
@@ -1116,6 +1105,24 @@ class GdouNativeSyncEngine(
         return if (forceRefresh) run() else singleFlight(optionsFlights, channel, run)
     }
 
+    /**
+     * 默认 options 端点直连命中的判定（纯响应判定，不发请求、不改任何缓存）：
+     * 只有 2xx、非空、非认证/评教页面且能解析出 xnm/xqm 两个 select 时才返回 payload。
+     * 其余一切情况返回 null，由调用方回退到旧的「菜单发现 + 多候选」流程并沿用原有错误语义。
+     */
+    private fun parseDirectTermOptionsPayload(resp: HttpOutcome): TermOptionsPayload? {
+        if (resp.networkError || isAuthExpiredHttpOutcome(resp)) return null
+        if (resp.statusCode !in 200..299 || resp.body.isBlank()) return null
+        if (isEvalInterceptHtml(resp.body) || isAuthExpiredHtml(resp.body)) return null
+        return GdouSyncHtmlParser.buildTermOptionsPayload(resp.body)
+    }
+
+    private fun markTermOptionsVerified(channel: SyncChannel, payload: TermOptionsPayload) {
+        val now = System.currentTimeMillis()
+        lastVerifiedAt[channel] = now
+        termOptionsCache[channel] = now to payload
+    }
+
     private suspend fun fetchAcademicOptionsInternal(
         channel: SyncChannel,
         forceRefresh: Boolean = false
@@ -1133,11 +1140,24 @@ class GdouNativeSyncEngine(
                     return@withContext NativeCallResult.Success(cached.second)
                 }
             }
+            // v4：默认 options 端点直连优先。默认地址是正方固定的学生课表查询入口，不需要先拿菜单才知道；
+            // 以前先 await ensureMenuEndpoints 再 GET xskbcxIndex，白付一次串行 initMenu 往返。
+            // 命中有效 options 就直接返回；任何非成功/无效页面（HTTP 错误、空响应、认证/MFA/WebVPN、
+            // 评教拦截、无 select 的页面、网络错误）都原样回退下面的旧流程，由它给出与旧版一致的错误语义。
+            val directResp = executeHttp(buildJwUrl(channel, GdouSyncEndpoints.TERM_OPTIONS), "GET", channel)
+            val directPayload = parseDirectTermOptionsPayload(directResp)
+            if (directPayload != null) {
+                markTermOptionsVerified(channel, directPayload)
+                return@withContext NativeCallResult.Success(directPayload)
+            }
+            // 回退：先做菜单发现（旧流程的顺序），并把刚才直连的响应作为第一候选的预取结果消费，
+            // 不重复请求同一默认端点——失败路径的请求数与旧版持平，不会因“直连优先”而翻倍。
             val menu = ensureMenuEndpoints(channel)
             val eps = LinkedHashSet<String>().apply {
-                add("/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default")
+                add(GdouSyncEndpoints.TERM_OPTIONS)
                 addAll(menu.scheduleIndexEps)
             }
+            var prefetchedDefaultResp: HttpOutcome? = directResp
             var authOutcome: NativeCallResult.AuthExpired? = null
             var evalHint: String? = null
             var sawNetworkError = false
@@ -1146,7 +1166,13 @@ class GdouNativeSyncEngine(
 
             for (ep in eps) {
                 currentCoroutineContext().ensureActive()
-                val resp = executeHttp(buildJwUrl(channel, ep), "GET", channel)
+                val resp = if (prefetchedDefaultResp != null) {
+                    val prefetched = prefetchedDefaultResp
+                    prefetchedDefaultResp = null
+                    prefetched
+                } else {
+                    executeHttp(buildJwUrl(channel, ep), "GET", channel)
+                }
                 if (resp.networkError) {
                     sawNetworkError = true
                     continue
@@ -1195,25 +1221,9 @@ class GdouNativeSyncEngine(
                     continue
                 }
                 if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
-                    val yearSel = parseSelectOptionsFromHtml(resp.body, "xnm")
-                    val semSel = parseSelectOptionsFromHtml(resp.body, "xqm")
-                    if (yearSel.options.isNotEmpty() && semSel.options.isNotEmpty()) {
-                        val idx = yearSel.defaultIndex.coerceIn(0, yearSel.options.lastIndex)
-                        val start = (idx - 3).coerceAtLeast(0)
-                        val end = (idx + 3).coerceAtMost(yearSel.options.size)
-                        val slicedYears = yearSel.options.subList(start, end)
-                        val prettySems = semSel.options.map { opt ->
-                            TermOption(opt.value, formatSemesterText(opt.value, opt.text))
-                        }
-                        lastVerifiedAt[channel] = System.currentTimeMillis()
-                        val payload = TermOptionsPayload(
-                            yearOptions = slicedYears,
-                            semesterOptions = prettySems,
-                            defaultYearIndex = (idx - start).coerceIn(0, (slicedYears.size - 1).coerceAtLeast(0)),
-                            defaultSemesterIndex = semSel.defaultIndex.coerceIn(0, (prettySems.size - 1).coerceAtLeast(0)),
-                            isFallback = false
-                        )
-                        termOptionsCache[channel] = System.currentTimeMillis() to payload
+                    val payload = GdouSyncHtmlParser.buildTermOptionsPayload(resp.body)
+                    if (payload != null) {
+                        markTermOptionsVerified(channel, payload)
                         return@withContext NativeCallResult.Success(payload)
                     }
                 }
@@ -1534,8 +1544,8 @@ class GdouNativeSyncEngine(
         }
         // ---- 乐观快路径（仅 quickRefresh，且仅本地已有明确会话 cookie 时启用）----
         // 有 jw JSESSIONID/route（或 WebVPN ticket / wfw 会话）时，不再先串行等 establishOrVerifySession 的
-        // initMenu GET，而是直接跑 options+课表并行；options 内部的 ensureMenuEndpoints 自己会发唯一一次
-        // initMenu GET（单飞）并与课表 POST 重叠，把原来串行的 verify RTT 隐藏掉。
+        // initMenu GET，而是直接跑 options+课表并行；v4 起 options 默认端点直连成功就完全不发 initMenu，
+        // 只有默认端点失败需要回退菜单发现时才会发唯一一次 initMenu GET（单飞），并与课表 POST 重叠。
         // 无 cookie / saved 学期缺失 / 无 context 时，完全走下面的原路径。
         val optimisticEligible = context != null &&
             savedYear.trim().isNotEmpty() && savedSem.trim().isNotEmpty() &&
@@ -1551,14 +1561,13 @@ class GdouNativeSyncEngine(
                 null // 无法确定的异常：回退原 verify 路径
             }
             if (optimisticOutcome is QuickRefreshNativeOutcome.Success) {
-                // 乐观路径成功同样证明会话有效：把 options 内部拿到的菜单缓存标成刚校验，避免后续 warm
-                // 一键全同步因 lastVerifiedAt 缺失又串行 GET 一次 initMenu。menuCache 不存在时不伪造新鲜度。
+                // 乐观路径成功同样证明会话有效（options 默认端点直连成功或课表实时拉取成功）：
+                // 刷新 lastVerifiedAt，避免后续 warm 操作因缺少新鲜度标记又串行 GET 一次 initMenu。
+                // v4 起 options 直连成功不必再有 menuCache；isSessionWarm / verify 缓存只看 lastVerifiedAt。
                 val readyChannel = optimisticOutcome.channel
-                if (menuCache[readyChannel] != null) {
-                    lastVerifiedAt[readyChannel] = System.currentTimeMillis()
-                    lastReadyChannel = readyChannel
-                    cookieStore.flushAsync()
-                }
+                lastVerifiedAt[readyChannel] = System.currentTimeMillis()
+                lastReadyChannel = readyChannel
+                cookieStore.flushAsync()
                 perfPhases["verify"] = 0L
                 return@withContext optimisticOutcome
             }
@@ -1870,7 +1879,7 @@ class GdouNativeSyncEngine(
         val kbIsJson = kbResp.statusCode in 200..299 && (kbTrimmed.startsWith("{") || kbTrimmed.startsWith("["))
         if (!kbIsJson && !kbResp.authExpired && !kbResp.isMfa && !kbResp.isWebVpnDenied && !kbResp.networkError) {
             // Pre-warm schedule index once and retry discovered endpoints
-            executeHttp(buildJwUrl(channel, "/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"), "GET", channel)
+            executeHttp(buildJwUrl(channel, GdouSyncEndpoints.TERM_OPTIONS), "GET", channel)
             val discovered = ensureMenuEndpoints(channel)
             val retryEps = LinkedHashSet<String>().apply {
                 add("/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151")
@@ -1928,65 +1937,9 @@ class GdouNativeSyncEngine(
         val kbList = (root["kbList"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
         val sjkList = (root["sjkList"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
 
-        val rawCourses = mutableListOf<CourseItem>()
-        for (item in kbList) {
-            val kcmc = item.str("kcmc")
-            val xqj = item.str("xqj")
-            val jcs = item.str("jcs")
-            val zcd = item.str("zcd")
-            if (kcmc.isEmpty() || xqj.isEmpty() || jcs.isEmpty() || zcd.isEmpty()) continue
-            val weeks = parseWeeks(zcd)
-            val sec = parseSectionRange(jcs) ?: continue
-            val day = parseDayOfWeek(xqj) ?: continue
-            if (weeks.isEmpty()) continue
-            rawCourses.add(
-                CourseItem(
-                    name = normalizeCourseName(kcmc),
-                    teacher = item.str("xm"),
-                    location = item.str("cdmc"),
-                    dayOfWeek = day,
-                    startSection = sec.first,
-                    endSection = sec.second,
-                    weeks = weeks,
-                    credit = item.str("xf"),
-                    courseType = item.str("kcxzmc"),
-                    examMethod = item.str("khfsmc"),
-                    classGroup = item.str("jxbmc"),
-                    totalHours = item.str("zxs"),
-                    note = normalizeCourseRemark(item.str("xkbz")),
-                    isManual = false
-                )
-            )
-        }
-
-        val practiceCourses = mutableListOf<PracticeCourseItem>()
-        for (item in sjkList) {
-            val pName = normalizeCourseName(item.str("kcmc").ifEmpty { item.str("sjkcgs") })
-            if (pName.isEmpty()) continue
-            val wTxt = item.str("qsjsz").ifEmpty { item.str("zcd") }
-            val noteParts = mutableListOf<String>()
-            if (item.str("sjkcgs").isNotEmpty() && item.str("kcmc").isNotEmpty()) {
-                val desc = normalizeCourseRemark(item.str("sjkcgs"))
-                if (desc.isNotEmpty()) noteParts.add(desc)
-            }
-            val pLoc = normalizeCourseRemark(item.str("cdmc"))
-            if (pLoc.isNotEmpty()) noteParts.add("地点:$pLoc")
-            val pHours = normalizeCourseRemark(item.str("zxs"))
-            if (pHours.isNotEmpty()) noteParts.add("${pHours}学时")
-            practiceCourses.add(
-                PracticeCourseItem(
-                    name = pName,
-                    teacher = item.str("jsxm").ifEmpty { item.str("xm") },
-                    weeksText = wTxt,
-                    weeks = parseWeeks(wTxt),
-                    credit = item.str("xf"),
-                    courseType = item.str("kcxzmc").ifEmpty { "实践环节" },
-                    note = noteParts.joinToString(" · ")
-                )
-            )
-        }
-
-        val merged = mergeAndDistinctCourses(rawCourses)
+        val mappedCourses = mapCourseItems(kbList, sjkList)
+        val practiceCourses = mappedCourses.practiceCourses
+        val merged = mergeAndDistinctCourses(mappedCourses.courses)
         if (merged.isEmpty() && practiceCourses.isEmpty()) {
             return@withContext NativeCallResult.Failure("该学年学期未查询到课程，请核对学年学期选择")
         }
@@ -2009,7 +1962,7 @@ class GdouNativeSyncEngine(
                 practiceCourses = practiceCourses,
                 startDate = semInfo?.first,
                 totalWeeks = totalWeeks,
-                detectedCampusId = detectCampusFromKbList(kbList)
+                detectedCampusId = GdouSyncCourseParsing.detectCampusFromKbList(kbList)
             )
         )
     }
@@ -2039,9 +1992,11 @@ class GdouNativeSyncEngine(
                 val lvDef = async { syncLevelExamsGentle(channel) }
 
                 // Fast path: reuse last proven grade endpoint to skip heavy HTML warmup & sequential probing!
+                var warmProbeOutcome: PaginatedOutcome? = null
                 val cachedEp = warmGradeEndpoint(channel)
                 if (!cachedEp.isNullOrBlank()) {
                     val fastRes = queryGradesOnce(cachedEp, "", "")
+                    warmProbeOutcome = fastRes
                     if (fastRes.ok) {
                         val mapped = mapGradeItems(fastRes.items)
                         if (mapped.isNotEmpty()) {
@@ -2062,8 +2017,40 @@ class GdouNativeSyncEngine(
                     }
                 }
 
+                // v4：默认成绩端点直连优先。命中非空成绩立即返回并写入 warm 端点缓存，不再先并发
+                // 成绩页 HTML 预热 + initMenu 菜单发现；空结果 / 无权限 / HTTP / 网络 / 评教 / 认证结果
+                // 一律回退到下面的旧探测流程（预取结果会在旧候选循环中复用，不重复请求同一端点）。
+                val prefetchedGradeOutcomes = HashMap<String, PaginatedOutcome>()
+                val directGradeEp = GdouSyncEndpoints.GRADE_PRIMARY
+                // warm 端点恰好就是默认端点且刚刚查过（空结果/失败）：直接复用那次结果，别再打同一端点一次。
+                val directGradeOutcome = if (cachedEp == directGradeEp && warmProbeOutcome != null) {
+                    warmProbeOutcome
+                } else {
+                    queryGradesOnce(directGradeEp, "", "")
+                }
+                prefetchedGradeOutcomes[directGradeEp] = directGradeOutcome
+                if (directGradeOutcome.ok) {
+                    val directMapped = mapGradeItems(directGradeOutcome.items)
+                    if (directMapped.isNotEmpty()) {
+                        workingGradeEpCache[channel] = directGradeEp
+                        warmEndpointStore?.saveGradeEndpoint(channel, directGradeEp)
+                        return@coroutineScope NativeCallResult.Success(
+                            SyncedGradesNativeResult(directMapped, lvDef.await())
+                        )
+                    }
+                } else if (directGradeOutcome.authExpired || directGradeOutcome.isMfa || directGradeOutcome.isWebVpnDenied) {
+                    lvDef.cancel()
+                    invalidateSessionCache(channel)
+                    return@coroutineScope NativeCallResult.AuthExpired(
+                        resumeUrl = resolveInteractiveResumeUrl(channel, directGradeOutcome.resumeUrl),
+                        message = if (directGradeOutcome.isMfa) "需要完成二次验证" else "登录状态已过期，请重新登录",
+                        isMfa = directGradeOutcome.isMfa,
+                        isWebVpnDenied = directGradeOutcome.isWebVpnDenied
+                    )
+                }
+
                 val wDef = async {
-                    executeHttp(buildJwUrl(channel, "/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"), "GET", channel)
+                    executeHttp(buildJwUrl(channel, GdouSyncEndpoints.GRADE_WARMUP_PAGE), "GET", channel)
                 }
                 val mDef = async { ensureMenuEndpoints(channel) }
                 val warmResp = wDef.await()
@@ -2071,8 +2058,7 @@ class GdouNativeSyncEngine(
 
                 val pageDiscovered = mutableListOf<String>()
                 if (warmResp.statusCode in 200..299 && warmResp.body.isNotBlank()) {
-                    val epRe = Regex("""(/cjcx/cjcx_cx[A-Za-z0-9_]+\.html(?:\?[^'"\s)]*)?)""")
-                    epRe.findAll(warmResp.body).forEach { m ->
+                    GRADE_PAGE_EP_RE.findAll(warmResp.body).forEach { m ->
                         val rawEp = stripProxyPrefix(m.groupValues[1])
                         if (!rawEp.contains("djkscx")) {
                             val sep = if (rawEp.contains("?")) "&" else "?"
@@ -2084,12 +2070,7 @@ class GdouNativeSyncEngine(
                 val endpoints = LinkedHashSet<String>().apply {
                     addAll(discovered.gradeEps)
                     addAll(pageDiscovered)
-                    add("/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305005")
-                    add("/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005")
-                    add("/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005")
-                    add("/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305007")
-                    add("/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305007")
-                    add("/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305007")
+                    addAll(GdouSyncEndpoints.defaultGradeEndpoints)
                 }
 
                 val workingEps = mutableListOf<String>()
@@ -2101,7 +2082,7 @@ class GdouNativeSyncEngine(
 
                 for (ep in endpoints) {
                     currentCoroutineContext().ensureActive()
-                    val res = queryGradesOnce(ep, "", "")
+                    val res = prefetchedGradeOutcomes.remove(ep) ?: queryGradesOnce(ep, "", "")
                     if (!res.ok) {
                         if (res.authExpired || res.isMfa || res.isWebVpnDenied) {
                             authOutcome = NativeCallResult.AuthExpired(
@@ -2233,46 +2214,16 @@ class GdouNativeSyncEngine(
                 fallbackHint = "需先在教务页确认通知或完成评教"
             )
             if (!res.ok) return res to emptyList()
-            val mapped = mutableListOf<ExamItem>()
-            val seen = HashSet<String>()
-            for (it in res.items) {
-                val courseName = it.str("kcmc")
-                if (courseName.isEmpty()) continue
-                val yr = it.str("xnmc").ifEmpty { qXnm.ifEmpty { academicYear } }
-                val sem = resolveSemesterLabel(it.str("xqmmc"), it.str("xqm"), qXqm, "")
-                val timeRaw = it.str("kssj")
-                val seat = it.str("zwh")
-                val key = "$yr|$sem|$courseName|$timeRaw|$seat"
-                if (!seen.add(key)) continue
-                val ksmc = it.str("ksmc")
-                val mode = it.str("ksfs").ifEmpty { it.str("khfs") }
-                val examType = when {
-                    ksmc.isNotEmpty() && mode.isNotEmpty() && !ksmc.contains(mode) -> "$ksmc · $mode"
-                    ksmc.isNotEmpty() -> ksmc
-                    mode.isNotEmpty() -> mode
-                    else -> "期末考试"
-                }
-                mapped.add(
-                    ExamItem(
-                        academicYear = yr,
-                        semester = sem,
-                        courseName = courseName,
-                        examTimeRaw = timeRaw,
-                        location = it.str("cdmc").ifEmpty { ksmc },
-                        seatNumber = seat,
-                        examType = examType,
-                        campus = it.str("cdxqmc"),
-                        isManual = false
-                    )
-                )
-            }
-            return res to mapped
+            return res to mapExamItems(res.items, qXnm, qXqm, academicYear)
         }
 
         // Fast path: reuse last proven exam endpoint to skip heavy HTML warmup GET
+        var warmExamResult: Pair<PaginatedOutcome, List<ExamItem>>? = null
         val cachedExamEp = warmExamEndpoint(channel)
         if (!cachedExamEp.isNullOrBlank()) {
-            val (fastRes, fastExams) = queryExamsOnce(cachedExamEp, academicYear, semesterCode)
+            val fastResult = queryExamsOnce(cachedExamEp, academicYear, semesterCode)
+            warmExamResult = fastResult
+            val (fastRes, fastExams) = fastResult
             if (fastRes.ok && fastExams.isNotEmpty()) {
                 return@withContext NativeCallResult.Success(fastExams)
             } else if (fastRes.authExpired || fastRes.isMfa || fastRes.isWebVpnDenied) {
@@ -2289,9 +2240,38 @@ class GdouNativeSyncEngine(
             }
         }
 
+        // v4：默认考试端点直连优先。命中非空考试立即返回并写入 warm 端点缓存，不再先并发
+        // 考试页 HTML 预热 + initMenu；空/失败/无权限/评教/认证结果保持旧探测流程（预取结果复用）。
+        val prefetchedExamOutcomes = HashMap<String, Pair<PaginatedOutcome, List<ExamItem>>>()
+        val directExamEp = GdouSyncEndpoints.EXAM_PRIMARY
+        // warm 端点恰好就是默认端点且刚刚查过（空结果/失败）：直接复用那次结果，别再打同一端点一次。
+        val directExamResult = if (cachedExamEp == directExamEp && warmExamResult != null) {
+            warmExamResult
+        } else {
+            queryExamsOnce(directExamEp, academicYear, semesterCode)
+        }
+        prefetchedExamOutcomes[directExamEp] = directExamResult
+        val (directExamOutcome, directExams) = directExamResult
+        if (directExamOutcome.ok && directExams.isNotEmpty()) {
+            workingExamEpCache[channel] = directExamEp
+            warmEndpointStore?.saveExamEndpoint(channel, directExamEp)
+            return@withContext NativeCallResult.Success(directExams)
+        }
+        if (!directExamOutcome.ok &&
+            (directExamOutcome.authExpired || directExamOutcome.isMfa || directExamOutcome.isWebVpnDenied)
+        ) {
+            invalidateSessionCache(channel)
+            return@withContext NativeCallResult.AuthExpired(
+                resumeUrl = resolveInteractiveResumeUrl(channel, directExamOutcome.resumeUrl),
+                message = if (directExamOutcome.isMfa) "需要完成二次验证" else "登录状态已过期，请重新登录",
+                isMfa = directExamOutcome.isMfa,
+                isWebVpnDenied = directExamOutcome.isWebVpnDenied
+            )
+        }
+
         val (_, discovered) = coroutineScope {
             val wDef = async {
-                executeHttp(buildJwUrl(channel, "/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"), "GET", channel)
+                executeHttp(buildJwUrl(channel, GdouSyncEndpoints.EXAM_WARMUP_PAGE), "GET", channel)
             }
             val mDef = async { ensureMenuEndpoints(channel) }
             wDef.await() to mDef.await()
@@ -2299,8 +2279,7 @@ class GdouNativeSyncEngine(
 
         val endpoints = LinkedHashSet<String>().apply {
             addAll(discovered.examEps)
-            add("/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105")
-            add("/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358110")
+            addAll(GdouSyncEndpoints.defaultExamEndpoints)
         }
 
         var workingEp: String? = null
@@ -2311,7 +2290,7 @@ class GdouNativeSyncEngine(
 
         for (ep in endpoints) {
             currentCoroutineContext().ensureActive()
-            val (res, exams) = queryExamsOnce(ep, academicYear, semesterCode)
+            val (res, exams) = prefetchedExamOutcomes.remove(ep) ?: queryExamsOnce(ep, academicYear, semesterCode)
             if (!res.ok) {
                 if (res.authExpired || res.isMfa || res.isWebVpnDenied) {
                     authOutcome = NativeCallResult.AuthExpired(
@@ -2416,11 +2395,7 @@ class GdouNativeSyncEngine(
             } else {
                 allMatchedMap.values.filter { it.roomName.contains(bKw) || it.building.contains(bKw) }
             }
-            val primeCount = rooms.count { r ->
-                !NON_PRIME_ROOM_RE.containsMatchIn(r.roomName) &&
-                    !NON_PRIME_TYPE_RE.containsMatchIn(r.roomType) &&
-                    !NON_PRIME_BLD_RE.containsMatchIn(r.building)
-            }
+            val primeCount = rooms.count { r -> isPrimeStudyRoom(r) }
             val buildingCount = rooms.map { it.building }.toSet().size
             recordDiagnostic(
                 action = "查空教室",
@@ -2548,7 +2523,7 @@ class GdouNativeSyncEngine(
         val w = weekNumber.coerceIn(1, 25)
         val d = dayOfWeek.coerceIn(1, 7)
         val targetRaw = roomName.trim()
-        val targetCore = targetRaw.replace(Regex("[（(][^）)]*[）)]$"), "").trim()
+        val targetCore = targetRaw.replace(TRAILING_BRACKET_RE, "").trim()
         val targetBld = buildingName.trim()
         val shortNoBld = if (targetBld.isNotEmpty() && targetCore.startsWith(targetBld)) {
             targetCore.removePrefix(targetBld).trimStart('-', '—', ' ')
@@ -2624,7 +2599,7 @@ class GdouNativeSyncEngine(
                 val b = it.str("jxlmc").ifEmpty { it.str("lh") }
                 val bOk = targetBld.isEmpty() || if (b.isNotEmpty()) (b == targetBld || b.contains(bCore)) else (mc.contains(bCore) || mc == targetRaw)
                 val rOk = mc == targetRaw || mc == targetCore ||
-                    mc.replace(Regex("[（(][^）)]*[）)]$"), "").trim() == targetCore ||
+                    mc.replace(TRAILING_BRACKET_RE, "").trim() == targetCore ||
                     (items.size == 1 && mc.contains(qKw))
                 if (bOk && rOk) {
                     matched = it
@@ -2799,38 +2774,56 @@ class GdouNativeSyncEngine(
         )
     }
 
+    private suspend fun queryLevelExamPage(channel: SyncChannel, ep: String): PaginatedOutcome =
+        fetchPaginatedJwItems(
+            channel = channel,
+            ep = ep,
+            buildFormForPage = { pageNo ->
+                "_search=false&nd=${System.currentTimeMillis()}&queryModel.showCount=200&queryModel.currentPage=$pageNo&queryModel.sortName=&queryModel.sortOrder=asc&time=0"
+            },
+            maxPages = 5,
+            fallbackHint = ""
+        )
+
+    /**
+     * 等级考：默认端点直连先行。
+     * - 任一默认端点返回非空等级考 → 直接返回，不再发 initMenu（因此 warm 成绩端点命中时不会并发菜单 GET）；
+     * - 两个默认端点都成功但为空 → 判定无等级考，同样不再为“可能同路径”的菜单端点白跑 initMenu；
+     * - 任一默认端点非成功（HTTP/网络/评教/认证）→ 回退旧“菜单发现 + 候选探测”逻辑，保持完整性与语义。
+     */
     private suspend fun syncLevelExamsGentle(channel: SyncChannel): List<LevelExamItem> {
+        val prefetched = HashMap<String, PaginatedOutcome>()
+        for (ep in GdouSyncEndpoints.defaultLevelExamEndpoints) {
+            currentCoroutineContext().ensureActive()
+            val res = queryLevelExamPage(channel, ep)
+            prefetched[ep] = res
+            if (res.ok) {
+                val mapped = mapLevelExamItems(res.items)
+                if (mapped.isNotEmpty()) return mapped
+                // 只有服务端明确给出 totalResult（如 {"items":[],"totalResult":0}）才算“确认无等级考”；
+                // 200 的 {} / [] 这类无法确认的空壳响应仍回退旧探测，避免把异常空壳当权威空结果。
+                if (!res.hasTotalResult) return syncLevelExamsLegacy(channel, prefetched)
+                continue
+            }
+            return syncLevelExamsLegacy(channel, prefetched)
+        }
+        return emptyList()
+    }
+
+    private suspend fun syncLevelExamsLegacy(
+        channel: SyncChannel,
+        prefetched: Map<String, PaginatedOutcome>
+    ): List<LevelExamItem> {
         val discovered = ensureMenuEndpoints(channel)
         val eps = LinkedHashSet<String>().apply {
             addAll(discovered.levelExamEps)
-            add("/cjcx/djkscx_cxXsDjksxxIndex.html?doType=query&gnmkdm=N305010")
-            add("/cjcx/djkscx_cxXsDjksxxIndex.html?doType=query&gnmkdm=N358115")
+            addAll(GdouSyncEndpoints.defaultLevelExamEndpoints)
         }
         for (ep in eps) {
             currentCoroutineContext().ensureActive()
-            val res = fetchPaginatedJwItems(
-                channel = channel,
-                ep = ep,
-                buildFormForPage = { pageNo ->
-                    "_search=false&nd=${System.currentTimeMillis()}&queryModel.showCount=200&queryModel.currentPage=$pageNo&queryModel.sortName=&queryModel.sortOrder=asc&time=0"
-                },
-                maxPages = 5,
-                fallbackHint = ""
-            )
+            val res = prefetched[ep] ?: queryLevelExamPage(channel, ep)
             if (!res.ok) continue
-            val mapped = mutableListOf<LevelExamItem>()
-            val seen = HashSet<String>()
-            for (it in res.items) {
-                val examName = it.str("djksmc").ifEmpty { it.str("ksmc") }
-                val score = it.str("cj").ifEmpty { it.str("zcj").ifEmpty { it.str("dj") } }
-                if (examName.isEmpty() || score.isEmpty()) continue
-                val date = it.str("ksrq").ifEmpty { it.str("xnmc") }
-                val detail = formatLevelExamDetail(it)
-                val key = "$examName|$score|$date"
-                if (seen.add(key)) {
-                    mapped.add(LevelExamItem(examName = examName, score = score, examDate = date, detail = detail))
-                }
-            }
+            val mapped = mapLevelExamItems(res.items)
             if (mapped.isNotEmpty()) return mapped
         }
         return emptyList()
@@ -2859,7 +2852,7 @@ class GdouNativeSyncEngine(
             val n = (el as? JsonObject)?.get("zs")?.let { (it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() }
             if (n != null && n in 1..30 && n > maxWeekNo) maxWeekNo = n
         }
-        val startDate = findSemesterStartDate(arr)
+        val startDate = GdouSyncCourseParsing.findSemesterStartDate(arr)
         // 无法解析开学日期时不写 30 分钟负缓存，否则一次解析失败会被缓存半小时
         if (startDate.isNullOrBlank()) return null
         val result = startDate to (if (maxWeekNo > 0) maxWeekNo else arr.size)
@@ -2873,7 +2866,7 @@ class GdouNativeSyncEngine(
         // 的成功或失败（空结果）——失败后不会被串行放大成多轮超时。
         return singleFlight(menuFlights, channel) {
             menuCache[channel]?.let { return@singleFlight it }
-            val resp = executeHttp(buildJwUrl(channel, "/xtgl/index_initMenu.html?jsdm=xs"), "GET", channel)
+            val resp = executeHttp(buildJwUrl(channel, GdouSyncEndpoints.MENU), "GET", channel)
             if (resp.statusCode in 200..299 && resp.body.isNotBlank() && !isAuthExpiredHtml(resp.body)) {
                 val parsed = parseMenuEndpoints(resp.body)
                 menuCache[channel] = parsed
@@ -3048,29 +3041,6 @@ class GdouNativeSyncEngine(
             totalResult = totalResult,
             hasTotalResult = hasTotalResult
         )
-    }
-
-    private data class PageMeta(
-        val first: List<JsonObject>,
-        val totalPage: Int,
-        val totalResult: Int,
-        val hasTotalResult: Boolean
-    )
-
-    private fun extractJsonPageMeta(element: JsonElement): PageMeta {
-        return when (element) {
-            is JsonArray -> {
-                val list = element.mapNotNull { it as? JsonObject }
-                PageMeta(list, 1, list.size, false)
-            }
-            is JsonObject -> {
-                val items = (element["items"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-                val totalPage = (element["totalPage"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1
-                val rawTotal = (element["totalResult"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
-                PageMeta(items, totalPage, rawTotal ?: items.size, rawTotal != null)
-            }
-            else -> PageMeta(emptyList(), 1, 0, false)
-        }
     }
 
     /**
@@ -3505,146 +3475,16 @@ class GdouNativeSyncEngine(
         return base + clean
     }
 
-    private fun mapGradeItems(items: List<JsonObject>): List<GradeItem> {
-        val out = mutableListOf<GradeItem>()
-        val seen = HashSet<String>()
-        for (it in items) {
-            val courseName = it.str("kcmc")
-            if (courseName.isEmpty()) continue
-            val xnmRaw = it.str("xnm")
-            val xnmText = it.str("xnmmc").ifEmpty {
-                xnmRaw.toIntOrNull()?.let { y -> "$y-${y + 1}" } ?: "未知学年"
-            }
-            val semText = resolveSemesterLabel(it.str("xqmmc"), it.str("xqm"), "", "第一学期")
-            val jd = it.doubleVal("jd")
-            val xf = it.doubleVal("xf")
-            val subParts = mutableListOf<String>()
-            it.str("pscj").takeIf { s -> s.isNotEmpty() }?.let { s -> subParts.add("平时:$s") }
-            it.str("qzcj").takeIf { s -> s.isNotEmpty() }?.let { s -> subParts.add("期中:$s") }
-            it.str("sycj").takeIf { s -> s.isNotEmpty() }?.let { s -> subParts.add("实验:$s") }
-            it.str("qmcj").takeIf { s -> s.isNotEmpty() }?.let { s -> subParts.add("期末:$s") }
-            val score = it.str("cj").ifEmpty { it.str("bfzcj") }
-            val examNature = resolveGradeExamNature(it.str("ksxz"), it.str("cxbj"), it.str("kcbj"))
-            val key = "$xnmText|$semText|$courseName|$score|$examNature"
-            if (!seen.add(key)) continue
-            out.add(
-                GradeItem(
-                    academicYear = xnmText,
-                    semester = semText,
-                    courseName = courseName,
-                    score = score,
-                    gradePoint = jd,
-                    credit = xf,
-                    courseType = it.str("kcxzmc").ifEmpty { it.str("kclbmc") },
-                    examNature = examNature,
-                    teacher = it.str("jsxm").ifEmpty { it.str("rkjs") },
-                    breakdown = subParts.joinToString(" · "),
-                    isSimulated = false
-                )
-            )
-        }
-        return out
-    }
-
-    private fun normalizeEmptyRooms(rawItems: List<JsonObject>, fallbackCampus: String): LinkedHashMap<String, EmptyClassroomItem> {
-        val map = LinkedHashMap<String, EmptyClassroomItem>()
-        for (it in rawItems) {
-            val roomName = it.str("cdmc").ifEmpty { it.str("cdbh") }
-            if (roomName.isEmpty()) continue
-            var building = it.str("jxlmc").ifEmpty { it.str("lh") }
-            val roomType = it.str("cdlbmc").ifEmpty { "普通教室" }
-            if (NON_STUDY_BLD_RE.containsMatchIn(building) ||
-                NON_STUDY_TYPE_RE.containsMatchIn(roomType) ||
-                NON_STUDY_ROOM_RE.containsMatchIn(roomName)
-            ) {
-                continue
-            }
-            if (building.isEmpty()) {
-                building = BUILDING_PREFIX_RE.find(roomName)?.groupValues?.getOrNull(1) ?: "综合教学区"
-            }
-            val key = "$building|$roomName"
-            if (!map.containsKey(key)) {
-                map[key] = EmptyClassroomItem(
-                    roomName = roomName,
-                    building = building,
-                    roomType = roomType,
-                    seats = it.str("kwzws").ifEmpty { it.str("zws") },
-                    campus = it.str("xqmc").ifEmpty { fallbackCampus }
-                )
-            }
-        }
-        return map
-    }
-
-    private fun JsonObject.str(key: String): String {
-        val p = this[key] as? JsonPrimitive ?: return ""
-        val raw = p.contentOrNull ?: return ""
-        return if (raw == "null") "" else raw.trim()
-    }
-
-    private fun JsonObject.doubleVal(key: String): Double {
-        val p = this[key] as? JsonPrimitive ?: return 0.0
-        return p.doubleOrNull ?: p.contentOrNull?.trim()?.toDoubleOrNull() ?: 0.0
-    }
-
     companion object {
         private const val MOBILE_CHROME_UA =
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
-
+        private val TITLE_RE = GdouSyncHtmlParser.TITLE_RE
+        private val WS_RE = GdouSyncHtmlParser.WS_RE
         private val CAS_TICKET_RE = Regex("""[?&]ticket=([^&#\s]+)""", RegexOption.IGNORE_CASE)
-        private val TITLE_RE = Regex("""<title[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
-        private val HEAD_RE = Regex("""<head\b[^>]*>[\s\S]*?</head>""", RegexOption.IGNORE_CASE)
-        private val COMMENT_RE = Regex("""<!--[\s\S]*?-->""")
-        private val SCRIPT_RE = Regex("""<script\b[^>]*>[\s\S]*?</script>""", RegexOption.IGNORE_CASE)
-        private val STYLE_RE = Regex("""<style\b[^>]*>[\s\S]*?</style>""", RegexOption.IGNORE_CASE)
-        private val NOSCRIPT_RE = Regex("""<noscript\b[^>]*>[\s\S]*?</noscript>""", RegexOption.IGNORE_CASE)
-        private val TAG_RE = Regex("""<[^>]+>""")
-        private val WS_RE = Regex("""\s+""")
-
-        private val JW_MODULE_DOM_RE = Regex(
-            """id\s*=\s*["'](?:xnm|xqm|xqh_id|cdNav|yhxx|tabGrid|ajaxForm)["']|clickMenu\s*\(""",
-            RegexOption.IGNORE_CASE
-        )
-        private val AUTH_FORM_DOM_RE = Regex(
-            """id\s*=\s*["']?(?:loginFromId|pwdFromId|phoneFromId|pwdEncryptSalt|cas-login|yhm)["']?|name\s*=\s*["']mm["']|wengine-vpn/js/css/login\.css|action\s*=\s*["'][^"']*/authserver/login|/wengine-vpn/(?:denied|failed)|cas_login=true""",
-            RegexOption.IGNORE_CASE
-        )
-        private val STRONG_AUTH_TITLE_RE = Regex(
-            """统一身份认证|web\s*vpn|webvpn|用户登录|访问被拒绝|访问出错|多因子|cas\s*login|登录""",
-            RegexOption.IGNORE_CASE
-        )
-        private val STRONG_AUTH_BODY_RE = Regex(
-            """统一身份认证平台|请先登录|登录超时|会话超时|会话已过期|会话已失效|重新登录|未在本地用户库注册|您没有权限访问该资源|该网站无法访问""",
-            RegexOption.IGNORE_CASE
-        )
-        private val SHORT_AUTH_RAW_RE = Regex(
-            """login_slogin|login_tickit|authserver/login|cas/login|请先登录|登录超时|会话超时|会话已过期|重新登录""",
-            RegexOption.IGNORE_CASE
-        )
-        private val WEAK_AUTH_BODY_RE = Regex(
-            """统一身份认证|用户登录|web\s*vpn|webvpn|统一认证""",
-            RegexOption.IGNORE_CASE
-        )
-        private val WEAK_AUTH_RAW_RE = Regex(
-            """cas_login|wengine-vpn/denied|wengine-vpn/failed""",
-            RegexOption.IGNORE_CASE
-        )
-        private val EVAL_INTERCEPT_RE = Regex(
-            """(?:完成|未通过|未完成|请先)[^<\n]{0,16}(?:教学评价|评教|问卷)|(?:教学评价|问卷调查|课程未通过)[^<\n]{0,20}(?:未通过|确认后方可|未完成)|确认后方可(?:进行|查询|进入|使用|操作)|你有课程未通过|未通过.*(?:评价|评教)|(?:评价|评教).*未通过"""
-        )
-
-        private val CLICK_MENU_RE = Regex("""clickMenu\(\s*['"]([A-Za-z0-9_]+)['"]\s*,\s*['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]*)['"])?""")
-        private val OPTION_RE = Regex("""<option\b([^>]*)>([\s\S]*?)</option>""", RegexOption.IGNORE_CASE)
-        private val VALUE_ATTR_RE = Regex("""value\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", RegexOption.IGNORE_CASE)
-        private val SELECTED_ATTR_RE = Regex("""\bselected\b""", RegexOption.IGNORE_CASE)
-
-        private val NON_STUDY_BLD_RE = Regex("""线上教学|无楼号|体育课场地|田径运动场|体育场|体育馆|动物科学基地|动物医院|林学后山基地|林果楼|^工厂$""")
-        private val NON_STUDY_TYPE_RE = Regex("""网络教室|运动场|操场|录像""")
-        private val NON_STUDY_ROOM_RE = Regex("""网络教学平台|腾讯会议|钉钉直播|微信直播|超星平台|腾讯课堂|线上教学|^校外$|足球场|篮球场|排球场|网球场|羽毛球|游泳池|校道|田径运动场|台球室|乒乓球室|健身室|牛舍|鸡舍|羊舍|动物房|室外基地|后山基地|气象观测场|大厅前空地""")
-        private val BUILDING_PREFIX_RE = Regex("""^(第二实验综合楼|轮机实验楼|水产科技楼|海科楼一|艺海楼[ABC]?|广学楼|明德楼|钟海楼|博文楼|兴教楼|兴海楼|兴农楼|望海楼|图海楼|海科楼|海博楼|海驰楼|海润楼|慎思楼|厚为楼|博学楼|明辨楼|海纳楼|海行楼|济航楼|厚德楼|铭德楼|海阳馆|济海楼|电教楼|实验楼|教学楼)""")
-        private val NON_PRIME_ROOM_RE = Regex("""实验室|实训|机房|语音|画室|琴房|多功能厅|咖啡|活动中心""")
-        private val NON_PRIME_TYPE_RE = Regex("""语音室|计算机房|多功能计算机房|设计教室|画室|绘图教室|艺术类|声乐|键盘|琴房|舞蹈|实验剧场""")
-        private val NON_PRIME_BLD_RE = Regex("""工程训练中心|轮机实验楼|水产科技楼|第二实验综合楼|智能制造""")
+        private val GRADE_PAGE_EP_RE = Regex("""(/cjcx/cjcx_cx[A-Za-z0-9_]+\.html(?:\?[^'"\s)]*)?)""")
+        private val TRAILING_BRACKET_RE = Regex("""[（(][^）)]*[）)]$""")
+        private val MENU_ATTR_SAMPLE_RE = Regex("""(?:onclick|href|data-[a-z0-9-]+)\s*=\s*["'][^"']*(?:kbcx|cjcx|kwgl|cdjy|gnmkdm|Menu|\.html)[^"']*["']""", RegexOption.IGNORE_CASE)
+        private val CJK_RE = Regex("[\\u4e00-\\u9fa5]")
 
         /**
          * 1x1 透明 PNG（用于认证 WebView 拦截 3.23MB one1.png / 492KB login_bg.png 等纯装饰背景图，大幅加速登录页打开）
@@ -3661,136 +3501,32 @@ class GdouNativeSyncEngine(
             0x42, 0x60, 0x82.toByte()
         )
 
-        /**
-         * 判断认证页静态请求是否为纯装饰超大背景图（绝不拦截验证码、二维码、校徽、CSS/JS）。
-         */
-        fun isHeavyDecorativeAuthAsset(url: String?): Boolean {
-            val lower = url.orEmpty().lowercase(Locale.US)
-            if (lower.isBlank()) return false
-            return lower.contains("/gdouthemedz/static/dzimages/one") ||
-                lower.contains("/gdouthemedz/static/web/images/login_bg") ||
-                lower.contains("/gdouthemedz/static/dzimages/goleft") ||
-                lower.contains("/gdouthemedz/static/dzimages/goright") ||
-                lower.contains("/shiyongbanzhu.html")
-        }
+        // ---- 以下公开静态入口保留原签名，实现已抽到 GdouSyncHtmlParser / GdouSyncCourseParsing；行为不变 ----
 
-        internal data class HtmlParts(val raw: String, val title: String, val visibleText: String)
+        fun isHeavyDecorativeAuthAsset(url: String?): Boolean =
+            GdouSyncHtmlParser.isHeavyDecorativeAuthAsset(url)
 
-        internal fun extractHtmlParts(rawText: String?): HtmlParts {
-            val raw = rawText.orEmpty()
-            val title = TITLE_RE.find(raw)?.groupValues?.getOrNull(1)?.replace(WS_RE, " ")?.trim().orEmpty()
-            val noHead = HEAD_RE.replace(raw, " ")
-            val noScripts = NOSCRIPT_RE.replace(
-                STYLE_RE.replace(
-                    SCRIPT_RE.replace(
-                        COMMENT_RE.replace(noHead, " "),
-                        " "
-                    ),
-                    " "
-                ),
-                " "
-            )
-            val visible = TAG_RE.replace(noScripts, " ").replace(WS_RE, " ").trim()
-            return HtmlParts(raw, title, visible)
-        }
+        internal fun extractHtmlParts(rawText: String?): GdouSyncHtmlParser.HtmlParts =
+            GdouSyncHtmlParser.extractHtmlParts(rawText)
 
-        fun hasJwModuleDom(rawText: String?): Boolean = JW_MODULE_DOM_RE.containsMatchIn(rawText.orEmpty())
+        fun hasJwModuleDom(rawText: String?): Boolean = GdouSyncHtmlParser.hasJwModuleDom(rawText)
 
-        fun hasAuthFormDom(rawText: String?): Boolean = AUTH_FORM_DOM_RE.containsMatchIn(rawText.orEmpty())
+        fun hasAuthFormDom(rawText: String?): Boolean = GdouSyncHtmlParser.hasAuthFormDom(rawText)
 
-        fun isStrongAuthExpiredHtml(rawText: String?): Boolean {
-            val p = extractHtmlParts(rawText)
-            val hasJw = hasJwModuleDom(p.raw)
-            if (hasAuthFormDom(p.raw) && !hasJw) return true
-            if (STRONG_AUTH_TITLE_RE.containsMatchIn(p.title) && !hasJw) return true
-            if (STRONG_AUTH_BODY_RE.containsMatchIn(p.visibleText) && !hasJw) return true
-            if (!hasJw && p.visibleText.length < 80 && SHORT_AUTH_RAW_RE.containsMatchIn(p.raw)) return true
-            return false
-        }
+        fun isStrongAuthExpiredHtml(rawText: String?): Boolean = GdouSyncHtmlParser.isStrongAuthExpiredHtml(rawText)
 
-        fun isEvalInterceptHtml(rawText: String?): Boolean {
-            if (isStrongAuthExpiredHtml(rawText)) return false
-            val p = extractHtmlParts(rawText)
-            return EVAL_INTERCEPT_RE.containsMatchIn(p.visibleText)
-        }
+        fun isEvalInterceptHtml(rawText: String?): Boolean = GdouSyncHtmlParser.isEvalInterceptHtml(rawText)
 
-        /**
-         * 401/901 是明确的未认证/会话失效；403 还可能是模块级无权限，必须由 [isAuthExpiredHttpOutcome]
-         * 结合响应体（认证表单/强认证提示）或最终 URL（authserver / cas/login / MFA）再判断。
-         */
-        fun isAuthExpiredStatus(status: Int): Boolean = status == 401 || status == 901
+        fun isAuthExpiredStatus(status: Int): Boolean = GdouSyncHtmlParser.isAuthExpiredStatus(status)
 
-        fun isAuthExpiredHtml(rawText: String?): Boolean {
-            if (isStrongAuthExpiredHtml(rawText)) return true
-            val p = extractHtmlParts(rawText)
-            if (hasJwModuleDom(p.raw)) return false
-            return WEAK_AUTH_BODY_RE.containsMatchIn(p.visibleText) || WEAK_AUTH_RAW_RE.containsMatchIn(p.raw)
-        }
+        fun isAuthExpiredHtml(rawText: String?): Boolean = GdouSyncHtmlParser.isAuthExpiredHtml(rawText)
 
-        fun classifyNonJsonHtml(rawText: String?, fallbackMsg: String): String {
-            val t = rawText.orEmpty()
-            if (isEvalInterceptHtml(t)) {
-                return "需先在正方教务页确认通知或完成教学评价后再同步"
-            }
-            if (isAuthExpiredHtml(t)) {
-                return "登录状态已过期，请重新登录"
-            }
-            if (Regex("无操作权限|无权限|未开放|非查询时间").containsMatchIn(t)) {
-                return "教务当前暂未开放该查询入口"
-            }
-            return fallbackMsg.ifBlank { "教务返回了非数据页，请稍后重试" }
-        }
+        fun classifyNonJsonHtml(rawText: String?, fallbackMsg: String): String =
+            GdouSyncHtmlParser.classifyNonJsonHtml(rawText, fallbackMsg)
 
-        fun stripProxyPrefix(rawPath: String?): String {
-            var s = rawPath.orEmpty().trim()
-            if (s.isEmpty()) return "/"
-            s = s.replace(Regex("""^https?://[^/]+""", RegexOption.IGNORE_CASE), "")
-            s = s.replace(Regex("""^/https?://[^/]+""", RegexOption.IGNORE_CASE), "")
-            s = s.replace(Regex("""^/(?:http|https|https-\d+|http-\d+)/[0-9a-f]{16,}""", RegexOption.IGNORE_CASE), "")
-            return if (s.startsWith("/")) s else "/$s"
-        }
+        fun stripProxyPrefix(rawPath: String?): String = GdouSyncHtmlParser.stripProxyPrefix(rawPath)
 
-        fun parseMenuEndpoints(html: String): DiscoveredMenuEndpoints {
-            val gradeEps = LinkedHashSet<String>()
-            val examEps = LinkedHashSet<String>()
-            val levelExamEps = LinkedHashSet<String>()
-            val scheduleIndexEps = LinkedHashSet<String>()
-            val scheduleDataEps = LinkedHashSet<String>()
-            val dynamicLinks = mutableListOf<DynamicMenuEntry>()
-            val seenDynamic = HashSet<String>()
-
-            CLICK_MENU_RE.findAll(html).forEach { m ->
-                val code = m.groupValues[1]
-                val path = stripProxyPrefix(m.groupValues[2])
-                val title = m.groupValues.getOrNull(3).orEmpty().trim()
-                val sep = if (path.contains("?")) "&" else "?"
-                if (path.contains("djkscx")) {
-                    levelExamEps.add("$path${sep}doType=query&gnmkdm=$code")
-                } else if (path.contains("/cjcx/")) {
-                    gradeEps.add("$path${sep}doType=query&gnmkdm=$code")
-                }
-                if (path.contains("/kwgl/") && path.contains("kscx")) {
-                    examEps.add("$path${sep}doType=query&gnmkdm=$code")
-                }
-                if (path.contains("/kbcx/") && path.contains("xskbcx")) {
-                    val hasGm = path.contains("gnmkdm=")
-                    scheduleIndexEps.add(if (hasGm) path else "$path${sep}gnmkdm=$code&layout=default")
-                    scheduleDataEps.add("/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=$code")
-                }
-                if (title.isNotEmpty() && seenDynamic.add("$code|$path")) {
-                    val navPath = if (path.contains("gnmkdm=")) path else "$path${sep}gnmkdm=$code&layout=default"
-                    dynamicLinks.add(DynamicMenuEntry(code, navPath, title))
-                }
-            }
-            return DiscoveredMenuEndpoints(
-                gradeEps = gradeEps.toList(),
-                examEps = examEps.toList(),
-                levelExamEps = levelExamEps.toList(),
-                scheduleIndexEps = scheduleIndexEps.toList(),
-                scheduleDataEps = scheduleDataEps.toList(),
-                dynamicLinks = dynamicLinks
-            )
-        }
+        fun parseMenuEndpoints(html: String): DiscoveredMenuEndpoints = GdouSyncHtmlParser.parseMenuEndpoints(html)
 
         data class ParsedSelectOptions(
             val options: List<TermOption>,
@@ -3799,293 +3535,38 @@ class GdouNativeSyncEngine(
         )
 
         fun parseSelectOptionsFromHtml(html: String, idOrName: String): ParsedSelectOptions {
-            val selectRe = Regex(
-                """<select\b[^>]*(?:id|name)\s*=\s*["']${Regex.escape(idOrName)}["'][^>]*>([\s\S]*?)</select>""",
-                RegexOption.IGNORE_CASE
-            )
-            val match = selectRe.find(html) ?: return ParsedSelectOptions(emptyList(), 0, "")
-            val inner = match.groupValues[1]
-            val opts = mutableListOf<TermOption>()
-            var defIdx = 0
-            OPTION_RE.findAll(inner).forEach { om ->
-                val attrs = om.groupValues[1]
-                val vm = VALUE_ATTR_RE.find(attrs)
-                val value = (vm?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() } ?: "").trim()
-                if (value.isEmpty()) return@forEach
-                val text = TAG_RE.replace(om.groupValues[2], "").replace("&nbsp;", " ").replace(WS_RE, " ").trim().ifEmpty { value }
-                if (SELECTED_ATTR_RE.containsMatchIn(attrs)) {
-                    defIdx = opts.size
-                }
-                opts.add(TermOption(value, text))
-            }
-            val selectedVal = opts.getOrNull(defIdx)?.value.orEmpty()
-            return ParsedSelectOptions(opts, defIdx, selectedVal)
+            val r = GdouSyncHtmlParser.parseSelectOptionsFromHtml(html, idOrName)
+            return ParsedSelectOptions(r.options, r.defaultIndex, r.selectedValue)
         }
 
-        fun formatSemesterText(rawVal: String, rawText: String): String {
-            val v = rawVal.trim()
-            val t = rawText.trim()
-            if (v == "3" || t == "1") return "第一学期"
-            if (v == "12" || t == "2") return "第二学期"
-            if (v == "16" || t == "3") return "第三学期"
-            return t.ifEmpty { v }
-        }
+        fun formatSemesterText(rawVal: String, rawText: String): String =
+            GdouSyncCourseParsing.formatSemesterText(rawVal, rawText)
 
-        fun parseWeeks(weekStr: String): List<Int> {
-            if (weekStr.isBlank()) return emptyList()
-            val groups = weekStr.replace(Regex("[，、;；]"), ",").split(",")
-            val weeks = sortedSetOf<Int>()
-            val rangeRe = Regex("""第?(\d+)\s*[-~～]\s*(\d+)\s*周?""")
-            val singleRe = Regex("""第?(\d+)\s*周?""")
-            for (g in groups) {
-                val item = g.trim()
-                val rm = rangeRe.find(item)
-                val sm = if (rm == null) singleRe.find(item) else null
-                val s: Int
-                val e: Int
-                if (rm != null) {
-                    s = rm.groupValues[1].toIntOrNull() ?: continue
-                    e = rm.groupValues[2].toIntOrNull() ?: continue
-                } else if (sm != null) {
-                    val n = sm.groupValues[1].toIntOrNull() ?: continue
-                    s = n
-                    e = n
-                } else continue
-                if (s < 1 || e < s || e > 40) continue
-                val oddOnly = item.contains("(单)") || item.contains("（单）") || item.contains("单周")
-                val evenOnly = item.contains("(双)") || item.contains("（双）") || item.contains("双周")
-                for (w in s..e) {
-                    if (oddOnly && w % 2 == 0) continue
-                    if (evenOnly && w % 2 != 0) continue
-                    weeks.add(w)
-                }
-            }
-            return weeks.toList()
-        }
+        fun parseWeeks(weekStr: String): List<Int> = GdouSyncCourseParsing.parseWeeks(weekStr)
 
-        fun parseSectionRange(sectionStr: String): Pair<Int, Int>? {
-            val m = Regex("""(\d+)\s*(?:[-~～]\s*(\d+))?""").find(sectionStr) ?: return null
-            val s = m.groupValues[1].toIntOrNull() ?: return null
-            val e = m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: s
-            if (s < 1 || e < s) return null
-            return s to e
-        }
+        fun parseSectionRange(sectionStr: String): Pair<Int, Int>? =
+            GdouSyncCourseParsing.parseSectionRange(sectionStr)
 
-        fun parseDayOfWeek(raw: String): Int? {
-            raw.trim().toIntOrNull()?.takeIf { it in 1..7 }?.let { return it }
-            val s = raw.trim()
-            return when {
-                s.contains("一") || s.contains("1") -> 1
-                s.contains("二") || s.contains("2") -> 2
-                s.contains("三") || s.contains("3") -> 3
-                s.contains("四") || s.contains("4") -> 4
-                s.contains("五") || s.contains("5") -> 5
-                s.contains("六") || s.contains("6") -> 6
-                s.contains("日") || s.contains("天") || s.contains("7") -> 7
-                else -> null
-            }
-        }
+        fun parseDayOfWeek(raw: String): Int? = GdouSyncCourseParsing.parseDayOfWeek(raw)
 
-        fun normalizeCourseName(rawName: String): String {
-            val name = rawName.trim()
-            val m = Regex("""^[（(]([^（）()]+)[）)]\s*""").find(name) ?: return name
-            val rest = name.substring(m.range.last + 1)
-            return if (rest.isNotEmpty()) "$rest(${m.groupValues[1]})" else name
-        }
+        fun normalizeCourseName(rawName: String): String = GdouSyncCourseParsing.normalizeCourseName(rawName)
 
-        fun normalizeCourseRemark(raw: String): String {
-            val s = raw.replace(Regex("""[\u00a0\s]+"""), " ").trim()
-            return if (s.isEmpty() || s == "无" || s == "-" || s == "--" || s == "null") "" else s
-        }
+        fun normalizeCourseRemark(raw: String): String = GdouSyncCourseParsing.normalizeCourseRemark(raw)
 
-        private fun mergeNoteText(a: String, b: String): String {
-            val na = a.trim()
-            val nb = b.trim()
-            if (na.isEmpty()) return nb
-            if (nb.isEmpty() || na.contains(nb)) return na
-            if (nb.contains(na)) return nb
-            return "$na · $nb"
-        }
+        fun mergeAndDistinctCourses(courses: List<CourseItem>): List<CourseItem> =
+            GdouSyncCourseParsing.mergeAndDistinctCourses(courses)
 
-        fun mergeAndDistinctCourses(courses: List<CourseItem>): List<CourseItem> {
-            if (courses.size <= 1) return courses
-            val list = courses.map { it.copy(weeks = it.weeks.distinct().sorted()) }
-                .sortedWith(
-                    compareBy<CourseItem> { it.name }
-                        .thenBy { it.teacher }
-                        .thenBy { it.location }
-                        .thenBy { it.dayOfWeek }
-                        .thenBy { it.weeks.joinToString(",") }
-                        .thenBy { it.startSection }
-                )
-            val step1 = mutableListOf<CourseItem>()
-            var cur = list.first()
-            for (i in 1 until list.size) {
-                val nxt = list[i]
-                val sameMeta = cur.name == nxt.name &&
-                    cur.teacher == nxt.teacher &&
-                    cur.location == nxt.location &&
-                    cur.dayOfWeek == nxt.dayOfWeek &&
-                    cur.weeks == nxt.weeks
-                if (sameMeta && cur.endSection + 1 == nxt.startSection) {
-                    cur = cur.copy(endSection = nxt.endSection, note = mergeNoteText(cur.note, nxt.note))
-                } else if (sameMeta && cur.startSection == nxt.startSection && cur.endSection == nxt.endSection) {
-                    cur = cur.copy(note = mergeNoteText(cur.note, nxt.note))
-                } else {
-                    step1.add(cur)
-                    cur = nxt
-                }
-            }
-            step1.add(cur)
+        fun resolveSemesterLabel(xqmmc: String, xqm: String, fallbackXqm: String, defaultLabel: String): String =
+            GdouSyncCourseParsing.resolveSemesterLabel(xqmmc, xqm, fallbackXqm, defaultLabel)
 
-            val sorted2 = step1.sortedWith(
-                compareBy<CourseItem> { it.name }
-                    .thenBy { it.teacher }
-                    .thenBy { it.location }
-                    .thenBy { it.dayOfWeek }
-                    .thenBy { it.startSection }
-                    .thenBy { it.endSection }
-            )
-            val step2 = mutableListOf<CourseItem>()
-            cur = sorted2.first()
-            for (i in 1 until sorted2.size) {
-                val nxt = sorted2[i]
-                val sameSlot = cur.name == nxt.name &&
-                    cur.teacher == nxt.teacher &&
-                    cur.location == nxt.location &&
-                    cur.dayOfWeek == nxt.dayOfWeek &&
-                    cur.startSection == nxt.startSection &&
-                    cur.endSection == nxt.endSection
-                if (sameSlot) {
-                    cur = cur.copy(
-                        weeks = (cur.weeks + nxt.weeks).distinct().sorted(),
-                        note = mergeNoteText(cur.note, nxt.note)
-                    )
-                } else {
-                    step2.add(cur)
-                    cur = nxt
-                }
-            }
-            step2.add(cur)
-            return step2
-        }
+        fun resolveGradeExamNature(ksxz: String, cxbj: String, kcbj: String): String =
+            GdouSyncCourseParsing.resolveGradeExamNature(ksxz, cxbj, kcbj)
 
-        private fun normalizeDate(raw: String): String? {
-            val m = Regex("""(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})""").find(raw) ?: return null
-            return "${m.groupValues[1]}-${m.groupValues[2].padStart(2, '0')}-${m.groupValues[3].padStart(2, '0')}"
-        }
+        fun getDefaultAcademicYear(today: LocalDate = LocalDate.now()): Int =
+            GdouSyncCourseParsing.getDefaultAcademicYear(today)
 
-        private fun findSemesterStartDate(el: JsonElement?): String? {
-            if (el == null) return null
-            when (el) {
-                is JsonPrimitive -> return normalizeDate(el.contentOrNull.orEmpty())
-                is JsonArray -> {
-                    val w1 = el.firstOrNull { item ->
-                        val o = item as? JsonObject ?: return@firstOrNull false
-                        val zs = (o["zs"] as? JsonPrimitive)?.contentOrNull
-                        val zsmc = (o["zsmc"] as? JsonPrimitive)?.contentOrNull
-                        zs == "1" || zsmc == "1"
-                    } ?: el.firstOrNull()
-                    findSemesterStartDate(w1)?.let { return it }
-                    for (item in el) {
-                        findSemesterStartDate(item)?.let { return it }
-                    }
-                    return null
-                }
-                is JsonObject -> {
-                    for (f in listOf("zrq", "zcrq", "rq", "ksrq")) {
-                        (el[f] as? JsonPrimitive)?.contentOrNull?.let { s ->
-                            normalizeDate(s)?.let { return it }
-                        }
-                    }
-                    for (v in el.values) {
-                        findSemesterStartDate(v)?.let { return it }
-                    }
-                    return null
-                }
-            }
-        }
-
-        private fun detectCampusFromKbList(kbList: List<JsonObject>): String {
-            var huguang = 0
-            var haibin = 0
-            var yangjiang = 0
-            val hgRe = Regex("""广学楼|明德楼|钟海楼|博文楼|兴海楼|兴教楼|兴农楼|望海楼|图海楼|艺海楼|海科楼|海博楼|水产科技楼|第二实验综合楼|主楼|科技楼""")
-            val yjRe = Regex("""慎思楼|海纳楼|厚为楼|博学楼|明辨楼|海科楼一|海行楼|济航楼|海阳馆|海驰楼|海润楼|厚德楼|铭德楼""")
-            val hbRe = Regex("""^实\d|海滨|轮机实验楼|电教楼|济海楼""")
-            for (raw in kbList) {
-                val xq = ((raw["xqmc"] as? JsonPrimitive)?.contentOrNull ?: (raw["cdxqmc"] as? JsonPrimitive)?.contentOrNull).orEmpty()
-                val loc = (raw["cdmc"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                when {
-                    xq.contains("湖光") -> huguang += 3
-                    xq.contains("海滨") -> haibin += 3
-                    xq.contains("阳江") -> yangjiang += 3
-                }
-                when {
-                    hgRe.containsMatchIn(loc) -> huguang += 1
-                    yjRe.containsMatchIn(loc) -> yangjiang += 1
-                    hbRe.containsMatchIn(loc) -> haibin += 1
-                }
-            }
-            val best = listOf("huguang" to huguang, "haibin" to haibin, "yangjiang" to yangjiang).maxByOrNull { it.second }
-            return if (best != null && best.second > 0) best.first else ""
-        }
-
-        fun resolveSemesterLabel(xqmmc: String, xqm: String, fallbackXqm: String, defaultLabel: String): String {
-            val xq = xqmmc.trim()
-            if (xq == "1" || xq == "第一学期") return "第一学期"
-            if (xq == "2" || xq == "第二学期") return "第二学期"
-            if (xq == "3" || xq == "第三学期") return "第三学期"
-            if (xq.isNotEmpty()) return xq
-            val code = xqm.trim().ifEmpty { fallbackXqm.trim() }
-            return when (code) {
-                "3" -> "第一学期"
-                "12" -> "第二学期"
-                "16" -> "第三学期"
-                else -> defaultLabel
-            }
-        }
-
-        fun resolveGradeExamNature(ksxz: String, cxbj: String, kcbj: String): String {
-            val rawKsxz = ksxz.trim()
-            val rawCxbj = cxbj.trim()
-            val rawKcbj = kcbj.trim()
-            val isRetake = rawCxbj == "1" || rawCxbj == "是" || rawCxbj.contains("重修") || rawKcbj.contains("重修")
-            if (isRetake && (rawKsxz.isEmpty() || rawKsxz == "正常考试" || rawKsxz == "初修")) return "重修"
-            if (rawKcbj.isNotEmpty() && rawKcbj != "主修" && (rawKsxz.isEmpty() || rawKsxz == "正常考试")) return rawKcbj
-            return rawKsxz.ifEmpty { "正常考试" }
-        }
-
-        private fun formatLevelExamDetail(it: JsonObject): String {
-            fun s(k: String): String = (it[k] as? JsonPrimitive)?.contentOrNull?.takeUnless { v -> v == "null" }?.trim().orEmpty()
-            val parts = mutableListOf<String>()
-            s("tlcj").takeIf { it.isNotEmpty() }?.let { parts.add("听力:$it") }
-            s("ydcj").takeIf { it.isNotEmpty() }?.let { parts.add("阅读:$it") }
-            s("xzcj").takeIf { it.isNotEmpty() }?.let { parts.add("写作:$it") }
-            s("zhcj").takeIf { it.isNotEmpty() }?.let { parts.add("综合:$it") }
-            s("bscj").takeIf { it.isNotEmpty() }?.let { parts.add("笔试:$it") }
-            s("kscj").takeIf { it.isNotEmpty() }?.let { parts.add("口/机试:$it") }
-            val ksfs = s("ksfs")
-            if (ksfs.isNotEmpty() && parts.none { it.contains(ksfs) }) parts.add(ksfs)
-            return parts.joinToString(" · ")
-        }
-
-        fun getDefaultAcademicYear(today: LocalDate = LocalDate.now()): Int {
-            return if (today.monthValue >= 8) today.year else today.year - 1
-        }
-
-        fun isDefaultFirstSemester(today: LocalDate = LocalDate.now()): Boolean {
-            return today.monthValue >= 8 || today.monthValue == 1
-        }
-
-        private data class CourseSlotFingerprint(
-            val name: String,
-            val dayOfWeek: Int,
-            val startSection: Int,
-            val endSection: Int,
-            val weeks: List<Int>,
-            val location: String
-        )
+        fun isDefaultFirstSemester(today: LocalDate = LocalDate.now()): Boolean =
+            GdouSyncCourseParsing.isDefaultFirstSemester(today)
 
         /**
          * 轻量纯本地调课变动比对：仅比对教务同步课程（忽略用户手动加课），
@@ -4095,103 +3576,8 @@ class GdouNativeSyncEngine(
             previousCourses: List<CourseItem>,
             nextCourses: List<CourseItem>,
             practiceCount: Int = 0
-        ): CourseRefreshDiffSummary {
-            val prevSynced = previousCourses.filter { !it.isManual }
-            val nextSynced = nextCourses.filter { !it.isManual }
-            val practiceTag = if (practiceCount > 0) "（含实践 ${practiceCount} 门）" else ""
-
-            if (prevSynced.isEmpty()) {
-                return CourseRefreshDiffSummary(
-                    hasChanges = nextSynced.isNotEmpty(),
-                    addedCount = nextSynced.size,
-                    message = "课表已同步：共 ${nextSynced.size} 条课程$practiceTag"
-                )
-            }
-
-            fun toFp(c: CourseItem) = CourseSlotFingerprint(
-                name = c.name.trim(),
-                dayOfWeek = c.dayOfWeek,
-                startSection = c.startSection,
-                endSection = c.endSection,
-                weeks = c.weeks.distinct().sorted(),
-                location = c.location.trim()
-            )
-
-            val prevCounts = LinkedHashMap<CourseSlotFingerprint, Int>()
-            for (c in prevSynced) {
-                val fp = toFp(c)
-                prevCounts[fp] = (prevCounts[fp] ?: 0) + 1
-            }
-            val nextCounts = LinkedHashMap<CourseSlotFingerprint, Int>()
-            for (c in nextSynced) {
-                val fp = toFp(c)
-                nextCounts[fp] = (nextCounts[fp] ?: 0) + 1
-            }
-
-            val added = mutableListOf<CourseSlotFingerprint>()
-            val removed = mutableListOf<CourseSlotFingerprint>()
-            for ((fp, cnt) in nextCounts) {
-                val diff = cnt - (prevCounts[fp] ?: 0)
-                repeat(diff.coerceAtLeast(0)) { added.add(fp) }
-            }
-            for ((fp, cnt) in prevCounts) {
-                val diff = cnt - (nextCounts[fp] ?: 0)
-                repeat(diff.coerceAtLeast(0)) { removed.add(fp) }
-            }
-
-            if (added.isEmpty() && removed.isEmpty()) {
-                return CourseRefreshDiffSummary(
-                    hasChanges = false,
-                    message = "课表已是最新，暂无调课或教室变动（共 ${nextSynced.size} 条）"
-                )
-            }
-
-            // Pair up added & removed slots sharing the same course name as schedule/room adjustments
-            val remByName = LinkedHashMap<String, MutableList<CourseSlotFingerprint>>()
-            for (fp in removed) {
-                remByName.getOrPut(fp.name) { mutableListOf() }.add(fp)
-            }
-            val pureAdded = mutableListOf<CourseSlotFingerprint>()
-            val adjustedNames = LinkedHashSet<String>()
-            var adjustedCount = 0
-            for (fp in added) {
-                val bucket = remByName[fp.name]
-                if (bucket != null && bucket.isNotEmpty()) {
-                    bucket.removeAt(0)
-                    adjustedCount++
-                    if (fp.name.isNotEmpty()) adjustedNames.add(fp.name)
-                } else {
-                    pureAdded.add(fp)
-                }
-            }
-            val pureRemoved = remByName.values.flatten()
-
-            val changedNames = LinkedHashSet<String>().apply {
-                addAll(adjustedNames)
-                pureAdded.forEach { if (it.name.isNotEmpty()) add(it.name) }
-                pureRemoved.forEach { if (it.name.isNotEmpty()) add(it.name) }
-            }.toList()
-
-            val parts = mutableListOf<String>()
-            if (adjustedCount > 0) parts.add("调整 ${adjustedCount} 处")
-            if (pureAdded.isNotEmpty()) parts.add("新增 ${pureAdded.size} 条")
-            if (pureRemoved.isNotEmpty()) parts.add("减少 ${pureRemoved.size} 条")
-
-            val sampleText = when {
-                changedNames.isEmpty() -> ""
-                changedNames.size == 1 -> "（《${changedNames[0]}》）"
-                else -> "（《${changedNames[0]}》等 ${changedNames.size} 门）"
-            }
-
-            return CourseRefreshDiffSummary(
-                hasChanges = true,
-                addedCount = pureAdded.size,
-                adjustedCount = adjustedCount,
-                removedCount = pureRemoved.size,
-                changedCourseNames = changedNames,
-                message = "发现调课变动：${parts.joinToString("、")}$sampleText，已更新并保留手动调课"
-            )
-        }
+        ): CourseRefreshDiffSummary =
+            GdouSyncCourseParsing.summarizeCourseRefreshDiff(previousCourses, nextCourses, practiceCount)
 
         private fun urlEncode(value: String): String = URLEncoder.encode(value, "UTF-8")
     }

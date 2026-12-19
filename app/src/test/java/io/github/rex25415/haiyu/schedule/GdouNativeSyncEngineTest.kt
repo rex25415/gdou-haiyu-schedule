@@ -11,6 +11,7 @@ import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import io.github.rex25415.haiyu.schedule.sync.TermOptionsPayload
 import io.github.rex25415.haiyu.schedule.sync.SyncWarmEndpointStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
@@ -1077,12 +1078,20 @@ class GdouNativeSyncEngineTest {
             val g1 = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
             val g2 = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
             assertTrue(g1 is NativeCallResult.Success && g2 is NativeCallResult.Success)
-            assertEquals("Grades HTML warmup should be skipped once working endpoint is cached", 1, gradeWarmupHits.get())
+            assertEquals(
+                "Default grade endpoint must succeed without any HTML warmup GET (first run and warm run)",
+                0,
+                gradeWarmupHits.get()
+            )
 
             val e1 = engine.syncExams(SyncChannel.ON_CAMPUS, "2026", "3")
             val e2 = engine.syncExams(SyncChannel.ON_CAMPUS, "2026", "3")
             assertTrue(e1 is NativeCallResult.Success && e2 is NativeCallResult.Success)
-            assertEquals("Exams HTML warmup should be skipped once working endpoint is cached", 1, examWarmupHits.get())
+            assertEquals(
+                "Default exam endpoint must succeed without any HTML warmup GET (first run and warm run)",
+                0,
+                examWarmupHits.get()
+            )
 
             // 3. Empty classroom building filter reuses 3-min slot cache with 0 extra HTTP calls
             val rAll = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "海滨", 15, 1, 1, 2, "")
@@ -1675,7 +1684,10 @@ class GdouNativeSyncEngineTest {
                             headers = jsonHeaders,
                             body = """{"items":[],"totalPage":1,"totalResult":0}"""
                         )
-                        req.query.contains("doType=query") -> {
+                        // 默认成绩端点本次不可用（404）：迫使引擎回退菜单/发现端点，验证 403 候选不会中断探测。
+                        req.query.contains("doType=query") &&
+                            req.path.endsWith("/cjcx/cjcx_cxDcListByXs.html") &&
+                            req.query.contains("gnmkdm=N305007") -> {
                             candidateHits.incrementAndGet()
                             MockHttpResp(
                                 200,
@@ -1683,6 +1695,7 @@ class GdouNativeSyncEngineTest {
                                 body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
                             )
                         }
+                        req.query.contains("doType=query") -> MockHttpResp(404, body = "not found")
                         else -> MockHttpResp(200, body = "<div id='cdNav'></div>")
                     }
                 }
@@ -1730,7 +1743,9 @@ class GdouNativeSyncEngineTest {
         val totalRequests = AtomicInteger(0)
         LocalMiniHttpServer { req ->
             totalRequests.incrementAndGet()
-            if (req.path == "/xtgl/index_initMenu.html") {
+            // v4: fetchAcademicOptions 的第一跳是默认 options 端点直连（不再先 GET initMenu）；
+            // 在它还没回来时退出登录，后续回退菜单/候选端点请求都必须被操作级 epoch 作废。
+            if (req.path == "/kbcx/xskbcx_cxXskbcxIndex.html") {
                 started.countDown()
                 release.await(3, TimeUnit.SECONDS)
                 MockHttpResp(
@@ -2063,7 +2078,7 @@ class GdouNativeSyncEngineTest {
             assertTrue("first concurrent options call should succeed: $a", a is NativeCallResult.Success)
             assertTrue("second concurrent options call should succeed: $b", b is NativeCallResult.Success)
             assertEquals("concurrent non-force options calls must share one in-flight fetch", 1, optionsHits.get())
-            assertEquals("menu discovery should also be single-flight", 1, menuHits.get())
+            assertEquals("default options endpoint success must not trigger any initMenu discovery", 0, menuHits.get())
 
             // forceRefresh 仍必须绕过缓存重新请求，不能被单飞吞掉。
             val forced = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS, forceRefresh = true)
@@ -2073,23 +2088,391 @@ class GdouNativeSyncEngineTest {
     }
 
     @Test
-    fun syncModulesAllMenuDiscoveryIsSingleFlightAndDoesNotBlockCourseFetch() = runBlocking {
+    fun optionsDefaultEndpointDirectFirstSkipsMenuAndMarksSessionWarm() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2025">2025-2026</option><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="12">2</option><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val menuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        body = """<html><body><div id='cdNav'></div><a onclick="clickMenu('N2151','/kbcx/xskbcx_cxXskbcxIndex.html','学生课表查询')">课表</a></body></html>"""
+                    )
+                }
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            assertFalse(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+            val first = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("default options endpoint should succeed directly: $first", first is NativeCallResult.Success)
+            val payload = (first as NativeCallResult.Success).data
+            assertFalse("direct options must be real parsed data, not the fallback heuristic", payload.isFallback)
+            assertEquals("2026", payload.yearOptions[payload.defaultYearIndex].value)
+            assertEquals("第一学期", payload.semesterOptions[payload.defaultSemesterIndex].text)
+            assertEquals("first options fetch must hit the default endpoint once", 1, optionsHits.get())
+            assertEquals("successful default options fetch must not touch initMenu", 0, menuHits.get())
+            assertTrue("a live valid options page proves the JW session is warm", engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+            assertTrue(
+                "default-only success leaves the menu cache empty (no fake menu)",
+                engine.getCachedMenuEndpoints(SyncChannel.ON_CAMPUS) == null
+            )
+
+            // 10 分钟缓存命中：0 请求、0 菜单
+            val cached = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(cached is NativeCallResult.Success)
+            assertEquals(1, optionsHits.get())
+            assertEquals(0, menuHits.get())
+
+            // options 直连成功也足以让后续 verify 走 90 秒 warm 缓存（0 请求）。
+            val warmVerify = engine.establishOrVerifySession(SyncChannel.ON_CAMPUS)
+            assertTrue("warm verify should be Ready: $warmVerify", warmVerify is SessionCheckResult.Ready)
+            assertEquals("warm verify must not fire initMenu", 0, menuHits.get())
+            assertEquals("warm verify must not refetch options", 1, optionsHits.get())
+
+            // forceRefresh 绕过缓存但依旧走默认端点、依旧不需要菜单。
+            val forced = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS, forceRefresh = true)
+            assertTrue("forced options refresh should succeed: $forced", forced is NativeCallResult.Success)
+            assertEquals(2, optionsHits.get())
+            assertEquals(0, menuHits.get())
+
+            // 清缓存后 lastVerifiedAt 被清，必须重新请求且恢复未被判定 warm。
+            engine.invalidateSessionCache(SyncChannel.ON_CAMPUS)
+            assertFalse(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+            val afterInvalidate = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(afterInvalidate is NativeCallResult.Success)
+            assertEquals(3, optionsHits.get())
+            assertEquals(0, menuHits.get())
+        }
+    }
+
+    @Test
+    fun optionsDefaultEndpointFailureFallsBackToMenuDiscoveredEndpoint() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val menuHtml = """<html><body><div id="cdNav"></div><a onclick="clickMenu('N2151','/kbcx/xskbcx_cxAltXskbcxIndex.html','学生课表查询')">课表</a></body></html>"""
+        val defaultHits = AtomicInteger(0)
+        val menuHits = AtomicInteger(0)
+        val altHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    defaultHits.incrementAndGet()
+                    MockHttpResp(500, body = "server error")
+                }
+                "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = menuHtml)
+                }
+                "/kbcx/xskbcx_cxAltXskbcxIndex.html" -> {
+                    altHits.incrementAndGet()
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val res = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("fallback discovered endpoint should yield real options: $res", res is NativeCallResult.Success)
+            val payload = (res as NativeCallResult.Success).data
+            assertFalse("fallback-discovered options must not be heuristic fallback", payload.isFallback)
+            assertEquals("2026", payload.yearOptions[payload.defaultYearIndex].value)
+            assertEquals("3", payload.semesterOptions[payload.defaultSemesterIndex].value)
+            assertEquals(
+                "default options endpoint must be attempted exactly once even on fallback (prefetched, not re-requested)",
+                1,
+                defaultHits.get()
+            )
+            assertEquals("failed default options endpoint must fall back to menu discovery once", 1, menuHits.get())
+            assertEquals("discovered alt schedule endpoint must be fetched once", 1, altHits.get())
+            val menu = engine.getCachedMenuEndpoints(SyncChannel.ON_CAMPUS)
+            assertNotNull(menu)
+            assertTrue("fallback must cache the parsed menu for later use", menu!!.scheduleIndexEps.any { it.contains("xskbcx_cxAltXskbcxIndex") })
+            assertTrue("fallback success must still mark the session verified", engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+        }
+    }
+
+    @Test
+    fun optionsEmptyDefaultResponseFallsBackToMenuDiscoveredEndpoint() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val menuHtml = """<html><body><div id="cdNav"></div><a onclick="clickMenu('N2151','/kbcx/xskbcx_cxAltXskbcxIndex.html','学生课表查询')">课表</a></body></html>"""
+        val defaultHits = AtomicInteger(0)
+        val menuHits = AtomicInteger(0)
+        val altHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    defaultHits.incrementAndGet()
+                    MockHttpResp(200, body = "")
+                }
+                "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = menuHtml)
+                }
+                "/kbcx/xskbcx_cxAltXskbcxIndex.html" -> {
+                    altHits.incrementAndGet()
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val res = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("empty default page must not be treated as options; discovered endpoint should win: $res", res is NativeCallResult.Success)
+            assertFalse((res as NativeCallResult.Success).data.isFallback)
+            assertEquals(1, defaultHits.get())
+            assertEquals(1, menuHits.get())
+            assertEquals(1, altHits.get())
+        }
+    }
+
+    @Test
+    fun optionsDirectFailurePreservesAuthMfaWebVpnEvalEmptyHttpAndNetworkSemantics() = runBlocking {
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        val loginForm = "<html><title>统一身份认证平台</title><form id='pwdFromId'></form></html>"
+        val optionsPath = "/kbcx/xskbcx_cxXskbcxIndex.html"
+        val menuPath = "/xtgl/index_initMenu.html"
+
+        suspend fun runScenario(default: MockHttpResp): Triple<NativeCallResult<TermOptionsPayload>, Int, Int> {
+            val defaultHits = AtomicInteger(0)
+            val menuHits = AtomicInteger(0)
+            var result: NativeCallResult<TermOptionsPayload>? = null
+            LocalMiniHttpServer { req ->
+                when (req.path) {
+                    optionsPath -> {
+                        defaultHits.incrementAndGet()
+                        default
+                    }
+                    menuPath -> {
+                        menuHits.incrementAndGet()
+                        MockHttpResp(200, body = menuHtml)
+                    }
+                    else -> MockHttpResp(404)
+                }
+            }.use { server ->
+                val engine = GdouNativeSyncEngine(
+                    cookieStore = InMemoryGdouCookieStore(),
+                    customBaseUrlOverride = server.baseUrl,
+                    allowLoopbackForTest = true
+                )
+                result = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            }
+            return Triple(result!!, menuHits.get(), defaultHits.get())
+        }
+
+        // 1) 认证页（200 登录表单）：回退后仍上报 AuthExpired（普通登录过期，不误报 MFA/WebVPN）
+        val (auth, authMenu, authDefault) = runScenario(MockHttpResp(200, body = loginForm))
+        assertTrue("login form from default options page must map to AuthExpired: $auth", auth is NativeCallResult.AuthExpired)
+        val authExpired = auth as NativeCallResult.AuthExpired
+        assertFalse(authExpired.isMfa)
+        assertFalse(authExpired.isWebVpnDenied)
+        assertTrue("auth expiry reason should mention login: ${authExpired.message}", authExpired.message.contains("登录"))
+        assertEquals("auth fallback should run menu discovery once", 1, authMenu)
+        assertEquals("direct default response must be reused by the fallback loop, not refetched", 1, authDefault)
+
+        // 2) MFA 302：保留 isMfa
+        val (mfa, mfaMenu, mfaDefault) = runScenario(
+            MockHttpResp(302, headers = listOf("Location" to "/reauthCheck/reAuthLoginView.do"))
+        )
+        assertTrue("MFA redirect must surface as AuthExpired: $mfa", mfa is NativeCallResult.AuthExpired)
+        assertTrue((mfa as NativeCallResult.AuthExpired).isMfa)
+        assertTrue(mfa.message.contains("二次验证"))
+        assertEquals(1, mfaMenu)
+        assertEquals(1, mfaDefault)
+
+        // 3) WebVPN denied 302：保留 isWebVpnDenied
+        val (denied, deniedMenu, deniedDefault) = runScenario(
+            MockHttpResp(302, headers = listOf("Location" to "/wengine-vpn/denied"))
+        )
+        assertTrue("WebVPN denied redirect must surface as AuthExpired: $denied", denied is NativeCallResult.AuthExpired)
+        assertTrue((denied as NativeCallResult.AuthExpired).isWebVpnDenied)
+        assertTrue(denied.message.contains("WebVPN"))
+        assertEquals(1, deniedMenu)
+        assertEquals(1, deniedDefault)
+
+        // 4) 评教拦截 200 HTML
+        val evalHtml = "<html><body><p>你有课程未通过，请点击查看详情并确认后方可进行后续操作</p></body></html>"
+        val (evalRes, evalMenu, evalDefault) = runScenario(MockHttpResp(200, body = evalHtml))
+        assertTrue("eval intercept page must map to EvalIntercept: $evalRes", evalRes is NativeCallResult.EvalIntercept)
+        assertTrue((evalRes as NativeCallResult.EvalIntercept).message.contains("评价"))
+        assertEquals(1, evalMenu)
+        assertEquals(1, evalDefault)
+
+        // 5) 200 空响应：回退后按 HTTP 失败（非网络错误）处理，不能误判成 fallback 成功
+        val (empty, emptyMenu, emptyDefault) = runScenario(MockHttpResp(200, body = ""))
+        assertTrue("blank options page must fail after fallback: $empty", empty is NativeCallResult.Failure)
+        assertFalse((empty as NativeCallResult.Failure).isNetworkError)
+        assertTrue("blank body hint should mention empty page: ${empty.message}", empty.message.contains("空页面"))
+        assertEquals(1, emptyMenu)
+        assertEquals(1, emptyDefault)
+
+        // 6) HTTP 500
+        val (http500, httpMenu, httpDefault) = runScenario(MockHttpResp(500, body = "server error"))
+        assertTrue("HTTP 500 must map to non-network Failure: $http500", http500 is NativeCallResult.Failure)
+        assertFalse((http500 as NativeCallResult.Failure).isNetworkError)
+        assertTrue("HTTP failure hint should include status: ${http500.message}", http500.message.contains("HTTP 500"))
+        assertEquals(1, httpMenu)
+        assertEquals(1, httpDefault)
+
+        // 7) 403 无操作权限不是登录过期
+        val (forbidden, forbiddenMenu, forbiddenDefault) = runScenario(MockHttpResp(403, body = "<html><body>无操作权限</body></html>"))
+        assertTrue("403 no-permission must be Failure, not AuthExpired: $forbidden", forbidden is NativeCallResult.Failure)
+        assertFalse((forbidden as NativeCallResult.Failure).isNetworkError)
+        assertTrue("403 hint should mention unavailable entry: ${forbidden.message}", forbidden.message.contains("暂未开放"))
+        assertEquals(1, forbiddenMenu)
+        assertEquals(1, forbiddenDefault)
+
+        // 8) 网络错误：连接被拒（关闭的本地端口）仍映射为 isNetworkError=true
+        val dead = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val deadPort = dead.localPort
+        dead.close()
+        val offlineEngine = GdouNativeSyncEngine(
+            cookieStore = InMemoryGdouCookieStore(),
+            customBaseUrlOverride = "http://127.0.0.1:$deadPort",
+            allowLoopbackForTest = true
+        )
+        val offline = offlineEngine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+        assertTrue("unreachable host must map to Failure: $offline", offline is NativeCallResult.Failure)
+        assertTrue((offline as NativeCallResult.Failure).isNetworkError)
+        assertTrue("network failure hint should mention network: ${offline.message}", offline.message.contains("网络"))
+    }
+
+    @Test
+    fun allSyncDefaultGradeExamAndLevelExamFailuresShareOneMenuDiscoveryFallback() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val menuHtml = """
+            <html><title>教学管理信息服务平台</title><body><div id="cdNav"></div>
+            <a onclick="clickMenu('N305005','/cjcx/cjcx_cxDgXscj.html','学生成绩查询')">成绩</a>
+            <a onclick="clickMenu('N358105','/kwgl/kscx_cxAltKsxxIndex.html','考试信息查询')">考试</a>
+            <a onclick="clickMenu('N305010','/cjcx/djkscx_cxXsDjksxxIndex.html','等级考试成绩查询')">等级考</a>
+            </body></html>
+        """.trimIndent()
+        val menuHits = AtomicInteger(0)
+        val gradeWarmupHits = AtomicInteger(0)
+        val examWarmupHits = AtomicInteger(0)
+        val gradeDefaultHits = AtomicInteger(0)
+        val examDefaultHits = AtomicInteger(0)
+        val levelPrimaryHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            val q = req.query
+            when {
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = menuHtml)
+                }
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                )
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                req.path == "/cjcx/cjcx_cxDcListByXs.html" && q.contains("doType=query") && q.contains("gnmkdm=N305005") -> {
+                    gradeDefaultHits.incrementAndGet()
+                    MockHttpResp(500, body = "grade default down")
+                }
+                req.path == "/cjcx/cjcx_cxDgXscj.html" && req.method == "GET" && !q.contains("doType=query") -> {
+                    gradeWarmupHits.incrementAndGet()
+                    MockHttpResp(200, body = "<html><title>成绩查询</title><body><div id='cdNav'></div></body></html>")
+                }
+                req.path == "/cjcx/cjcx_cxDgXscj.html" && q.contains("doType=query") -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+                )
+                req.path == "/cjcx/djkscx_cxXsDjksxxIndex.html" && q.contains("doType=query") && q.contains("gnmkdm=N305010") -> {
+                    levelPrimaryHits.incrementAndGet()
+                    MockHttpResp(500, body = "level default down")
+                }
+                req.path == "/cjcx/djkscx_cxXsDjksxxIndex.html" && q.contains("doType=query") && q.contains("gnmkdm=N358115") -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"items":[{"djksmc":"大学英语四级","cj":"542","ksrq":"2026-06"}],"totalPage":1,"totalResult":1}"""
+                )
+                req.path == "/kwgl/kscx_cxXsksxxIndex.html" && q.contains("doType=query") && q.contains("gnmkdm=N358105") -> {
+                    examDefaultHits.incrementAndGet()
+                    MockHttpResp(500, body = "exam default down")
+                }
+                req.path == "/kwgl/kscx_cxXsksxxIndex.html" && !q.contains("doType=query") -> {
+                    examWarmupHits.incrementAndGet()
+                    MockHttpResp(200, body = "<html><title>考试信息</title><body><div id='cdNav'></div></body></html>")
+                }
+                req.path == "/kwgl/kscx_cxAltKsxxIndex.html" && q.contains("doType=query") -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"items":[{"kcmc":"大学物理","kssj":"2026-12-29(19:10-21:10)","cdmc":"实验楼306","zwh":"12","cdxqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                )
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val out = engine.syncModules(SyncChannel.ON_CAMPUS, "all", "2026", "3", "2026-2027 第一学期")
+            assertTrue("courses should succeed: ${out.coursesResult}", out.coursesResult is NativeCallResult.Success)
+            assertTrue("grades should succeed via discovered fallback: ${out.gradesResult}", out.gradesResult is NativeCallResult.Success)
+            val grades = (out.gradesResult as NativeCallResult.Success).data
+            assertEquals(1, grades.grades.size)
+            assertEquals("level exams must still be completed via secondary default/legacy probe", 1, grades.levelExams.size)
+            assertTrue("exams should succeed via discovered fallback: ${out.examsResult}", out.examsResult is NativeCallResult.Success)
+            assertEquals(1, (out.examsResult as NativeCallResult.Success).data.size)
+            assertEquals("grade/exam/level-exam fallbacks must share exactly one initMenu GET", 1, menuHits.get())
+            assertEquals("grade warmup page must be fetched once on fallback", 1, gradeWarmupHits.get())
+            assertEquals("exam warmup page must be fetched once on fallback", 1, examWarmupHits.get())
+            assertTrue("grade default endpoint should have been attempted", gradeDefaultHits.get() >= 1)
+            assertTrue("exam default endpoint should have been attempted", examDefaultHits.get() >= 1)
+            assertTrue("level-exam default endpoint should have been attempted", levelPrimaryHits.get() >= 1)
+        }
+    }
+
+    @Test
+    fun syncModulesAllUsesDirectDefaultEndpointsWithoutMenuDiscovery() = runBlocking {
         val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
         val jsonHeaders = listOf("Content-Type" to "application/json")
-        val coursePostSeen = CountDownLatch(1)
-        val menuOverlapped = AtomicBoolean(false)
         val menuHits = AtomicInteger(0)
         val coursePostHits = AtomicInteger(0)
         LocalMiniHttpServer { req ->
             when {
                 req.path == "/xtgl/index_initMenu.html" -> {
                     menuHits.incrementAndGet()
-                    menuOverlapped.set(coursePostSeen.await(2, TimeUnit.SECONDS))
                     MockHttpResp(200, body = menuHtml)
                 }
                 req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
                     coursePostHits.incrementAndGet()
-                    coursePostSeen.countDown()
                     MockHttpResp(
                         200,
                         headers = jsonHeaders,
@@ -2133,11 +2516,11 @@ class GdouNativeSyncEngineTest {
             assertTrue("courses should succeed: ${out.coursesResult}", out.coursesResult is NativeCallResult.Success)
             assertTrue("grades should succeed: ${out.gradesResult}", out.gradesResult is NativeCallResult.Success)
             assertTrue("exams should succeed: ${out.examsResult}", out.examsResult is NativeCallResult.Success)
-            assertTrue(
-                "menu discovery must not block course POST in all-sync (should run concurrently)",
-                menuOverlapped.get()
+            assertEquals(
+                "all modules must resolve via default endpoints without any initMenu discovery on the happy path",
+                0,
+                menuHits.get()
             )
-            assertEquals("concurrent modules must share one menu discovery request", 1, menuHits.get())
             assertEquals(1, coursePostHits.get())
             val profile = engine.lastPerfProfile
             assertNotNull(profile)
@@ -2158,9 +2541,13 @@ class GdouNativeSyncEngineTest {
         val examWarmupHits = AtomicInteger(0)
         val gradeQueryHits = AtomicInteger(0)
         val examQueryHits = AtomicInteger(0)
+        val menuHits = AtomicInteger(0)
         LocalMiniHttpServer { req ->
             when {
-                req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = "<div id='cdNav'></div>")
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = "<div id='cdNav'></div>")
+                }
                 req.path == "/cjcx/cjcx_cxDgXscj.html" && !req.query.contains("doType=query") -> {
                     gradeWarmupHits.incrementAndGet()
                     MockHttpResp(200, body = "<div id='cdNav'></div>")
@@ -2208,11 +2595,16 @@ class GdouNativeSyncEngineTest {
             assertEquals(1, gradeQueryHits.get())
             assertEquals("persisted exam endpoint must skip HTML warmup GET", 0, examWarmupHits.get())
             assertEquals(1, examQueryHits.get())
+            assertEquals(
+                "warm grade/exam endpoint hits must not concurrently fire initMenu (even when level-exam defaults return empty)",
+                0,
+                menuHits.get()
+            )
         }
     }
 
     @Test
-    fun stalePersistedEndpointFallsBackToWarmupDiscoveryAndUpdatesStore() = runBlocking {
+    fun stalePersistedEndpointFallsBackToDefaultEndpointWithoutWarmupAndUpdatesStore() = runBlocking {
         val jsonHeaders = listOf("Content-Type" to "application/json")
         val staleHits = AtomicInteger(0)
         val gradeWarmupHits = AtomicInteger(0)
@@ -2247,7 +2639,11 @@ class GdouNativeSyncEngineTest {
             val grades = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
             assertTrue("stale persisted endpoint must fall back to a working one: $grades", grades is NativeCallResult.Success)
             assertTrue("stale persisted endpoint should be tried first", staleHits.get() >= 1)
-            assertEquals("after stale endpoint, HTML warmup discovery must run", 1, gradeWarmupHits.get())
+            assertEquals(
+                "after stale persisted endpoint, default grade endpoint must succeed without HTML warmup/menu",
+                0,
+                gradeWarmupHits.get()
+            )
             assertEquals(
                 "store should be updated with the newly proven endpoint",
                 "/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305005",
@@ -2332,7 +2728,7 @@ class GdouNativeSyncEngineTest {
         """.trimIndent()
         val jsonHeaders = listOf("Content-Type" to "application/json")
         val coursePostSeen = CountDownLatch(1)
-        val menuOverlappedWithCourse = AtomicBoolean(false)
+        val optionsOverlappedWithCourse = AtomicBoolean(false)
         val menuHits = AtomicInteger(0)
         val optionsHits = AtomicInteger(0)
         val coursePostHits = AtomicInteger(0)
@@ -2341,15 +2737,12 @@ class GdouNativeSyncEngineTest {
             when {
                 req.path == "/xtgl/index_initMenu.html" -> {
                     menuHits.incrementAndGet()
-                    // 原串行路径：verify 的 initMenu 在课表 POST 启动之前完成，这里等不到 course latch；
-                    // 乐观路径：这次 initMenu 是 options.ensureMenuEndpoints 内部发的，与课表 POST 并发。
-                    Thread.sleep(250)
-                    menuOverlappedWithCourse.set(coursePostSeen.await(1500, TimeUnit.MILLISECONDS))
                     MockHttpResp(200, body = menuHtml)
                 }
                 req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
                     optionsHits.incrementAndGet()
-                    Thread.sleep(150)
+                    // 课表 POST 若与默认 options 直连并行到达，这里立即返回 true；串行实现会等满 2 秒并记录 false。
+                    optionsOverlappedWithCourse.set(coursePostSeen.await(2, TimeUnit.SECONDS))
                     MockHttpResp(200, body = optionsHtml)
                 }
                 req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
@@ -2383,23 +2776,27 @@ class GdouNativeSyncEngineTest {
             assertEquals("2026", ok.yearCode)
             assertEquals("3", ok.semesterCode)
             assertEquals(listOf("工程数学"), ok.courses.map { it.name })
+            assertEquals("default options endpoint success must not trigger initMenu", 0, menuHits.get())
             assertTrue(
-                "initMenu GET must be options.ensureMenu's internal request overlapping course POST, not a serial verify: menuHits=${menuHits.get()}",
-                menuOverlappedWithCourse.get()
+                "default options GET must overlap the saved-course POST instead of waiting for a serial verify",
+                optionsOverlappedWithCourse.get()
             )
-            assertEquals("initMenu must be requested exactly once (no extra serial verify GET)", 1, menuHits.get())
             assertEquals(1, optionsHits.get())
             assertEquals(1, coursePostHits.get())
             assertEquals(1, calendarHits.get())
             val profile = engine.lastPerfProfile
             assertNotNull(profile)
             assertEquals("optimistic path must report zero serial verify phase", 0L, profile!!.phasesMs["verify"])
-            assertEquals("request count must stay menu+options+course+calendar", 4, profile.requestCount)
-            // 乐观成功后应把 options 内部拿到的菜单标为新鲜：warm 一键全同步的 verify 直接命中缓存。
+            assertEquals("request count must shrink to options+course+calendar (no initMenu)", 3, profile.requestCount)
+            // 乐观成功后应刷新 lastVerifiedAt：warm verify 直接 0 请求命中，不再发 initMenu。
             val hitsBeforeVerify = menuHits.get()
             val session = engine.establishOrVerifySession(SyncChannel.ON_CAMPUS)
             assertTrue("session after optimistic success should be Ready: $session", session is SessionCheckResult.Ready)
             assertEquals("optimistic success should refresh lastVerifiedAt for warm follow-ups", hitsBeforeVerify, menuHits.get())
+            assertTrue(
+                "options direct success must mark the session warm even though no menu was ever fetched",
+                engine.isSessionWarm(SyncChannel.ON_CAMPUS)
+            )
         }
     }
 
