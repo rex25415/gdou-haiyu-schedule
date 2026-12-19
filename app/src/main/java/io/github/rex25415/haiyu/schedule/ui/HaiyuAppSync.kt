@@ -1,0 +1,154 @@
+package io.github.rex25415.haiyu.schedule.ui
+
+import android.content.Context
+import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
+import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
+import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import io.github.rex25415.haiyu.schedule.ui.screens.ExternalAuthTrigger
+import io.github.rex25415.haiyu.schedule.ui.screens.UiRequestGate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * 根同步协调器：持有「单飞 + generation 保护」的同步 lease，并承载快捷刷新的整段编排。
+ *
+ * 它不 remember、每个 composition 重建一次，所有状态都通过实时读写回调访问，
+ * 因此语义与原 HaiyuApp 内联 local function 完全一致（回调触发时读取到的都是最新状态）。
+ *
+ * @param isSyncingProvider 实时读取 root 的 isJwSyncing
+ * @param onSyncingChange 写回 root 的 isJwSyncing
+ * @param activeJobProvider 实时读取 root 的 activeSyncJob
+ * @param onActiveJobChange 写回 root 的 activeSyncJob
+ * @param externalAuthTriggerProvider 实时读取 root 的 externalAuthTrigger
+ * @param onExternalAuthTriggerChange 写回 root 的 externalAuthTrigger
+ * @param onSyncRequestedModeChange 写回 root 的 syncRequestedMode
+ * @param onSyncModeNonceIncrement 自增 root 的 syncModeNonce
+ * @param onTabChange 切换 root 的 currentTab
+ * @param onLoginStateChange 写回 root 的 isJwLoggedIn
+ */
+internal class HaiyuSyncController(
+    private val context: Context,
+    private val repo: AppRepository,
+    private val nativeEngine: GdouNativeSyncEngine,
+    private val scope: CoroutineScope,
+    private val syncRequestGate: UiRequestGate,
+    private val snapshotProvider: () -> AppDataSnapshot,
+    private val isSyncingProvider: () -> Boolean,
+    private val onSyncingChange: (Boolean) -> Unit,
+    private val activeJobProvider: () -> Job?,
+    private val onActiveJobChange: (Job?) -> Unit,
+    private val externalAuthTriggerProvider: () -> ExternalAuthTrigger,
+    private val onExternalAuthTriggerChange: (ExternalAuthTrigger) -> Unit,
+    private val onSyncRequestedModeChange: (Int) -> Unit,
+    private val onSyncModeNonceIncrement: () -> Unit,
+    private val onTabChange: (Int) -> Unit,
+    private val onLoginStateChange: (Boolean) -> Unit,
+    private val onRefreshEffects: () -> Unit,
+    private val showToast: (String) -> Unit
+) {
+    // Root-owned sync lease: survives tab switches, is single-flight and generation-safe.
+    fun beginHostSync(): Int? {
+        if (isSyncingProvider()) return null
+        onSyncingChange(true)
+        return syncRequestGate.next()
+    }
+
+    fun endHostSync(token: Int) {
+        if (!syncRequestGate.isCurrent(token)) return
+        onSyncingChange(false)
+        onActiveJobChange(null)
+    }
+
+    fun cancelHostSync() {
+        syncRequestGate.invalidate()
+        onSyncingChange(false)
+        activeJobProvider()?.cancel()
+        onActiveJobChange(null)
+    }
+
+    // Zero-WebView Native Background Quick Refresh (0ms UI jank, ~0MB extra RAM!)
+    fun triggerQuickRefreshSchedule() {
+        val syncToken = beginHostSync() ?: return
+        showToast("正在快速刷新课表...")
+        val snap = snapshotProvider()
+        val preferred = when (nativeEngine.lastReadyChannel) {
+            SyncChannel.ON_CAMPUS -> SyncChannel.ON_CAMPUS
+            SyncChannel.WEBVPN -> SyncChannel.WEBVPN
+            else -> if (snap.settings.preferOffCampusChannel) SyncChannel.WEBVPN else SyncChannel.ON_CAMPUS
+        }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val outcome = nativeEngine.quickRefreshCourses(
+                    context = context,
+                    preferredChannel = preferred,
+                    savedYear = snap.settings.lastSyncYearCode,
+                    savedSem = snap.settings.lastSyncSemesterCode,
+                    savedTermLabel = snap.settings.academicYearLabel,
+                    preferLegacyWfw = false
+                )
+                when (outcome) {
+                    is QuickRefreshNativeOutcome.Success -> {
+                        onLoginStateChange(true)
+                        if (outcome.channel == SyncChannel.WEBVPN && (!snap.settings.preferOffCampusChannel || snap.settings.preferLegacyWfw)) {
+                            repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+                        }
+                        val diff = GdouNativeSyncEngine.summarizeCourseRefreshDiff(
+                            previousCourses = snap.courses,
+                            nextCourses = outcome.courses,
+                            practiceCount = outcome.practiceCourses.size
+                        )
+                        val detected = repo.replaceSyncedCourses(
+                            courses = outcome.courses,
+                            semesterStartDate = outcome.startDate,
+                            totalWeeks = outcome.totalWeeks,
+                            academicYearLabel = outcome.termLabel,
+                            yearCode = outcome.yearCode,
+                            semesterCode = outcome.semesterCode,
+                            detectedCampusId = outcome.detectedCampusId,
+                            practiceCourses = outcome.practiceCourses
+                        )
+                        onRefreshEffects()
+                        val campusChanged = detected != null && detected != snap.settings.campus
+                        showToast(
+                            if (campusChanged) "${diff.message} · 已切换「${detected!!.label}」作息"
+                            else diff.message
+                        )
+                    }
+                    is QuickRefreshNativeOutcome.NeedsLogin -> {
+                        onLoginStateChange(false)
+                        if (outcome.isWebVpnDenied) {
+                            repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+                        }
+                        val trigger = externalAuthTriggerProvider()
+                        onExternalAuthTriggerChange(
+                            ExternalAuthTrigger(
+                                nonce = trigger.nonce + 1,
+                                channel = outcome.channel,
+                                resumeUrl = outcome.resumeUrl,
+                                reason = outcome.reason,
+                                isMfa = outcome.isMfa,
+                                isWebVpnDenied = outcome.isWebVpnDenied,
+                                autoQuickRefreshAfterLogin = true
+                            )
+                        )
+                        onSyncRequestedModeChange(0)
+                        onSyncModeNonceIncrement()
+                        onTabChange(1)
+                        showToast(outcome.reason)
+                    }
+                    is QuickRefreshNativeOutcome.Error -> {
+                        showToast(outcome.message)
+                    }
+                }
+            } finally {
+                endHostSync(syncToken)
+            }
+        }
+        onActiveJobChange(job)
+        job.start()
+    }
+}
