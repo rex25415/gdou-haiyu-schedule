@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -62,6 +63,8 @@ import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GridRowDensity
 import io.github.rex25415.haiyu.schedule.ui.theme.CourseCardPalette
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
 import io.github.rex25415.haiyu.schedule.ui.screens.weekGridContentFontScale
 import java.time.LocalDate
@@ -118,6 +121,10 @@ internal fun WeekGridScheduleView(
     val tightTextStyle = remember(baseTextStyle) {
         baseTextStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
     }
+    // 行时间用等宽数字（tabular figures），让 08:10 / 09:00 在同一列上下对齐。
+    val tabularTimeStyle = remember(tightTextStyle) {
+        tightTextStyle.copy(fontFeatureSettings = "tnum")
+    }
 
     // Precompute week placement across all 7 days once per week/toggle instead of 7 separate scans
     val weekColumnsData = remember(coursesByDay, dayCount, selectedWeek, showNonCurrentWeek, pinnedKeys) {
@@ -152,7 +159,8 @@ internal fun WeekGridScheduleView(
         LocalDensity provides Density(density = outerDensity.density, fontScale = fontScale)
     ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Day-of-Week Header Row
+        // Coastal Editorial 日期头：左侧月份 overline + 短刻线，星期小号 letterspaced，
+        // 日期数字用 serif；今天用深松绿实心小圆承托（暗色自动跟随 primary / onPrimary）。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -160,18 +168,20 @@ internal fun WeekGridScheduleView(
                 .padding(top = 1.dp, bottom = 3.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            Column(
                 modifier = Modifier.width(timeColumnWidth),
-                contentAlignment = Alignment.Center
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
+                EditorialOverline(
                     text = "${weekDates.first().monthValue}月",
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
                     color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(
+                    modifier = Modifier
+                        .width(14.dp)
+                        .height(HaiyuEditorial.Hairline)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
                 )
             }
             for (day in 1..dayCount) {
@@ -183,16 +193,17 @@ internal fun WeekGridScheduleView(
                 ) {
                     Text(
                         text = GdouTimeRules.dayOfWeekLabel(day),
-                        fontSize = if (dayCount == 7) 10.5.sp else 11.5.sp,
+                        fontSize = if (dayCount == 7) 10.sp else 10.5.sp,
                         // 明确行高：否则会继承正文的 24sp 行高，白白把周网格表头撑高约 11dp。
-                        lineHeight = 13.sp,
+                        lineHeight = 12.sp,
+                        letterSpacing = if (dayCount == 7) 0.6.sp else 1.sp,
                         maxLines = 1,
                         softWrap = false,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
                         color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(1.dp))
-                    val dateCircleSize = (21f * fontScale).dp
+                    val dateCircleSize = (23f * fontScale).dp
                     Box(
                         modifier = Modifier
                             .size(dateCircleSize)
@@ -202,18 +213,19 @@ internal fun WeekGridScheduleView(
                     ) {
                         Text(
                             text = "${date.dayOfMonth}",
-                            fontSize = 10.5.sp,
-                            lineHeight = 13.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = if (dayCount == 7) 14.sp else 15.sp,
+                            lineHeight = 17.sp,
                             maxLines = 1,
                             softWrap = false,
-                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (isToday) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
         // Scrollable Grid Body
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -268,8 +280,10 @@ internal fun WeekGridScheduleView(
                 }
                 null
             }
-            val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.24f else 0.34f)
-            val breakBandColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f)
+            // 细线网格：横向课节线与纵向日列线都用 outlineVariant 的低透明发丝线。
+            val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.22f else 0.30f)
+            val columnLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.14f else 0.17f)
+            val breakBandColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.55f else 0.5f)
             val nowIndicatorColor = MaterialTheme.colorScheme.primary
 
             if (backgroundBitmap != null) {
@@ -311,9 +325,10 @@ internal fun WeekGridScheduleView(
                                 ) {
                                     Text(
                                         text = "${slot.number}",
-                                        fontSize = 10.5.sp,
-                                        lineHeight = 12.sp,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = if (isTightRow) 11.5.sp else 12.sp,
+                                        lineHeight = if (isTightRow) 12.5.sp else 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         softWrap = false,
                                         color = MaterialTheme.colorScheme.onPrimary,
@@ -323,12 +338,13 @@ internal fun WeekGridScheduleView(
                             } else {
                                 Text(
                                     text = "${slot.number}",
-                                    fontSize = 11.sp,
-                                    lineHeight = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = if (isTightRow) 11.5.sp else 12.5.sp,
+                                    lineHeight = if (isTightRow) 12.5.sp else 14.sp,
+                                    fontWeight = FontWeight.Normal,
                                     maxLines = 1,
                                     softWrap = false,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f)
                                 )
                             }
                             Spacer(modifier = Modifier.height(if (isTightRow) 0.5.dp else 1.5.dp))
@@ -336,10 +352,10 @@ internal fun WeekGridScheduleView(
                                 text = slot.startTime,
                                 fontSize = if (isTightRow) 8.sp else 8.5.sp,
                                 lineHeight = if (isTightRow) 9.sp else 10.sp,
-                                style = tightTextStyle,
+                                style = tabularTimeStyle,
                                 maxLines = 1,
                                 softWrap = false,
-                                fontWeight = if (isCurrentSlot) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (isCurrentSlot) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (isCurrentSlot) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (rowHeight >= 37.dp) {
@@ -347,10 +363,10 @@ internal fun WeekGridScheduleView(
                                     text = slot.endTime,
                                     fontSize = if (isTightRow) 8.sp else 8.5.sp,
                                     lineHeight = if (isTightRow) 9.sp else 10.sp,
-                                    style = tightTextStyle,
+                                    style = tabularTimeStyle,
                                     maxLines = 1,
                                     softWrap = false,
-                                    color = if (isCurrentSlot) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                    color = if (isCurrentSlot) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
                                 )
                             }
                         }
@@ -359,15 +375,16 @@ internal fun WeekGridScheduleView(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(breakGap)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f)),
+                                    .background(breakBandColor),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (slot.number == 4) "午" else "晚",
                                     fontSize = 8.5.sp,
                                     lineHeight = 9.5.sp,
+                                    letterSpacing = 0.6.sp,
                                     style = tightTextStyle,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.68f),
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false
@@ -399,7 +416,7 @@ internal fun WeekGridScheduleView(
                             )
                             .drawBehind {
                                 // Single canvas pass replaces ~84 HorizontalDivider composables per week page!
-                                val strokePx = 0.45.dp.toPx()
+                                val strokePx = 0.5.dp.toPx()
                                 val rowPx = rowHeight.toPx()
                                 val gapPx = breakGap.toPx()
                                 var y = 0f
@@ -420,6 +437,13 @@ internal fun WeekGridScheduleView(
                                         y += gapPx
                                     }
                                 }
+                                // 日列之间的纵向发丝线，让整个周表像一页排好栏线的周历。
+                                drawLine(
+                                    color = columnLineColor,
+                                    start = Offset(0.6f, 0f),
+                                    end = Offset(0.6f, size.height),
+                                    strokeWidth = strokePx
+                                )
                             }
                             .then(
                                 if (isTodayCol && nowLineYDp != null) {
@@ -572,7 +596,7 @@ internal fun WeekGridScheduleView(
                                         .padding(1.2.dp)
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         color = secondaryPalette.container.copy(alpha = cardAlpha),
                                         border = BorderStroke(1.dp, Color(0xFFD94A1E).copy(alpha = 0.72f)),
                                         modifier = Modifier
@@ -618,9 +642,9 @@ internal fun WeekGridScheduleView(
                                 }
                             }
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = examBg,
-                                border = BorderStroke(1.3.dp, examAccent),
+                                border = BorderStroke(1.dp, examAccent.copy(alpha = if (isDark) 0.8f else 0.66f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(blockHeight)
@@ -639,15 +663,18 @@ internal fun WeekGridScheduleView(
                                     verticalArrangement = Arrangement.Top
                                 ) {
                                     Surface(
-                                        color = examAccent,
-                                        shape = RoundedCornerShape(4.dp)
+                                        // 考试语义仍用暖琥珀，但标签改成同色系浅底 + 深色字，
+                                        // 避免 7sp 白字压在橙底上对比不足。
+                                        color = examAccent.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(5.dp)
                                     ) {
                                         Text(
                                             text = "考试 ${exBlock.startTime}",
                                             fontSize = 7.2.sp,
-                                            lineHeight = 8.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color.White,
+                                            lineHeight = 8.8.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            letterSpacing = 0.2.sp,
+                                            color = examFg,
                                             maxLines = 1,
                                             softWrap = false,
                                             modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
@@ -656,6 +683,7 @@ internal fun WeekGridScheduleView(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = exBlock.exam.courseName,
+                                        fontFamily = FontFamily.Serif,
                                         fontSize = when (rowDensity) {
                                             GridRowDensity.COMPACT -> if (dayCount == 5) 10.5.sp else 9.5.sp
                                             GridRowDensity.STANDARD -> if (dayCount == 5) 11.sp else 10.sp
@@ -667,7 +695,7 @@ internal fun WeekGridScheduleView(
                                             GridRowDensity.COMFORTABLE -> 14.sp
                                         },
                                         style = tightTextStyle,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = examFg,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis
@@ -748,9 +776,10 @@ private fun WeekGridCourseCard(
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 13.sp else 12.sp
     }
     val titleLineHeight = when (rowDensity) {
-        GridRowDensity.COMPACT -> if (dayCount == 5) 12.5.sp else 11.3.sp
-        GridRowDensity.STANDARD -> if (dayCount == 5) 14.sp else 12.5.sp
-        GridRowDensity.COMFORTABLE -> if (dayCount == 5) 16.sp else 14.5.sp
+        // serif 课程名需要略宽的行距；只加 0.5sp 左右，不改变原有密度与可容纳行数。
+        GridRowDensity.COMPACT -> if (dayCount == 5) 13.sp else 11.8.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 14.4.sp else 13.sp
+        GridRowDensity.COMFORTABLE -> if (dayCount == 5) 16.5.sp else 15.sp
     }
     val locFontSize = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 8.8.sp else 8.2.sp
@@ -767,14 +796,14 @@ private fun WeekGridCourseCard(
     val borderStroke = if (isConflict) {
         BorderStroke(1.2.dp, Color(0xFFD94A1E))
     } else {
-        BorderStroke(0.6.dp, palette.accent.copy(alpha = if (isDark) 0.34f else 0.2f))
+        BorderStroke(0.8.dp, palette.accent.copy(alpha = if (isDark) 0.38f else 0.26f))
     }
 
     val showLeftAccentBar = !isConflict
-    val accentBarColor = palette.accent.copy(alpha = if (isDark) 0.82f else 0.68f)
+    val accentBarColor = palette.accent.copy(alpha = if (isDark) 0.86f else 0.74f)
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = bgColor,
         border = borderStroke,
         modifier = modifier
@@ -787,11 +816,15 @@ private fun WeekGridCourseCard(
                 .then(
                     if (showLeftAccentBar) {
                         Modifier.drawBehind {
-                            val barW = 2.6.dp.toPx()
-                            drawRect(
+                            // 书签式强调条：细、两端圆头、上下留白，不做贯穿整卡的粗色带。
+                            val barW = 2.2.dp.toPx()
+                            val barLeft = if (dayCount == 5) 3.dp.toPx() else 1.5.dp.toPx()
+                            val inset = (size.height * 0.14f).coerceAtMost(5.dp.toPx())
+                            drawRoundRect(
                                 color = accentBarColor,
-                                topLeft = Offset.Zero,
-                                size = Size(barW, size.height)
+                                topLeft = Offset(barLeft, inset),
+                                size = Size(barW, (size.height - inset * 2f).coerceAtLeast(barW)),
+                                cornerRadius = CornerRadius(barW / 2f, barW / 2f)
                             )
                         }
                     } else {
@@ -799,7 +832,7 @@ private fun WeekGridCourseCard(
                     }
                 )
                 .padding(
-                    start = if (showLeftAccentBar) (if (dayCount == 5) 6.5.dp else 4.2.dp) else (if (dayCount == 5) 5.dp else 2.2.dp),
+                    start = if (showLeftAccentBar) (if (dayCount == 5) 6.5.dp else 4.6.dp) else (if (dayCount == 5) 5.dp else 2.2.dp),
                     end = if (dayCount == 5) 5.dp else 2.2.dp,
                     top = verticalCardPad,
                     bottom = verticalCardPad
@@ -809,7 +842,7 @@ private fun WeekGridCourseCard(
             if (conflictCount > 1) {
                 Surface(
                     color = Color(0xFFD94A1E),
-                    shape = RoundedCornerShape(4.dp)
+                    shape = RoundedCornerShape(5.dp)
                 ) {
                     val badgeLabel = when {
                         resolved.isSpecialStaggered && fontScale <= 1.15f && dayCount == 5 -> "重×$conflictCount · ${resolved.startTime}"
@@ -831,7 +864,7 @@ private fun WeekGridCourseCard(
                     Spacer(modifier = Modifier.height(if (rowDensity == GridRowDensity.COMPACT) 1.dp else 2.dp))
                     Surface(
                         color = palette.accent,
-                        shape = RoundedCornerShape(4.dp)
+                        shape = RoundedCornerShape(5.dp)
                     ) {
                         Text(
                             text = resolved.startTime,
@@ -849,7 +882,7 @@ private fun WeekGridCourseCard(
             } else if (showInlineConflictTag) {
                 Surface(
                     color = Color(0xFFD94A1E),
-                    shape = RoundedCornerShape(4.dp)
+                    shape = RoundedCornerShape(5.dp)
                 ) {
                     Text(
                         text = if (resolved.isSpecialStaggered) "冲突 · ${resolved.startTime}" else "冲突",
@@ -866,7 +899,7 @@ private fun WeekGridCourseCard(
             } else if (resolved.isSpecialStaggered) {
                 Surface(
                     color = palette.accent,
-                    shape = RoundedCornerShape(4.dp)
+                    shape = RoundedCornerShape(5.dp)
                 ) {
                     Text(
                         text = if (dayCount == 5 && fontScale <= 1.15f) "错峰${resolved.startTime}" else resolved.startTime,
@@ -884,11 +917,12 @@ private fun WeekGridCourseCard(
 
             Text(
                 text = course.name,
+                fontFamily = FontFamily.Serif,
                 fontSize = titleFontSize,
                 lineHeight = titleLineHeight,
                 letterSpacing = if (dayCount == 7) (-0.25).sp else 0.sp,
                 style = tightTextStyle,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = textColor,
                 maxLines = when {
                     span <= 1 -> 1
@@ -912,7 +946,7 @@ private fun WeekGridCourseCard(
                     letterSpacing = if (dayCount == 7) (-0.2).sp else 0.sp,
                     style = tightTextStyle,
                     fontWeight = FontWeight.Medium,
-                    color = textColor.copy(alpha = 0.76f),
+                    color = textColor.copy(alpha = 0.78f),
                     maxLines = when {
                         span <= 1 -> 1
                         rowDensity == GridRowDensity.COMPACT && span <= 2 -> 1
@@ -977,7 +1011,7 @@ private fun WeekGridOutOfWeekCourseCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = cardColor,
         modifier = modifier
             .drawWithContent {
@@ -988,7 +1022,7 @@ private fun WeekGridOutOfWeekCourseCard(
                     color = outlineColor,
                     topLeft = Offset(inset, inset),
                     size = Size(size.width - strokePx, size.height - strokePx),
-                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                     style = Stroke(
                         width = strokePx,
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
@@ -999,11 +1033,12 @@ private fun WeekGridOutOfWeekCourseCard(
     ) {
         Text(
             text = courseName,
+            fontFamily = FontFamily.Serif,
             fontSize = titleFontSize,
             lineHeight = titleLineHeight,
             letterSpacing = if (dayCount == 7) (-0.25).sp else 0.sp,
             style = tightTextStyle,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.Normal,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = maxTitleLines,
             overflow = TextOverflow.Ellipsis,

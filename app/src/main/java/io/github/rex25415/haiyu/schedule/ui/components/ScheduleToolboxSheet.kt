@@ -3,9 +3,12 @@ package io.github.rex25415.haiyu.schedule.ui.components
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,31 +16,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AccountBalance
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.MeetingRoom
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,11 +37,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,28 +56,33 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.data.CsvExporter
 import io.github.rex25415.haiyu.schedule.data.NoticeSeen
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 
-private val ToolboxCardShape = RoundedCornerShape(14.dp)
-private val ToolboxIconShape = RoundedCornerShape(10.dp)
-private val ToolboxIconSize = 40.dp
+private val ToolboxCardShape = RoundedCornerShape(16.dp)
+private val ToolboxTileShape = RoundedCornerShape(14.dp)
 
 /**
- * Quiet Mint toolbox card spec. Color is intentionally not part of the spec:
- * every card shares one neutral surface, and mint is reserved for signals
- * (icon tiles and real count badges) instead of decorative per-index tints.
+ * Coastal Editorial toolbox entry spec. Every entry is a numbered index row
+ * or a paper tile with a serif title; there are no per-index tints, no mint
+ * icon squares and no decorative badges. Only real counts carry a small tag.
  */
 private data class ToolboxTileSpec(
     val title: String,
     val subtitle: String,
-    val icon: ImageVector,
-    val badge: String? = null,
-    val onClick: () -> Unit
+    val onClick: () -> Unit,
+    val badge: String? = null
 )
 
 /**
- * Schedule toolbox bottom sheet: the agenda entry leads, status-aware tool
- * entries follow, and campus queries / timetable care / exports use one quiet
- * neutral card grammar.
+ * Schedule toolbox bottom sheet, laid out like the contents page of the
+ * Coastal Editorial issue: tide mark + overline + serif masthead, a deep-pine
+ * agenda lead card, hairline-ruled index rows with serif folio numbers, and
+ * paper tiles with serif short titles. All entries, their order, counts and
+ * callbacks are unchanged; 1.0× keeps four tile columns and ≥1.2× drops to two.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,25 +133,21 @@ fun ScheduleToolboxBottomSheet(
         ToolboxTileSpec(
             title = "查空教室",
             subtitle = "实时找自习室",
-            icon = Icons.Rounded.MeetingRoom,
             onClick = { onDismiss(); onOpenEmptyClassroom() }
         ),
         ToolboxTileSpec(
             title = "课程检索",
             subtitle = "搜课跳周学分",
-            icon = Icons.Rounded.Search,
             onClick = { onDismiss(); onOpenCourseSearch() }
         ),
         ToolboxTileSpec(
             title = "空课对比",
             subtitle = "约自习/搭子",
-            icon = Icons.Rounded.Group,
             onClick = { onDismiss(); onOpenFreeSlotMatcher() }
         ),
         ToolboxTileSpec(
             title = "校区作息",
             subtitle = "三校区错峰表",
-            icon = Icons.Rounded.Schedule,
             onClick = { onDismiss(); onOpenBellSchedule() }
         )
     )
@@ -164,7 +158,6 @@ fun ScheduleToolboxBottomSheet(
             ToolboxTileSpec(
                 title = "手动加课",
                 subtitle = "补录辅修排课",
-                icon = Icons.Rounded.Add,
                 onClick = { onDismiss(); onOpenAddCourse() }
             )
         )
@@ -172,7 +165,6 @@ fun ScheduleToolboxBottomSheet(
             ToolboxTileSpec(
                 title = "假期调休",
                 subtitle = "节假日搬整天",
-                icon = Icons.Rounded.SwapHoriz,
                 onClick = { onDismiss(); onOpenHolidayShift() }
             )
         )
@@ -180,7 +172,6 @@ fun ScheduleToolboxBottomSheet(
             ToolboxTileSpec(
                 title = "同班分享",
                 subtitle = "分享码互导入",
-                icon = Icons.Rounded.Share,
                 onClick = { onDismiss(); onOpenShareCode() }
             )
         )
@@ -189,7 +180,6 @@ fun ScheduleToolboxBottomSheet(
                 ToolboxTileSpec(
                     title = "实践课",
                     subtitle = "整周集中安排",
-                    icon = Icons.Rounded.School,
                     badge = "$practiceCount 门",
                     onClick = { onDismiss(); onOpenPracticeCourses() }
                 )
@@ -205,7 +195,8 @@ fun ScheduleToolboxBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
@@ -213,100 +204,89 @@ fun ScheduleToolboxBottomSheet(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(top = 2.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             ToolboxHeader(selectedWeek = selectedWeek, campusLabel = campusLabel)
 
-            // 「今日与本周议程」主入口：中性白卡 + 薄荷描边/图标方略作强调
-            ToolboxEntryCard(
-                title = "今日与本周议程",
-                subtitle = "课程 · 考试 · DDL 按时间排好",
-                icon = Icons.AutoMirrored.Rounded.EventNote,
-                emphasized = true,
-                onClick = { onDismiss(); onOpenAgenda() }
-            )
+            // 深松绿渐变封面卡：唯一使用重色的入口，serif 标题 + 潮汐线 + 箭形按钮。
+            ToolboxAgendaLeadCard(onClick = { onDismiss(); onOpenAgenda() })
 
-            // 「调课动态」：仅当最近一次同步确实记录了变更时才带数量徽标
-            ToolboxEntryCard(
-                title = "调课动态",
-                subtitle = if (recentChangeCount > 0) {
-                    "查看调课、换教室与考试变更明细"
-                } else {
-                    "同步后自动记录调课、换教室与考试安排变化"
-                },
-                icon = Icons.Rounded.Campaign,
-                badge = recentChangeCount.takeIf { it > 0 }?.let { "$it 项" },
-                onClick = { onDismiss(); onOpenSyncChangeCenter() }
-            )
+            // 状态感知入口：发丝线分隔的纸面索引列表，序号用 serif 数字。
+            ToolboxIndexGroup {
+                ToolboxIndexRow(
+                    index = "01",
+                    title = "调课动态",
+                    subtitle = if (recentChangeCount > 0) {
+                        "查看调课、换教室与考试变更明细"
+                    } else {
+                        "同步后自动记录调课、换教室与考试安排变化"
+                    },
+                    badge = recentChangeCount.takeIf { it > 0 }?.let { "$it 项" },
+                    onClick = { onDismiss(); onOpenSyncChangeCenter() }
+                )
+                EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
+                ToolboxIndexRow(
+                    index = "02",
+                    title = "历史学期课表",
+                    subtitle = if (archivedTimetableCount > 0) {
+                        "已留存 $archivedTimetableCount 个学期"
+                    } else {
+                        "暂无历史学期 · 切换学期时自动留存"
+                    },
+                    badge = archivedTimetableCount.takeIf { it > 0 }?.let { "$it 个" },
+                    onClick = { onDismiss(); onOpenTimetableArchive() }
+                )
+            }
 
-            // 「历史学期课表」：无档案时说明留存时机，有档案时直接报数量
-            ToolboxEntryCard(
-                title = "历史学期课表",
-                subtitle = if (archivedTimetableCount > 0) {
-                    "已留存 $archivedTimetableCount 个学期"
-                } else {
-                    "暂无历史学期 · 切换学期时自动留存"
-                },
-                icon = Icons.Rounded.History,
-                badge = archivedTimetableCount.takeIf { it > 0 }?.let { "$it 个" },
-                onClick = { onDismiss(); onOpenTimetableArchive() }
-            )
-
-            Column(
-                modifier = Modifier.padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ToolboxSectionTitle("校园常用查询")
                 ToolboxTileRow(queryRow)
             }
 
-            Column(
-                modifier = Modifier.padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ToolboxSectionTitle("官方服务与公告")
-                ToolboxEntryCard(
-                    title = "广海官方服务与教务公告",
-                    subtitle = "教务考核/选课公告 · 官方校历 · 一网通办 · 后勤",
-                    icon = Icons.Rounded.AccountBalance,
-                    trailing = noticeTrailing,
-                    onClick = { onDismiss(); onOpenCampusServices() }
-                )
+                ToolboxIndexGroup {
+                    ToolboxIndexRow(
+                        index = "01",
+                        title = "广海官方服务与教务公告",
+                        subtitle = "教务考核/选课公告 · 官方校历 · 一网通办 · 后勤",
+                        trailing = noticeTrailing,
+                        onClick = { onDismiss(); onOpenCampusServices() }
+                    )
+                }
             }
 
-            Column(
-                modifier = Modifier.padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ToolboxSectionTitle("课表打理与分享")
                 ToolboxTileRow(organizeRow)
             }
 
-            // 导出与复制入口收拢到同一分区，三枚出口使用同一种卡片语法
-            Column(
-                modifier = Modifier.padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            // 导出与复制入口收拢到同一分区，三枚出口使用同一种发丝线索引行语法。
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ToolboxSectionTitle("导出与分享")
-                ToolboxEntryCard(
-                    title = "导出长图",
-                    subtitle = "含期末考场图",
-                    icon = Icons.Rounded.Image,
-                    onClick = { onDismiss(); onExportWeekImage() }
-                )
-                ToolboxEntryCard(
-                    title = "复制本周课表文本",
-                    subtitle = "纯文本，一键复制后可直接粘贴",
-                    icon = Icons.Rounded.ContentCopy,
-                    onClick = { onDismiss(); onCopyWeekText() }
-                )
-                ToolboxEntryCard(
-                    title = "导出课表 CSV",
-                    subtitle = "含周次、教师与备注 · Excel / WPS 可直接打开",
-                    icon = Icons.Rounded.FileDownload,
-                    onClick = { onDismiss(); exportTimetableCsv() }
-                )
+                ToolboxIndexGroup {
+                    ToolboxIndexRow(
+                        index = "01",
+                        title = "导出长图",
+                        subtitle = "含期末考场图",
+                        onClick = { onDismiss(); onExportWeekImage() }
+                    )
+                    EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
+                    ToolboxIndexRow(
+                        index = "02",
+                        title = "复制本周课表文本",
+                        subtitle = "纯文本，一键复制后可直接粘贴",
+                        onClick = { onDismiss(); onCopyWeekText() }
+                    )
+                    EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
+                    ToolboxIndexRow(
+                        index = "03",
+                        title = "导出课表 CSV",
+                        subtitle = "含周次、教师与备注 · Excel / WPS 可直接打开",
+                        onClick = { onDismiss(); exportTimetableCsv() }
+                    )
+                }
             }
         }
     }
@@ -314,151 +294,287 @@ fun ScheduleToolboxBottomSheet(
 
 @Composable
 private fun ToolboxHeader(selectedWeek: Int, campusLabel: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HaiyuTideMark(
+                modifier = Modifier.width(26.dp).height(10.dp),
+                color = MaterialTheme.colorScheme.primary,
+                alpha = 0.9f,
+                strokeWidth = 1.1.dp
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            EditorialOverline(
+                text = "海屿空间 · 索引",
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+            ) {
+                Text(
+                    text = "第 $selectedWeek 周 · $campusLabel",
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "课表百宝箱",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.semantics { heading() }
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            shape = CircleShape
-        ) {
-            Text(
-                text = "第 $selectedWeek 周 · $campusLabel",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-            )
-        }
+        Spacer(modifier = Modifier.height(10.dp))
+        EditorialHairline()
     }
 }
 
+/** 小节眉题：letterspaced overline + 延伸到行尾的发丝线，像目录的分节尺。 */
 @Composable
 private fun ToolboxSectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 2.dp)
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        EditorialOverline(text = text, color = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.width(10.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(HaiyuEditorial.Hairline)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        )
+    }
 }
 
 /**
- * Full-width neutral card used for the agenda lead-in, status-aware tools,
- * the official services entry and the three export exits.
+ * 主入口「今日与本周议程」：深松绿渐变封面卡（暗色为 primaryContainer 夜潮深绿），
+ * 小 overline + serif 标题 + 说明 + 纸感箭头与品牌潮汐线。整卡是一个可点按钮。
  */
 @Composable
-private fun ToolboxEntryCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    badge: String? = null,
-    emphasized: Boolean = false,
-    trailing: (@Composable () -> Unit)? = null
-) {
-    Surface(
-        onClick = onClick,
-        shape = ToolboxCardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = if (emphasized) 1.dp else 0.7.dp,
-            color = if (emphasized) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ToolboxIconSquare(icon = icon, badge = badge)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = if (emphasized) 15.sp else 14.sp,
-                    lineHeight = if (emphasized) 20.sp else 19.sp,
-                    fontWeight = if (emphasized) FontWeight.Bold else FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(1.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = if (emphasized) 12.sp else 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (trailing != null) {
-                Spacer(modifier = Modifier.width(6.dp))
-                trailing()
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = if (emphasized) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(18.dp)
+private fun ToolboxAgendaLeadCard(onClick: () -> Unit) {
+    val isDark = MaterialTheme.colorScheme.isDarkSurfaceScheme()
+    val startBg = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
+    val endBg = if (isDark) {
+        lerp(MaterialTheme.colorScheme.primaryContainer, Color.Black, 0.18f)
+    } else {
+        lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.24f)
+    }
+    val fgColor = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
+    val shape = RoundedCornerShape(HaiyuEditorial.CardRadius)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.horizontalGradient(listOf(startBg, endBg)))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "打开今日与本周议程",
+                onClick = onClick
             )
+            .padding(horizontal = 18.dp, vertical = 15.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                EditorialOverline(text = "海屿日程", color = fgColor.copy(alpha = 0.78f))
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = "今日与本周议程",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 20.sp,
+                    lineHeight = 27.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fgColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "课程 · 考试 · DDL 按时间排好",
+                    fontSize = 12.sp,
+                    lineHeight = 16.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = fgColor.copy(alpha = 0.86f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                val arrowShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(arrowShape)
+                        .background(fgColor.copy(alpha = 0.12f))
+                        .border(1.dp, fgColor.copy(alpha = 0.24f), arrowShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                HaiyuTideMark(
+                    modifier = Modifier.width(48.dp).height(16.dp),
+                    color = fgColor,
+                    alpha = 0.6f,
+                    strokeWidth = 1.2.dp
+                )
+            }
         }
     }
 }
 
+/** 一沓纸面索引行：圆角纸卡 + 发丝描边，行与行之间由 [EditorialHairline] 分隔。 */
+@Composable
+private fun ToolboxIndexGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = ToolboxCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            HaiyuEditorial.Hairline,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(content = content)
+    }
+}
+
+/**
+ * 全宽索引行：左侧 serif 卷号，中间 serif 标题 + 无衬线说明，尾部为真实计数标签 /
+ * 未读公告徽标与细箭头。整行由 clickable 合并语义，标题与说明不会被拆散。
+ */
+@Composable
+private fun ToolboxIndexRow(
+    index: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    badge: String? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                role = Role.Button,
+                onClickLabel = title,
+                onClick = onClick
+            )
+            .padding(start = 15.dp, end = 11.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = index,
+            fontFamily = FontFamily.Serif,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 0.4.sp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.86f),
+            maxLines = 1,
+            softWrap = false,
+            // 卷号只是版式索引，读屏从标题开始即可，不额外朗读「零一」。
+            modifier = Modifier
+                .width(26.dp)
+                .padding(top = 2.dp)
+                .clearAndSetSemantics { }
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = FontFamily.Serif,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                lineHeight = 15.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (badge != null || trailing != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 1.dp)
+            ) {
+                if (badge != null) ToolboxCountTag(badge)
+                if (badge != null && trailing != null) Spacer(modifier = Modifier.width(6.dp))
+                if (trailing != null) trailing()
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(18.dp)
+        )
+    }
+}
+
+/**
+ * 2×2 / 4 列纸面入口：去掉薄荷图标方块，改 serif 卷号 + 大号 serif 短标题 +
+ * 小号说明；行内等高（IntrinsicSize.Min + fillMaxHeight），真实计数才带小标签。
+ */
 @Composable
 private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
     val fontScale = LocalDensity.current.fontScale
     val columns = toolboxColumnCount(fontScale)
-    val rows = remember(items, fontScale) { toolboxGridRows(items, fontScale) }
+    val rows = remember(items, fontScale) {
+        toolboxGridRows(items.mapIndexed { index, spec -> index to spec }, fontScale)
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         rows.forEach { rowItems ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                rowItems.forEach { item ->
+                rowItems.forEach { (flatIndex, item) ->
                     Surface(
                         onClick = item.onClick,
-                        shape = ToolboxCardShape,
+                        shape = ToolboxTileShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(
+                            HaiyuEditorial.Hairline,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -466,28 +582,53 @@ private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 2.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
                         ) {
-                            ToolboxIconSquare(icon = item.icon, badge = item.badge)
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = (flatIndex + 1).toString().padStart(2, '0'),
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.3.sp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.clearAndSetSemantics { }
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
+                                if (item.badge != null) {
+                                    ToolboxCountTag(item.badge)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
                             Text(
                                 text = item.title,
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontSize = 16.sp,
+                                lineHeight = 21.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = item.subtitle,
-                                fontSize = 11.5.sp,
-                                lineHeight = 15.sp,
+                                fontSize = 11.sp,
+                                lineHeight = 14.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -514,57 +655,36 @@ internal fun <T> toolboxGridRows(items: List<T>, fontScale: Float): List<List<T>
     items.chunked(toolboxColumnCount(fontScale))
 
 /**
- * The single shared icon tile grammar: a primaryContainer rounded square with
- * a primary glyph. A real count is drawn as a small solid primary badge pinched
- * to its top-end corner; cards without a real count never get a mint badge.
+ * 真实计数标签：primary 8% 纸面染色 + 发丝描边的小方签，只承担数量信息，
+ * 不再用图标角上的实心圆徽章；没有真实计数时调用方不绘制任何标签。
  */
 @Composable
-private fun ToolboxIconSquare(icon: ImageVector, badge: String? = null) {
-    Box(modifier = Modifier.size(ToolboxIconSize)) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = ToolboxIconShape,
-            modifier = Modifier.size(ToolboxIconSize)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
-        if (badge != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = CircleShape,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 8.dp, y = (-7).dp)
-            ) {
-                Text(
-                    text = badge,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
-        }
+private fun ToolboxCountTag(text: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+        contentColor = MaterialTheme.colorScheme.primary,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+    ) {
+        Text(
+            text = text,
+            fontSize = 10.5.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }
 
-/** Unread campus notices use the semantic error pill, not a decorative tint. */
+/** Unread campus notices use the semantic error badge, not a decorative tint. */
 @Composable
 private fun ToolboxNoticeBadge(count: Int) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        shape = CircleShape
+        shape = RoundedCornerShape(6.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -573,7 +693,7 @@ private fun ToolboxNoticeBadge(count: Int) {
             Box(
                 modifier = Modifier
                     .size(5.dp)
-                    .background(MaterialTheme.colorScheme.error, CircleShape)
+                    .background(MaterialTheme.colorScheme.error, RoundedCornerShape(999.dp))
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(

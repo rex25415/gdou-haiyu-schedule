@@ -2,10 +2,13 @@ package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -54,6 +58,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.SingleWeekRescheduleDialo
 import io.github.rex25415.haiyu.schedule.ui.components.StaleSyncWarningBanner
 import io.github.rex25415.haiyu.schedule.ui.components.SyncChangeCenterDialog
 import io.github.rex25415.haiyu.schedule.ui.components.TimetableArchiveSheet
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -430,8 +435,11 @@ fun ScheduleScreen(
             val hasAnyStatusChip = selectedWeekExams.isNotEmpty() || urgentTasks.isNotEmpty() ||
                 weekConflictClusters.isNotEmpty() || weekPracticeCourses.isNotEmpty() ||
                 latestSyncChangeCount > 0
-            if (shouldShowStatusChipRow(isDayViewMode = isDayViewMode, hasAnyStatus = hasAnyStatusChip)
-            ) {
+            val showStatusChipRow = shouldShowStatusChipRow(
+                isDayViewMode = isDayViewMode,
+                hasAnyStatus = hasAnyStatusChip
+            )
+            if (showStatusChipRow) {
                 ScheduleStatusChipRow(
                     latestSyncChangeCount = latestSyncChangeCount,
                     practiceCourses = weekPracticeCourses,
@@ -454,6 +462,8 @@ fun ScheduleScreen(
                     onOpenConflicts = { showAllWeekConflictsSheet = true },
                     onJumpToTasks = onJumpToTasks
                 )
+                // 纸面状态标签与周网格之间留 4dp 呼吸，避免胶囊紧贴周历表头。
+                Spacer(modifier = Modifier.height(4.dp))
             }
 
             if (staleSyncDays != null) {
@@ -857,7 +867,16 @@ fun ScheduleScreen(
     if (showLoadDemoConfirm) {
         AlertDialog(
             onDismissRequest = { showLoadDemoConfirm = false },
-            title = { Text("用示例数据覆盖当前数据？") },
+            shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    text = "用示例数据覆盖当前数据？",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
             text = {
                 Text(
                     "加载示例课表会替换现有的课程、成绩、考试与作业 DDL，并重置学期设置。" +
@@ -870,7 +889,8 @@ fun ScheduleScreen(
                     onClick = {
                         showLoadDemoConfirm = false
                         onLoadDemoData()
-                    }
+                    },
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) { Text("仍要加载示例") }
             },
             dismissButton = {
@@ -882,7 +902,16 @@ fun ScheduleScreen(
     pendingDeleteCourse?.let { course ->
         AlertDialog(
             onDismissRequest = { pendingDeleteCourse = null },
-            title = { Text("删除这门课程？") },
+            shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    text = "删除这门课程？",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
             text = {
                 Text("「${course.name.take(40)}」在本学期的所有周次与课堂笔记将从本机永久删除，无法恢复。若课程来自教务同步，重新同步课表可恢复。")
             },
@@ -891,7 +920,8 @@ fun ScheduleScreen(
                     onClick = {
                         pendingDeleteCourse = null
                         onDeleteCourse(course.id)
-                    }
+                    },
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) { Text("删除") }
             },
             dismissButton = {
