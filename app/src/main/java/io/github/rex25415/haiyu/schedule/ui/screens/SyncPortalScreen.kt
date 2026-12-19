@@ -1,4 +1,4 @@
-﻿package io.github.rex25415.haiyu.schedule.ui.screens
+package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -241,6 +241,8 @@ fun SyncPortalScreen(
     // Empty Classroom state
     var emptyClassroomResults by remember { mutableStateOf<List<EmptyClassroomItem>?>(null) }
     var emptyClassroomSummary by remember { mutableStateOf("") }
+    // 首查/刷新失败时保留原因，提供给空教室面板做持久内联错误态；新查询开始时清空。
+    var emptyClassroomQueryError by remember { mutableStateOf<String?>(null) }
     var inspectedClassroom by remember { mutableStateOf<ClassroomDaySchedule?>(null) }
     var isInspectingRoom by remember { mutableStateOf(false) }
     var isQueryingEmptyRooms by remember { mutableStateOf(false) }
@@ -956,6 +958,7 @@ fun SyncPortalScreen(
                     isQuerying = isQueryingEmptyRooms,
                     results = emptyClassroomResults,
                     summary = emptyClassroomSummary,
+                    queryError = emptyClassroomQueryError,
                     inspectedSchedule = inspectedClassroom,
                     isInspectingRoom = isInspectingRoom,
                     onGoToWebLogin = {
@@ -967,6 +970,7 @@ fun SyncPortalScreen(
                         val queryToken = emptyQueryGate.next()
                         emptyQueryJob?.cancel()
                         isQueryingEmptyRooms = true
+                        emptyClassroomQueryError = null
                         emptyQueryJob = scope.launch {
                             try {
                                 when (
@@ -985,8 +989,10 @@ fun SyncPortalScreen(
                                     is NativeCallResult.Success -> if (emptyQueryGate.isCurrent(queryToken)) {
                                         emptyClassroomResults = res.data.rooms
                                         emptyClassroomSummary = res.data.summary
+                                        emptyClassroomQueryError = null
                                     }
                                     is NativeCallResult.AuthExpired -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                        emptyClassroomQueryError = res.message
                                         sessionState = PortalSessionUiState.NEEDS_AUTH
                                         recordWebVpnDenied(res.isWebVpnDenied)
                                         if (res.isWebVpnDenied) {
@@ -999,10 +1005,12 @@ fun SyncPortalScreen(
                                         }
                                     }
                                     is NativeCallResult.EvalIntercept -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                        emptyClassroomQueryError = res.message
                                         evalInterceptBanner = res.message
                                         onShowMessage(res.message)
                                     }
                                     is NativeCallResult.Failure -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                        emptyClassroomQueryError = res.message
                                         onShowMessage(res.message)
                                     }
                                 }
