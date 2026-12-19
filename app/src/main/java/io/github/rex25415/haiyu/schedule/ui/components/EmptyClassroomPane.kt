@@ -73,6 +73,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,6 +102,7 @@ import io.github.rex25415.haiyu.schedule.model.DarkModeOption
 import io.github.rex25415.haiyu.schedule.model.EmptyClassroomItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTheme
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -810,7 +813,31 @@ fun EmptyClassroomPane(
     // 全部筛选组（校区/周次/星期/节次/楼栋/类别/座数/楼层）收进独立的底部 Sheet；
     // 主页面始终只保留“摘要行 + 查看/刷新/原网页”与结果列表，展开筛选不再把计数和首栋楼挤出首屏。
     // 打开/关闭 Sheet 只影响呈现层，筛选值与查询语义全部仍由本文件的同一份状态驱动。
-    var showFilterSheet by remember { mutableStateOf(false) }
+    // Sheet 开关用 rememberSaveable：旋屏/配置变更后保持打开（交给下面的 sheetState 一并恢复），
+    // 而不是无声关闭；筛选值本身仍沿用既有 remember 行为。
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
+    val filterSheetScope = rememberCoroutineScope()
+    val filterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // 退场动画进行中：忽略重复点击 / 重复 dismiss，避免并发 hide 或提前拆掉 Sheet。
+    var isClosingFilterSheet by remember { mutableStateOf(false) }
+
+    /**
+     * 统一的 Sheet 关闭入口：先走 `sheetState.hide()` 的退场动画，再置 `showFilterSheet = false`
+     * 移除 ModalBottomSheet；不猜动画时长，用 try/finally 保证 hide() 正常完成、被取消或异常时都能收尾。
+     * 关闭过程中按钮 disabled 且重复调用直接返回；筛选值与查询状态一概不动。
+     */
+    fun closeFilterSheet() {
+        if (!showFilterSheet || isClosingFilterSheet) return
+        isClosingFilterSheet = true
+        filterSheetScope.launch {
+            try {
+                filterSheetState.hide()
+            } finally {
+                showFilterSheet = false
+                isClosingFilterSheet = false
+            }
+        }
+    }
 
     val slotPresets = remember {
         listOf(
@@ -887,7 +914,10 @@ fun EmptyClassroomPane(
     // 会话失效（查询返回 AuthExpired）时立即收起筛选 Sheet，避免与登录弹层叠加；
     // 这是纯呈现层联动，不改变父级 sessionState / queryToken 的既有流转。
     LaunchedEffect(isLoggedIntoJw) {
-        if (!isLoggedIntoJw) showFilterSheet = false
+        if (!isLoggedIntoJw) {
+            showFilterSheet = false
+            isClosingFilterSheet = false
+        }
     }
 
     val buildingChoices = remember(queryCampus, favBuildings, courseContext) {
@@ -1150,7 +1180,7 @@ fun EmptyClassroomPane(
                                 queryStartSec = nowSlot.first
                                 queryEndSec = nowSlot.second
                                 onShowMessage("已对齐第${actualWeek}周 · ${GdouTimeRules.dayOfWeekLabel(nowDay)} ${nowSlot.first}-${nowSlot.second}节")
-                                if (showFilterSheet) showFilterSheet = false
+                                if (showFilterSheet) closeFilterSheet()
                                 if (isLoggedIntoJw) {
                                     triggerFullCampusQuery(queryCampus, actualWeek, nowDay, nowSlot.first, nowSlot.second)
                                 }
@@ -1975,10 +2005,9 @@ fun EmptyClassroomPane(
     // - 楼栋 / 类别 / 座数 / 楼层：只做本地即时过滤，不额外请求教务；
     // - 底部粘性 CTA 只负责收起 Sheet，回到始终可见的结果计数与首组楼栋（不重置筛选）。
     if (showFilterSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showFilterSheet = false },
-            sheetState = sheetState
+            onDismissRequest = { closeFilterSheet() },
+            sheetState = filterSheetState
         ) {
             Column(
                 modifier = Modifier
@@ -2401,7 +2430,8 @@ fun EmptyClassroomPane(
                             }
                         }
                         Button(
-                            onClick = { showFilterSheet = false },
+                            onClick = { closeFilterSheet() },
+                            enabled = !isClosingFilterSheet,
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
