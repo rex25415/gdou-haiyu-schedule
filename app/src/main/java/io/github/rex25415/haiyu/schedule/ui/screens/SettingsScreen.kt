@@ -434,7 +434,7 @@ fun SettingsScreen(
                 SettingsCard(title = "课表视图与行高密度", icon = Icons.Rounded.CalendarMonth) {
                     SettingSwitchRow(
                         title = "显示非本周课程",
-                        subtitle = "空闲时段以浅灰卡片预览其他周次排课",
+                        subtitle = "空闲时段以安静虚线卡片预览其他周次排课（仅显示课名）",
                         checked = settings.showNonCurrentWeekCourses,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showNonCurrentWeekCourses = v) } }
                     )
