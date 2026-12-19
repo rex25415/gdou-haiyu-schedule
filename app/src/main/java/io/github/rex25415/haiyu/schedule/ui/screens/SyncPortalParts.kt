@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,12 +29,9 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,34 +42,46 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 
 /**
- * 教务中心「同步」页的低耦合、无状态 UI 部件（v4 视觉精修）。
+ * 教务中心「同步」页的低耦合、无状态 UI 部件（v6 Coastal Editorial）。
  *
  * 这些 Composable 只负责展示与转发点击，不持有业务状态、不触发同步 / 登录 / 通道探测：
  * 是否同步、校验会话、切换通道、打开官网等行为仍完全由 [SyncPortalScreen] 决定。
  *
- * 信息层级约定：
+ * 信息层级约定（保留 v5 语义契约，仅重排纸张/发丝线/衬线层级）：
  * - [SyncLocalDataStrip] 是全页唯一展示“上次同步”时间的位置；主卡不再重复时间；
  * - [SyncLocalDataStrip] 也是连接中态唯一一句“数据仍可离线查看”的安抚文案，连接状态不再重复；
  * - [SyncConnectingCard] 压成单行状态（spinner + 标题 + 子说明），明确正在校验登录会话，不暗示“已同步”；
  * - 通道切换、指标卡、核心操作按钮的触控高度均至少 48dp。
  */
 
+private val EditorialTagShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+
 /**
  * 顶部「本机数据已保存」条：本页唯一权威的同步时间展示位置。
  * 有本机数据时常驻在连接中 / 已连接 / 未登录 / 网络错误各态，提醒旧数据可离线查看。
  * 时间文案由外部传入（[freshnessLabel] 由 60s 刷新的新鲜度格式化结果驱动，本组件不读系统时钟）。
+ *
+ * v6：从 secondaryContainer 大圆角块改为上下发丝线之间的编辑体题注（serif 时间行 + sans 说明）。
  */
 @Composable
 internal fun SyncLocalDataStrip(
@@ -80,30 +89,24 @@ internal fun SyncLocalDataStrip(
     freshnessLabel: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
+    val cs = MaterialTheme.colorScheme
+    Column(modifier = modifier.fillMaxWidth()) {
+        EditorialHairline()
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            Box(
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = cs.primary,
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+                    .padding(top = 2.dp)
+                    .size(13.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -114,19 +117,21 @@ internal fun SyncLocalDataStrip(
                     } else {
                         "本机数据已保存 · 上次同步时间未知"
                     },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    lineHeight = 18.sp
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Medium,
+                    color = cs.onSurface
                 )
                 Text(
                     text = "断网也能查看课表、成绩与考试。",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                    color = cs.onSurfaceVariant,
                     lineHeight = 16.sp
                 )
             }
         }
+        EditorialHairline()
     }
 }
 
@@ -175,8 +180,11 @@ internal fun SyncConnectingCard(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -191,8 +199,8 @@ internal fun SyncConnectingCard(
 
 /**
  * 已连接主卡顶部的通道切换行：
- * 左侧通道 pill 放大换线图标并配 primaryContainer 圆形底，右侧给出明确的“点此切换通道 ›”提示；
- * 整行（≥ 48dp 高）都是点击热区，修正旧版只有 14dp 小图标可点、难以发现的问题。
+ * 左侧通道改为 10dp 纸标签（小圆点 + 换线图标，不再用 primaryContainer 圆形底），右侧给出明确的
+ * “点此切换通道 ›”提示；整行（≥ 48dp 高）都是点击热区，保留原“只有图标可点难以发现”的修正。
  */
 @Composable
 internal fun SyncChannelSwitchRow(
@@ -201,56 +209,53 @@ internal fun SyncChannelSwitchRow(
     onToggleChannel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.55f)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(EditorialTagShape)
             .clickable(
                 enabled = enabled,
                 onClickLabel = "切换教务通道",
                 role = Role.Button,
                 onClick = onToggleChannel
-            ),
+            )
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(999.dp)
+            color = cs.surfaceContainerLow,
+            contentColor = cs.onSurface,
+            shape = EditorialTagShape,
+            border = BorderStroke(HaiyuEditorial.Hairline, cs.outlineVariant.copy(alpha = 0.8f))
         ) {
             Row(
-                modifier = Modifier.padding(start = 11.dp, top = 6.dp, end = 7.dp, bottom = 6.dp),
+                modifier = Modifier.padding(start = 9.dp, top = 6.dp, end = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(cs.primary)
                 )
                 Text(
                     text = channelLabel,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = cs.onSurface,
+                    maxLines = 1
                 )
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SwapHoriz,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(15.dp)
+                )
             }
         }
         Row(
@@ -261,12 +266,13 @@ internal fun SyncChannelSwitchRow(
                 text = "点此切换通道",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
+                color = cs.primary,
+                maxLines = 1
             )
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = cs.primary,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -274,12 +280,14 @@ internal fun SyncChannelSwitchRow(
 }
 
 /**
- * 当前学期本机数据概览：三张指标卡（课表 / 成绩 / 考试）在 READY 态可点击直达对应页面，
- * 标题行右侧给出轻量提示：有本机数据时为“点卡片可跳转查看”，避免被误认成静态统计；
- * 尚无任何本机数据时显示“尚未同步”，与顶部本机数据条的“上次同步时间未知”边界区分开。
+ * 当前学期本机数据概览：课表 / 成绩 / 考试三栏账本式数字（serif 数字 + 小号单位），不再各自套一张
+ * 小圆角卡。READY 态三栏可点击直达对应页面，标题行右侧给出轻量提示：有本机数据时为
+ * “点卡片可跳转查看”，避免被误认成静态统计；尚无任何本机数据时显示“尚未同步”，
+ * 与顶部本机数据条的“上次同步时间未知”边界区分开。
  *
  * [readOnly] 用于 CHECKING 等尚未确认实时连接的阶段：数字仍取自同一份本地快照，
- * 但标题明确标注“上次保存的数据 · 只读”，三张指标卡不可点击、整体弱化，避免被误认为实时数据。
+ * 但标题明确标注“上次保存的数据 · 只读”（10dp 纸标签），三栏不可点击、整体弱化，
+ * 避免被误认为实时数据。本组件自身不带卡片底，由外层主纸卡通过发丝线分区承载。
  */
 @Composable
 internal fun SyncDataOverview(
@@ -294,74 +302,96 @@ internal fun SyncDataOverview(
     modifier: Modifier = Modifier,
     readOnly: Boolean = false
 ) {
+    val cs = MaterialTheme.colorScheme
     val hintText = when {
         readOnly && hasLocalData -> "上次保存的数据 · 只读"
         !hasLocalData -> "尚未同步"
         else -> "点卡片可跳转查看"
     }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier.fillMaxWidth()
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = academicYearLabel.ifBlank { "当前学期数据" },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+            Text(
+                text = academicYearLabel.ifBlank { "当前学期数据" },
+                style = HaiyuEditorial.Overline.copy(letterSpacing = 0.6.sp),
+                color = cs.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            if (readOnly) {
+                Surface(
+                    color = cs.surfaceContainerLow,
+                    contentColor = cs.onSurfaceVariant,
+                    shape = EditorialTagShape,
+                    border = BorderStroke(HaiyuEditorial.Hairline, cs.outlineVariant.copy(alpha = 0.85f))
+                ) {
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            } else {
                 Text(
                     text = hintText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (readOnly) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                    },
-                    fontWeight = if (readOnly) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SyncOverviewMetricTile(
-                    label = "课表",
-                    value = "$courseCount 条",
-                    modifier = Modifier.weight(1f),
-                    enabled = !readOnly,
-                    onClick = onOpenSchedule
-                )
-                SyncOverviewMetricTile(
-                    label = "成绩",
-                    value = "$gradesCount 条",
-                    modifier = Modifier.weight(1f),
-                    enabled = !readOnly,
-                    onClick = onOpenGrades
-                )
-                SyncOverviewMetricTile(
-                    label = "考试",
-                    value = "$examsCount 场",
-                    modifier = Modifier.weight(1f),
-                    enabled = !readOnly,
-                    onClick = onOpenExams
+                    color = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1
                 )
             }
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SyncOverviewMetricTile(
+                label = "课表",
+                value = "$courseCount 条",
+                modifier = Modifier.weight(1f),
+                enabled = !readOnly,
+                onClick = onOpenSchedule
+            )
+            MetricColumnHairline()
+            SyncOverviewMetricTile(
+                label = "成绩",
+                value = "$gradesCount 条",
+                modifier = Modifier.weight(1f),
+                enabled = !readOnly,
+                onClick = onOpenGrades
+            )
+            MetricColumnHairline()
+            SyncOverviewMetricTile(
+                label = "考试",
+                value = "$examsCount 场",
+                modifier = Modifier.weight(1f),
+                enabled = !readOnly,
+                onClick = onOpenExams
+            )
+        }
     }
+}
+
+/** 三栏账本式数字之间的竖向发丝线，仅作装饰、不进入语义。 */
+@Composable
+private fun MetricColumnHairline() {
+    Box(
+        modifier = Modifier
+            .width(HaiyuEditorial.Hairline)
+            .heightIn(min = 34.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    )
 }
 
 @Composable
@@ -372,7 +402,8 @@ internal fun SyncOverviewMetricTile(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val cs = MaterialTheme.colorScheme
+    val shape = EditorialTagShape
     val interaction = if (enabled) {
         Modifier
             .clip(shape)
@@ -380,63 +411,86 @@ internal fun SyncOverviewMetricTile(
     } else {
         Modifier.clip(shape)
     }
-    Surface(
-        color = if (enabled) {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.68f)
-        },
-        shape = shape,
-        modifier = modifier.then(interaction)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (enabled) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f)
-                    },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1
-                )
-                if (enabled) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
-            }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+    val isLargeFont = LocalDensity.current.fontScale >= 1.3f
+    val numberSize = if (isLargeFont) 26.sp else 30.sp
+    val numberLineHeight = if (isLargeFont) 32.sp else 36.sp
+    val valueStyle = buildAnnotatedString {
+        val parts = value.trim().split(" ", limit = 2)
+        withStyle(
+            SpanStyle(
+                fontFamily = FontFamily.Serif,
+                fontSize = numberSize,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = (-0.3).sp
             )
+        ) {
+            append(parts.first())
         }
+        if (parts.size > 1) {
+            withStyle(
+                SpanStyle(
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            ) {
+                append(" ")
+                append(parts[1])
+            }
+        }
+    }
+    Column(
+        modifier = modifier
+            .then(interaction)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (enabled) {
+                    cs.onSurfaceVariant
+                } else {
+                    cs.onSurfaceVariant.copy(alpha = 0.9f)
+                },
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (enabled) {
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
+        Text(
+            text = valueStyle,
+            style = HaiyuEditorial.DisplayNumber.copy(
+                fontSize = numberSize,
+                lineHeight = numberLineHeight
+            ),
+            color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 /**
  * 核心同步操作按钮组：有课表时主按钮为「刷新课表 · 检查调课」，否则为「一键同步（课表 · 成绩 · 考试）」；
  * 次行左侧为补充的全量/快速动作，右侧为「单项」下拉。
- * 三个按钮统一 48dp 最小高度（heightIn，随 1.3×/2.0× 文案自然长高）、14dp 圆角、
- * 同一套图标/文字间距，保证视觉层级一致且触控够大；文案允许折 2 行，1.0× 下仍为单行 48dp。
+ * v6 Coastal Editorial：主 CTA 为深松绿 solid（theme primary/onPrimary），次级动作为 outlined；
+ * 三个按钮统一 10dp SmallRadius、48dp 最小高度（heightIn，随 1.3×/2.0× 文案自然长高）、
+ * 文案允许折 2 行，1.0× 下仍为单行 48dp；禁用/同步中状态与回调语义保持原样。
  */
 @Composable
 internal fun SyncActionButtons(
@@ -451,6 +505,7 @@ internal fun SyncActionButtons(
     enabled: Boolean = true
 ) {
     val actionsEnabled = enabled && !isSyncing
+    val buttonShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -459,8 +514,8 @@ internal fun SyncActionButtons(
             Button(
                 onClick = onQuickRefresh,
                 enabled = actionsEnabled,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                shape = buttonShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -470,7 +525,8 @@ internal fun SyncActionButtons(
                 Text(
                     "刷新课表 · 检查调课",
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     textAlign = TextAlign.Center
                 )
@@ -480,11 +536,11 @@ internal fun SyncActionButtons(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalButton(
+                OutlinedButton(
                     onClick = onFullSync,
                     enabled = actionsEnabled,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = buttonShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1.15f)
                         .heightIn(min = 48.dp)
@@ -494,6 +550,7 @@ internal fun SyncActionButtons(
                     Text(
                         "一键全同步",
                         fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         textAlign = TextAlign.Center
@@ -511,8 +568,8 @@ internal fun SyncActionButtons(
             Button(
                 onClick = onFullSync,
                 enabled = actionsEnabled,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                shape = buttonShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -522,7 +579,8 @@ internal fun SyncActionButtons(
                 Text(
                     "一键同步（课表 · 成绩 · 考试）",
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     textAlign = TextAlign.Center
                 )
@@ -532,11 +590,11 @@ internal fun SyncActionButtons(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalButton(
+                OutlinedButton(
                     onClick = onQuickRefresh,
                     enabled = actionsEnabled,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = buttonShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1.15f)
                         .heightIn(min = 48.dp)
@@ -546,6 +604,7 @@ internal fun SyncActionButtons(
                     Text(
                         "刷新课表",
                         fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         textAlign = TextAlign.Center
@@ -575,13 +634,20 @@ internal fun SingleSyncDropdownButton(
         OutlinedButton(
             onClick = { onToggle(true) },
             enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
         ) {
-            Text("单项", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
+            Text(
+                "单项",
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                textAlign = TextAlign.Center
+            )
             Spacer(modifier = Modifier.width(2.dp))
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
         }
@@ -609,8 +675,9 @@ internal fun SingleSyncDropdownButton(
 }
 
 /**
- * 「访问广海正方教务官网」唯一直达入口卡片：沿用 SettingsScreen WorkbenchDirectoryRow 的视觉 DNA
- * （38dp 薄荷图标容器 + 双行文案 + 20dp 右箭头），补充 1dp 标题/副标题间距与 8dp 尾部留白。
+ * 「访问广海正方教务官网」唯一直达入口卡片：v6 改为 18dp 纸面 + 发丝线（EditorialCard），
+ * 左侧图标收进 10dp 描边小纸签（不再用薄荷 primaryContainer 色块），保留 20dp 右箭头、
+ * 双行文案、整行 ≥48dp 点击热区与禁用时的 stateDescription。
  */
 @Composable
 internal fun SyncOfficialWebsiteCard(
@@ -618,13 +685,13 @@ internal fun SyncOfficialWebsiteCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(HaiyuEditorial.CardRadius)
+    EditorialCard(
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.55f)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(shape)
             .clickable(
                 enabled = enabled,
                 onClickLabel = "打开广海正方教务官网",
@@ -637,42 +704,46 @@ internal fun SyncOfficialWebsiteCard(
                 } else {
                     Modifier.semantics { stateDescription = "连接校验完成后可打开" }
                 }
-            )
+            ),
+        shape = shape
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(10.dp),
+                color = cs.surfaceContainerLow,
+                contentColor = cs.primary,
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                border = BorderStroke(HaiyuEditorial.Hairline, cs.outlineVariant.copy(alpha = 0.85f)),
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Public,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        tint = cs.primary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = "访问广海正方教务官网",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
+                    style = HaiyuEditorial.CardTitle.copy(fontSize = 15.sp, lineHeight = 21.sp),
+                    color = cs.onSurface
                 )
                 Text(
                     text = "教学评价、自主选课、培养方案等官网事务",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = cs.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -681,7 +752,7 @@ internal fun SyncOfficialWebsiteCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -689,33 +760,36 @@ internal fun SyncOfficialWebsiteCard(
 }
 
 /**
- * 页面底部隐私说明（已连接态）：锁图标 + 居中的 labelSmall 文案，窄屏换行时保持行高与对齐。
+ * 页面底部隐私说明（已连接态）：上方一条发丝线 + 锁图标 + 居中的 labelSmall 文案，窄屏换行时保持行高与对齐。
  */
 @Composable
 internal fun SyncPrivacyFootnote(
     text: String = "仅在广海官方页面认证，本地不保存学号与密码",
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Lock,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-            modifier = Modifier.size(12.dp)
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            lineHeight = 16.sp,
-            textAlign = TextAlign.Center
-        )
+    Column(modifier = modifier.fillMaxWidth()) {
+        EditorialHairline()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 8.dp, top = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                lineHeight = 16.sp,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }

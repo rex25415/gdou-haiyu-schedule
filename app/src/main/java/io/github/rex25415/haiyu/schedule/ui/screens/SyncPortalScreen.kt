@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -44,7 +45,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -72,14 +72,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.model.AppSettings
@@ -109,6 +112,11 @@ import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -796,65 +804,109 @@ fun SyncPortalScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
         ) {
-            // Unified Top Header matching AcademicScreen & SettingsScreen DNA
+            // Coastal Editorial masthead：潮汐线 + 字标眉题，serif 刊名；连接状态改为 10dp 纸标签 + 小圆点。
+            // 页头与页面共用纸底（无 tonal 抬升），仅在分段切换条下方留一条发丝线收口。
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp
+                color = MaterialTheme.colorScheme.background,
+                tonalElevation = 0.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 8.dp, top = 6.dp)
+                            .heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "教务中心",
-                                style = MaterialTheme.typography.headlineSmall
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val (badgeBg, badgeFg, badgeLabel) = when (sessionState) {
-                                PortalSessionUiState.READY -> Triple(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                                    MaterialTheme.colorScheme.onPrimaryContainer,
-                                    "已连接"
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                HaiyuTideMark(
+                                    modifier = Modifier
+                                        .width(24.dp)
+                                        .height(9.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    alpha = 0.9f,
+                                    strokeWidth = 1.1.dp
                                 )
-                                PortalSessionUiState.CHECKING -> Triple(
-                                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    MaterialTheme.colorScheme.onSurfaceVariant,
-                                    "连接中"
-                                )
-                                PortalSessionUiState.NETWORK_ERROR -> Triple(
-                                    MaterialTheme.colorScheme.errorContainer,
-                                    MaterialTheme.colorScheme.onErrorContainer,
-                                    "未连通"
-                                )
-                                PortalSessionUiState.NEEDS_AUTH -> Triple(
-                                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    MaterialTheme.colorScheme.onSurfaceVariant,
-                                    "未登录"
-                                )
-                            }
-                            Surface(
-                                color = badgeBg,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.clearAndSetSemantics {
-                                    contentDescription = "教务连接状态：$badgeLabel"
-                                }
-                            ) {
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = badgeLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = badgeFg,
+                                    text = "海屿空间 · 教务",
+                                    style = HaiyuEditorial.Wordmark,
+                                    color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "教务中心",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.semantics { heading() }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val badgeLabel: String
+                                val statusDot: Color
+                                val statusTextColor: Color
+                                when (sessionState) {
+                                    PortalSessionUiState.READY -> {
+                                        badgeLabel = "已连接"
+                                        statusDot = MaterialTheme.colorScheme.primary
+                                        statusTextColor = MaterialTheme.colorScheme.primary
+                                    }
+                                    PortalSessionUiState.CHECKING -> {
+                                        badgeLabel = "连接中"
+                                        statusDot = MaterialTheme.colorScheme.onSurfaceVariant
+                                        statusTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    PortalSessionUiState.NETWORK_ERROR -> {
+                                        badgeLabel = "未连通"
+                                        statusDot = MaterialTheme.colorScheme.error
+                                        statusTextColor = MaterialTheme.colorScheme.error
+                                    }
+                                    PortalSessionUiState.NEEDS_AUTH -> {
+                                        badgeLabel = "未登录"
+                                        statusDot = MaterialTheme.colorScheme.onSurfaceVariant
+                                        statusTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                                    border = BorderStroke(
+                                        HaiyuEditorial.Hairline,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
+                                    ),
+                                    modifier = Modifier.clearAndSetSemantics {
+                                        contentDescription = "教务连接状态：$badgeLabel"
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(statusDot)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = statusTextColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -950,13 +1002,21 @@ fun SyncPortalScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    HaiyuSoftSegmentedTabRow(
-                        options = listOf("教务同步", "查空教室"),
-                        selectedIndex = activePortalMode,
-                        onSelect = { activePortalMode = it }
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                    ) {
+                        HaiyuSoftSegmentedTabRow(
+                            options = listOf("教务同步", "查空教室"),
+                            selectedIndex = activePortalMode,
+                            onSelect = { activePortalMode = it }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    EditorialHairline()
                 }
             }
 
@@ -1122,8 +1182,8 @@ fun SyncPortalScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     // Contextual Eval / Academic-Notice Intercept Banner (only shown when actually blocked!)
                     if (evalInterceptBanner != null) {
@@ -1169,8 +1229,12 @@ fun SyncPortalScreen(
                     // Contextual Campus-Wi-Fi faster-route tip (only when on off-campus channel while campus Wi-Fi is ready)
                     if (networkProbe.state == CampusNetworkState.ON_CAMPUS_DIRECT_READY && activeChannel.isOffCampus) {
                         Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                HaiyuEditorial.Hairline,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
@@ -1186,13 +1250,13 @@ fun SyncPortalScreen(
                                 Text(
                                     text = "已检测到校园网，点此切换「校园网直连」更快",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowForward,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1243,10 +1307,9 @@ fun SyncPortalScreen(
                     when (sessionState) {
                         // ===== STATE 1: UNAUTHENTICATED / NETWORK ERROR (Pure focused welcome card!) =====
                         PortalSessionUiState.NEEDS_AUTH, PortalSessionUiState.NETWORK_ERROR -> {
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                modifier = Modifier.fillMaxWidth()
+                            EditorialCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(HaiyuEditorial.CardRadius)
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -1255,34 +1318,25 @@ fun SyncPortalScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Box(
+                                    HaiyuTideMark(
                                         modifier = Modifier
-                                            .size(56.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (sessionState == PortalSessionUiState.NETWORK_ERROR) {
-                                                    MaterialTheme.colorScheme.errorContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                                                }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (sessionState == PortalSessionUiState.NETWORK_ERROR) {
-                                                Icons.Rounded.WifiOff
-                                            } else {
-                                                Icons.Rounded.School
-                                            },
-                                            contentDescription = null,
-                                            tint = if (sessionState == PortalSessionUiState.NETWORK_ERROR) {
-                                                MaterialTheme.colorScheme.error
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        )
-                                    }
+                                            .width(56.dp)
+                                            .height(19.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        alpha = 0.55f
+                                    )
+                                    EditorialOverline(
+                                        text = if (sessionState == PortalSessionUiState.NETWORK_ERROR) {
+                                            "连接 · 网络未连通"
+                                        } else {
+                                            "连接 · 广海教务"
+                                        },
+                                        color = if (sessionState == PortalSessionUiState.NETWORK_ERROR) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
 
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1294,8 +1348,9 @@ fun SyncPortalScreen(
                                             } else {
                                                 "连接广海教务"
                                             },
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center
                                         )
                                         Text(
                                             text = "同步本学期课表与调课变动、成绩绩点与考场安排",
@@ -1360,6 +1415,10 @@ fun SyncPortalScreen(
                                     Surface(
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            HaiyuEditorial.Hairline,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        ),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(
@@ -1416,7 +1475,7 @@ fun SyncPortalScreen(
                                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                                     lineHeight = 18.sp
                                                 )
-                                                FilledTonalButton(
+                                                OutlinedButton(
                                                     onClick = onOpenShareCode,
                                                     shape = RoundedCornerShape(10.dp),
                                                     modifier = Modifier
@@ -1520,10 +1579,11 @@ fun SyncPortalScreen(
                                             )
                                         },
                                         enabled = !isSyncing,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(48.dp)
+                                            .heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -1599,15 +1659,14 @@ fun SyncPortalScreen(
                         // 概览数字取本地 snapshot 且标注“上次保存的数据 · 只读”，绝不被解读为实时连接结果。
                         PortalSessionUiState.CHECKING, PortalSessionUiState.READY -> {
                             val isChecking = sessionState == PortalSessionUiState.CHECKING
-                            // Card 1: Core Sync Center (borderless 20dp surfaceContainerLowest matching SettingsCard!)
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                modifier = Modifier.fillMaxWidth()
+                            // 主卡：18dp 纸面 + 发丝线（EditorialCard），内部改用细线分区而不是嵌套圆角色块。
+                            EditorialCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(HaiyuEditorial.CardRadius)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     if (isChecking) {
                                         // 连接中：单行紧凑状态（spinner + 标题 + 子说明，polite live region），
@@ -1627,6 +1686,8 @@ fun SyncPortalScreen(
                                         )
                                     }
 
+                                    EditorialHairline()
+
                                     // 当前学期本机数据概览：READY 时三张指标卡可点击直达课表 / 成绩 / 考试；
                                     // CHECKING 时同一份本地快照只读展示且不可点击，避免误导为实时数据。
                                     SyncDataOverview(
@@ -1640,6 +1701,8 @@ fun SyncPortalScreen(
                                         onOpenExams = { onSyncFinishedJumpAcademic(2) },
                                         readOnly = isChecking
                                     )
+
+                                    EditorialHairline()
 
                                     // 核心操作：有课表时主按钮为「刷新课表 · 检查调课」，否则为「一键同步」；
                                     // 次行左为补充动作、右为「单项」下拉，三者统一 48dp 触控高度。

@@ -1,5 +1,8 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -7,8 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 
 /**
  * 查空教室筛选底部 Sheet 的纯展示逻辑（无 Compose 状态，可在 JVM 单测中直接验证）。
@@ -52,19 +57,25 @@ internal fun emptyRoomFilterHint(isQuerying: Boolean, hasResults: Boolean): Stri
     else -> "楼栋数字=当前类别/座数下空房数 · 改节次重查，其余即时生效"
 }
 
-/** Sheet 内每个筛选分组的标题：labelLarge 加粗 primary 色，并向 TalkBack 标记为 heading。 */
+/**
+ * Sheet 内每个筛选分组的标题（v6 Coastal Editorial）：primary 色 [HaiyuEditorial.Overline] 眉题 +
+ * 一条发丝线，像编辑版面的栏目标签；仍向 TalkBack 标记为 heading，文案与调用点不变。
+ */
 @Composable
 internal fun EmptyFilterSectionLabel(
     text: String,
     modifier: Modifier = Modifier
 ) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier
-            .padding(top = 2.dp)
-            .semantics { heading() }
-    )
+    Column(modifier = modifier.padding(top = 4.dp)) {
+        Text(
+            text = text,
+            style = HaiyuEditorial.Overline,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() }
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        EditorialHairline()
+    }
 }
