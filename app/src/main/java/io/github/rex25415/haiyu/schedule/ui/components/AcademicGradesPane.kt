@@ -284,6 +284,7 @@ internal fun AcademicGradesPane(
                 lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.24f)
             }
             val heroFg = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
+            val statsLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
             val heroScopeTitle = if (selectedTerm == "全部学期") "累计加权绩点 (GPA)" else "$selectedTerm · GPA"
             val creditLabel = when (calcMode) {
                 GpaCalcMode.EFFECTIVE_BEST -> "已获/修读学分"
@@ -301,7 +302,7 @@ internal fun AcademicGradesPane(
             val dedupShortText = when {
                 filteredDedup.duplicateCourseCount <= 0 -> gpaDedupStripText(calcMode, filteredDedup)
                 calcMode == GpaCalcMode.EFFECTIVE_BEST -> "已合并 ${filteredDedup.duplicateCourseCount} 门重复记录"
-                calcMode == GpaCalcMode.PASSED_ONLY -> "仅统计已及格通过课程"
+                calcMode == GpaCalcMode.PASSED_ONLY -> "仅统计已通过课程"
                 else -> "原始全计 · 含 ${filteredDedup.duplicateCourseCount} 门重复记录"
             }
             Box(
@@ -324,25 +325,62 @@ internal fun AcademicGradesPane(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 12.dp)
+                        .padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
                 ) {
-                    // 第一行：口径标题（左）+ 无底无描边的轻量文字链接「学业分析报告 ↗」（右，48dp 点击区）。
+                    // 紧凑封面头部：口径标题 + 短摘要 +「详情 ›」共用一个整块可点的左列（≥48dp 高，
+                    // onClickLabel「查看口径与去重详情」不变）；右侧是轻量无底无描边的文字链接
+                    // 「学业分析报告 ↗」（≥48dp，onClickLabel「查看学业分析报告」不变）。独立摘要行的
+                    // 40dp 高度已删去：1.0× 顶行固定 48dp（约 14+15sp 两行），1.3× 太窄时短摘要最多
+                    // 自然换到两行、顶行随之略增，不再叠回「48 + 40」。
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = heroScopeTitle,
-                            color = heroFg.copy(alpha = 0.90f),
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.3.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button, onClickLabel = "查看口径与去重详情") {
+                                    showDedupDetailDialog = true
+                                },
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = heroScopeTitle,
+                                color = heroFg.copy(alpha = 0.90f),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.3.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(1.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = dedupShortText,
+                                    color = heroFg.copy(alpha = 0.82f),
+                                    fontSize = if (statsLargeFont) 10.5.sp else 11.5.sp,
+                                    lineHeight = if (statsLargeFont) 14.sp else 15.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "详情 ›",
+                                    color = heroFg.copy(alpha = 0.86f),
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
+                        // 学业分析报告：无底、无描边的轻量文字链接，48dp 点击区，原入口与 onClickLabel 保留。
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -371,35 +409,6 @@ internal fun AcademicGradesPane(
                             )
                         }
                     }
-                    // 第二行：口径摘要独占整行（最多自然换行，不截半句）；整行 40dp 可点，打开「口径与去重详情」弹窗。
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button, onClickLabel = "查看口径与去重详情") {
-                                showDedupDetailDialog = true
-                            },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = dedupShortText,
-                            color = heroFg.copy(alpha = 0.86f),
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "详情 ›",
-                            color = heroFg,
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
@@ -424,16 +433,15 @@ internal fun AcademicGradesPane(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     EditorialHairline(
                         modifier = Modifier.fillMaxWidth(),
                         color = heroFg.copy(alpha = 0.20f)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     // 三列统计：细竖线切分（发丝线而不是三枚同重胶囊）。1.0× 保持三等分；1.3× 大字号下
                     // 把更长的「已获/修读学分」列加宽、数值降一档字号并禁止折行，保证「27.5/41.5」这类
                     // 数字 token 不会被拆成两行（标签仍可自然换行）。
-                    val statsLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
                     val statsDividerPadding = if (statsLargeFont) 7.dp else 10.dp
                     Row(
                         modifier = Modifier
