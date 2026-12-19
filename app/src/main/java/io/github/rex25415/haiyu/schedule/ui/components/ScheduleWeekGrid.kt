@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -451,22 +453,17 @@ internal fun WeekGridScheduleView(
                             val span = (clampedEnd - clampedStart + 1)
                             val topOffset = yOffsetForSection(clampedStart)
                             val blockHeight = heightForSpan(clampedStart, clampedEnd)
-                            val resolved = resolvedTimeMap[course.id] ?: GdouTimeRules.resolveCourseTime(course, campus)
-                            val palette = coursePaletteFor(course.colorIndex, isDark)
-                            WeekGridCourseCard(
-                                course = course,
-                                resolved = resolved,
-                                palette = palette,
-                                isDark = isDark,
-                                isInCurrentWeek = false,
-                                conflictCount = 0,
-                                showInlineConflictTag = false,
+                            // Quiet Mint preview: only a hollow dashed outline + the course title.
+                            // No palette / resolved-time lookups are needed for a title-only ghost card.
+                            val previewMaxLines = if (span <= 1 && rowHeight < 44.dp) 1 else 2
+                            WeekGridOutOfWeekCourseCard(
+                                courseName = course.name,
                                 dayCount = dayCount,
-                                span = span,
                                 rowDensity = rowDensity,
-                                fontScale = fontScale,
-                                cardAlpha = cardAlpha,
+                                maxTitleLines = previewMaxLines,
                                 tightTextStyle = tightTextStyle,
+                                hasBackgroundImage = backgroundBitmap != null,
+                                cardAlpha = cardAlpha,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(blockHeight)
@@ -491,7 +488,6 @@ internal fun WeekGridScheduleView(
                                     resolved = resolved,
                                     palette = palette,
                                     isDark = isDark,
-                                    isInCurrentWeek = true,
                                     conflictCount = 0,
                                     showInlineConflictTag = false,
                                     dayCount = dayCount,
@@ -523,7 +519,6 @@ internal fun WeekGridScheduleView(
                                         resolved = resolved,
                                         palette = palette,
                                         isDark = isDark,
-                                        isInCurrentWeek = true,
                                         conflictCount = if (idx == count - 1 && cluster.courses.size > count) cluster.courses.size else 0,
                                         showInlineConflictTag = true,
                                         dayCount = 7,
@@ -572,7 +567,6 @@ internal fun WeekGridScheduleView(
                                         resolved = primaryResolved,
                                         palette = primaryPalette,
                                         isDark = isDark,
-                                        isInCurrentWeek = true,
                                         conflictCount = cluster.courses.size,
                                         showInlineConflictTag = false,
                                         dayCount = dayCount,
@@ -688,7 +682,6 @@ private fun WeekGridCourseCard(
     resolved: ResolvedCourseTime,
     palette: CourseCardPalette,
     isDark: Boolean,
-    isInCurrentWeek: Boolean,
     conflictCount: Int,
     showInlineConflictTag: Boolean,
     dayCount: Int,
@@ -708,17 +701,17 @@ private fun WeekGridCourseCard(
     }
     val titleFontSize = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 10.8.sp else 9.8.sp
-        GridRowDensity.STANDARD -> if (dayCount == 5) 11.5.sp else 10.5.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 11.5.sp else 11.sp
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 13.sp else 12.sp
     }
     val titleLineHeight = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 12.5.sp else 11.3.sp
-        GridRowDensity.STANDARD -> if (dayCount == 5) 14.sp else 12.5.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 14.sp else 13.sp
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 16.sp else 14.5.sp
     }
     val locFontSize = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 8.8.sp else 8.2.sp
-        GridRowDensity.STANDARD -> if (dayCount == 5) 9.5.sp else 8.8.sp
+        GridRowDensity.STANDARD -> 9.5.sp
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 10.5.sp else 9.8.sp
     }
     val locLineHeight = when (rowDensity) {
@@ -726,53 +719,22 @@ private fun WeekGridCourseCard(
         GridRowDensity.STANDARD -> 10.5.sp
         GridRowDensity.COMFORTABLE -> 12.sp
     }
-    val bgColor = if (isInCurrentWeek) {
-        palette.container.copy(alpha = cardAlpha)
+    val bgColor = palette.container.copy(alpha = cardAlpha)
+    val textColor = palette.onContainer
+    val borderStroke = if (isConflict) {
+        BorderStroke(1.2.dp, Color(0xFFD94A1E))
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (if (isDark) 0.18f else 0.14f) * cardAlpha)
+        BorderStroke(0.6.dp, palette.accent.copy(alpha = if (isDark) 0.34f else 0.2f))
     }
-    val textColor = if (isInCurrentWeek) {
-        palette.onContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.50f else 0.44f)
-    }
-    val borderStroke = when {
-        isConflict -> BorderStroke(1.2.dp, Color(0xFFD94A1E))
-        isInCurrentWeek -> BorderStroke(0.6.dp, palette.accent.copy(alpha = if (isDark) 0.34f else 0.2f))
-        else -> null
-    }
-    val dashedGhostColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.52f else 0.72f)
 
-    val showLeftAccentBar = isInCurrentWeek && !isConflict
+    val showLeftAccentBar = !isConflict
     val accentBarColor = palette.accent.copy(alpha = if (isDark) 0.82f else 0.68f)
 
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = bgColor,
         border = borderStroke,
-        modifier = modifier
-            .then(
-                if (!isInCurrentWeek && !isConflict) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        val strokePx = 0.85.dp.toPx()
-                        val radiusPx = 10.dp.toPx()
-                        drawRoundRect(
-                            color = dashedGhostColor,
-                            topLeft = Offset(strokePx / 2f, strokePx / 2f),
-                            size = Size(size.width - strokePx, size.height - strokePx),
-                            cornerRadius = CornerRadius(radiusPx, radiusPx),
-                            style = Stroke(
-                                width = strokePx,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f), 0f)
-                            )
-                        )
-                    }
-                } else {
-                    Modifier
-                }
-            )
-            .clickable(onClick = onClick)
+        modifier = modifier.clickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier
@@ -856,16 +818,6 @@ private fun WeekGridCourseCard(
                     )
                 }
                 Spacer(modifier = Modifier.height(2.dp))
-            } else if (!isInCurrentWeek) {
-                Text(
-                    text = "非本周",
-                    fontSize = 7.5.sp,
-                    lineHeight = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    maxLines = 1
-                )
-                Spacer(modifier = Modifier.height(1.5.dp))
             } else if (resolved.isSpecialStaggered) {
                 Surface(
                     color = palette.accent,
@@ -925,5 +877,98 @@ private fun WeekGridCourseCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * Quiet Mint preview for a course that is scheduled in another week.
+ *
+ * Compared with [WeekGridCourseCard] it draws only a very light, neutral dashed outline and a
+ * single solid-colour course title: no tinted container, no repeated "非本周" tag and no classroom.
+ * The hollow dashed silhouette keeps "this cell has an other-week course" recognisable without
+ * competing with the filled, accent-coloured current-week cards, while the title stays readable
+ * in both light and dark themes. The click target and click behaviour are intentionally identical
+ * to the regular card; accessibility gets the removed "非本周" context back via semantics.
+ */
+@Composable
+private fun WeekGridOutOfWeekCourseCard(
+    courseName: String,
+    dayCount: Int,
+    rowDensity: GridRowDensity,
+    maxTitleLines: Int,
+    tightTextStyle: TextStyle,
+    hasBackgroundImage: Boolean,
+    cardAlpha: Float,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    // Keep the quiet preview on the same type scale as the current-week card so the hierarchy is
+    // expressed by fill / accent / weight instead of by making preview text smaller.
+    val titleFontSize = when (rowDensity) {
+        GridRowDensity.COMPACT -> if (dayCount == 5) 10.8.sp else 9.8.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 11.5.sp else 11.sp
+        GridRowDensity.COMFORTABLE -> if (dayCount == 5) 13.sp else 12.sp
+    }
+    val titleLineHeight = when (rowDensity) {
+        GridRowDensity.COMPACT -> if (dayCount == 5) 12.5.sp else 11.3.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 14.sp else 13.sp
+        GridRowDensity.COMFORTABLE -> if (dayCount == 5) 16.sp else 14.5.sp
+    }
+    val verticalPad = when (rowDensity) {
+        GridRowDensity.COMPACT -> 2.5.dp
+        GridRowDensity.STANDARD -> 4.dp
+        GridRowDensity.COMFORTABLE -> 5.dp
+    }
+    // Neutral dashed outline: ~2.0:1 (Mint light) / ~2.5:1 (Mint dark) against the grid surface.
+    val outlineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    // Plain timetable surface -> no fill at all. Over a user background image we keep a translucent
+    // surface veil (scaled by the user's card-alpha setting) so the muted title stays legible.
+    val cardColor = if (hasBackgroundImage) {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.55f * cardAlpha.coerceIn(0f, 1f))
+    } else {
+        Color.Transparent
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = cardColor,
+        modifier = modifier
+            .drawWithContent {
+                drawContent()
+                val strokePx = 0.9.dp.toPx()
+                val inset = strokePx / 2f
+                drawRoundRect(
+                    color = outlineColor,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                    style = Stroke(
+                        width = strokePx,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                    )
+                )
+            }
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = courseName,
+            fontSize = titleFontSize,
+            lineHeight = titleLineHeight,
+            letterSpacing = if (dayCount == 7) (-0.25).sp else 0.sp,
+            style = tightTextStyle,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = maxTitleLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = if (dayCount == 5) 5.dp else 2.2.dp,
+                    end = if (dayCount == 5) 5.dp else 2.2.dp,
+                    top = verticalPad,
+                    bottom = verticalPad
+                )
+                .clearAndSetSemantics { contentDescription = "非本周 · $courseName" }
+        )
     }
 }
