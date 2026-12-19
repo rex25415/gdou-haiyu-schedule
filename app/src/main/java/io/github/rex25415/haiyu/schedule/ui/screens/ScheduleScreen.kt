@@ -3,6 +3,7 @@ package io.github.rex25415.haiyu.schedule.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.AlertDialog
@@ -375,7 +376,13 @@ fun ScheduleScreen(
                 settings.gridRowDensity == GridRowDensity.COMPACT
             val isCompactBannerActive = isViewportShort || settings.compactScheduleBanner
             // 大字号下用户手动切回周视图时：给出紧凑可见的「切到日视图」入口（不静默重置选择）。
-            if (isLargeFont && !isDayViewMode) {
+            // M-2：横屏/短屏/紧凑高度下不显示提示条，把有限高度让给周网格（此时 Hero 也回退为单行紧凑条）。
+            if (shouldShowLargeFontWeekViewHint(
+                    isLargeFont = isLargeFont,
+                    isDayViewMode = isDayViewMode,
+                    isCompactBannerActive = isCompactBannerActive
+                )
+            ) {
                 LargeFontWeekViewHint(onSwitchToDayView = { isDayViewMode = true })
             }
             if (!isDayViewMode) {
@@ -498,7 +505,8 @@ fun ScheduleScreen(
                 }
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    // M-2：用 weight(1f) 吃掉上方块（头部/提示/Hero/胶囊）之后的全部剩余高度，确保 Pager 始终有视口。
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     beyondViewportPageCount = 1
                 ) { pageIdx ->
                     val pageWeek = pageIdx + 1

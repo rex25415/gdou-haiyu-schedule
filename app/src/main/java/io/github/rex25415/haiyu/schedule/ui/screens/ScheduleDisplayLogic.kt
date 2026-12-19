@@ -361,6 +361,12 @@ internal const val LARGE_FONT_SCALE_THRESHOLD = 1.25f
 /** 大字周视图里网格内容允许的最大字号缩放：7 等分列宽不再被 1.3×/2.0× 撑爆，同时保持可读（1.15×）。 */
 internal const val WEEK_GRID_MAX_FONT_SCALE = 1.15f
 
+/**
+ * 大字号 + 紧凑高度（横屏 / 短屏 / 手动收起 compactScheduleBanner）下，Hero 回退为单行紧凑条时
+ * 行内字号允许的最大缩放：与周网格一致的 1.15×，避免单行条在窄高视口里又被 1.3× 撑成多行。
+ */
+internal const val COMPACT_HERO_MAX_FONT_SCALE = 1.15f
+
 internal fun isLargeFontScale(fontScale: Float): Boolean = fontScale >= LARGE_FONT_SCALE_THRESHOLD
 
 /**
@@ -372,6 +378,21 @@ internal fun defaultDayViewForFontScale(fontScale: Float): Boolean = isLargeFont
 /** 周网格局部 Density 使用的 fontScale：1.0× 不变；大字时封顶 1.15×（dp 尺寸不缩放）。 */
 internal fun weekGridContentFontScale(fontScale: Float): Float =
     fontScale.coerceIn(1f, WEEK_GRID_MAX_FONT_SCALE)
+
+/** 大字号紧凑 Hero 行内的局部 fontScale：1.0× 不变，大字封顶 1.15×。 */
+internal fun compactHeroFontScale(fontScale: Float): Float =
+    fontScale.coerceIn(1f, COMPACT_HERO_MAX_FONT_SCALE)
+
+/**
+ * 大字号周视图提示条的展示条件（M-2）：
+ * 只有「大字号 + 手动周视图 + 非紧凑高度（非横屏/短屏/未手动收起）」才展示；
+ * 横屏/短屏下让位给周网格，避免提示条 + 多行 Hero 把 Pager 挤到没有高度。
+ */
+internal fun shouldShowLargeFontWeekViewHint(
+    isLargeFont: Boolean,
+    isDayViewMode: Boolean,
+    isCompactBannerActive: Boolean
+): Boolean = isLargeFont && !isDayViewMode && !isCompactBannerActive
 
 /** 范围胶囊的可见短标签：默认「仅本周」，点按后变「含其他周」。 */
 internal fun scopeChipLabel(showNonCurrentWeekCourses: Boolean): String =
@@ -454,16 +475,17 @@ internal fun scheduleHeroPresentation(
     isLargeFont: Boolean
 ): ScheduleHeroPresentation = when (kind) {
     ScheduleHeroKind.ACTIVE -> when {
-        isLargeFont -> ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE
+        // 紧凑高度（横屏/短屏/手动收起）优先于大字号：大字号也只回退单行渐变条，把高度留给周网格（M-2）。
         isCompactHeight -> ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT
+        isLargeFont -> ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE
         else -> ScheduleHeroPresentation.ACTIVE_EXPANDED_GRADIENT
     }
     ScheduleHeroKind.TOMORROW_FIRST -> when {
-        isLargeFont -> ScheduleHeroPresentation.QUIET_STRIP_LARGE_FONT_ADAPTIVE
         isCompactHeight -> ScheduleHeroPresentation.QUIET_STRIP_COMPACT
+        isLargeFont -> ScheduleHeroPresentation.QUIET_STRIP_LARGE_FONT_ADAPTIVE
         else -> ScheduleHeroPresentation.QUIET_STRIP_EXPANDED
     }
-    ScheduleHeroKind.IDLE -> if (isLargeFont) {
+    ScheduleHeroKind.IDLE -> if (isLargeFont && !isCompactHeight) {
         ScheduleHeroPresentation.QUIET_STRIP_LARGE_FONT_ADAPTIVE
     } else {
         ScheduleHeroPresentation.QUIET_IDLE_STRIP
@@ -485,3 +507,58 @@ internal fun weekPickerColumnCount(fontScale: Float): Int = when {
 
 /** 周选择弹窗网格高度（dp）：大字下 4 列最多 5 行，给到 300dp 让 19 格尽量一屏可见（超出可滚动）。 */
 internal fun weekPickerGridHeightDp(fontScale: Float): Int = if (fontScale >= 1.2f) 300 else 250
+
+// ---------------------------------------------------------------------------
+// v5.1（M-1）：状态胶囊宽度预算
+// ---------------------------------------------------------------------------
+
+/**
+ * 状态胶囊文字最多 2 行：长 DDL 标签（`DDL ` + 10 字标题 + ` · 今天截止 +N`）在 360dp/1.0× 与
+ * 411dp/1.3× 下放不进 FlowRow 的可用宽度，旧版 `maxLines=1, softWrap=false` 会把「今天截止 / +N」硬裁；
+ * 允许 2 行后倒计时与 +N 都能完整显示（2.0× 极窄屏才以省略号收尾，不再无提示硬裁）。
+ */
+internal const val STATUS_CHIP_TEXT_MAX_LINES = 2
+
+/** 胶囊内部横向占用（dp）：左右 padding 11×2 + 图标 14 + 图标与文字间距 5。 */
+internal const val STATUS_CHIP_CHROME_WIDTH_DP = 41f
+
+/** 范围胶囊（行尾固定）的保守估算宽度：1.0×≈88dp（按最长标签「含其他周」），随字号线性增长。 */
+internal fun estimatedScopeChipWidthDp(fontScale: Float): Float =
+    47f + 46f * fontScale.coerceAtLeast(1f)
+
+/**
+ * 状态胶囊 FlowRow 的可用宽度：行宽 − 左右 padding 24 − 行尾范围胶囊（含 6dp 间距，周视图）。
+ * 日视图没有范围胶囊时直接用整行宽度。
+ */
+internal fun statusChipFlowWidthDp(
+    containerWidthDp: Float,
+    showScopeChip: Boolean,
+    fontScale: Float
+): Float {
+    val rowWidth = containerWidthDp - 24f
+    return if (showScopeChip) rowWidth - 6f - estimatedScopeChipWidthDp(fontScale) else rowWidth
+}
+
+/**
+ * 估算 11.5sp SemiBold 胶囊文案的宽度（dp）：汉字/全角按 1 字宽，ASCII 约 0.62 字宽，空格约 0.34 字宽。
+ * 略偏保守（偏大），仅用于宽度预算与 JVM 单测，不参与实际布局测量。
+ */
+internal fun estimateChipTextWidthDp(text: String, fontScale: Float): Float {
+    val unit = 11.5f * fontScale.coerceAtLeast(0.1f)
+    var width = 0f
+    for (ch in text) {
+        width += when {
+            ch == ' ' -> unit * 0.34f
+            ch.code < 128 -> unit * 0.62f
+            else -> unit
+        }
+    }
+    return width
+}
+
+/** 估算文本在给定文字可用宽度（dp）下需要的行数（未按最大行数截断，调用方自行与上限比较）。 */
+internal fun estimatedChipLines(text: String, availableTextWidthDp: Float, fontScale: Float): Int {
+    if (availableTextWidthDp <= 0f) return Int.MAX_VALUE
+    val needed = estimateChipTextWidthDp(text, fontScale)
+    return kotlin.math.ceil(needed / availableTextWidthDp).toInt().coerceAtLeast(1)
+}

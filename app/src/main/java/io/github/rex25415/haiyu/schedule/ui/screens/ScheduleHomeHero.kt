@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -142,8 +144,10 @@ internal fun ScheduleLiveHeroHost(
  *   第一行「状态徽章 + 课名」，第二行「冲突/错峰徽章 + 时间 · 地点」，不再用大渐变卡抢眼；
  * - **IDLE**（今明都无课 / 开学前 / 结课后）：同一安静容器内的单行引导文案，不可点击。
  *
- * 大字号（fontScale ≥ 1.25）下三种形态都改用自适应两行结构：课名最多 2 行、时间与地点可换行，
+ * 大字号（fontScale ≥ 1.25）且非紧凑高度时改用自适应两行结构：课名最多 2 行、时间与地点可换行，
  * 彻底移除旧版 `widthIn(max = 118.dp)` + `softWrap = false` 造成的「10:1」硬裁；1.0× 仍保持紧凑。
+ * 大字号 + 紧凑高度（横屏 / 短屏 / 手动收起 compactScheduleBanner）优先回退到单行紧凑条（行内字号封顶
+ * 1.15×），避免约 100dp 的多行 Hero 把横屏周网格的 Pager 视口挤到几乎为 0（M-2）。
  *
  * 与旧版实现相比的行为等价点：
  * - 数据来源、重叠组选择、点击回调（冲突 -> onConflictClick(day, courses)；单课 -> onCourseClick(course)）不变；
@@ -160,12 +164,21 @@ private fun ScheduleNextClassHero(
     onCourseClick: (CourseItem) -> Unit,
     onConflictClick: (Int, List<CourseItem>) -> Unit
 ) {
-    val isLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
+    val density = LocalDensity.current
+    val isLargeFont = isLargeFontScale(density.fontScale)
     val presentation = scheduleHeroPresentation(
         kind = state.kind,
         isCompactHeight = isCompactHeight,
         isLargeFont = isLargeFont
     )
+    // M-2：大字号 + 紧凑高度（横屏 / 短屏 / 手动收起）回退单行紧凑条；行内字号封顶 1.15× 保持单行可读。
+    val isCompactPresentation = presentation == ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT ||
+        presentation == ScheduleHeroPresentation.QUIET_STRIP_COMPACT
+    val compactDensity = if (isLargeFont && isCompactPresentation) {
+        Density(density = density.density, fontScale = compactHeroFontScale(density.fontScale))
+    } else {
+        null
+    }
 
     val handleCardClick: () -> Unit = {
         if (state.clickable) {
@@ -204,22 +217,31 @@ private fun ScheduleNextClassHero(
                 .then(clickModifier)
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            if (state.kind == ScheduleHeroKind.IDLE) {
-                QuietIdleRow(state = state, fgColor = quietFg, isLargeFont = isLargeFont)
-            } else if (presentation == ScheduleHeroPresentation.QUIET_STRIP_COMPACT) {
-                QuietTomorrowCompactRow(
-                    state = state,
-                    fgColor = quietFg,
-                    onToggleBannerCollapse = onToggleBannerCollapse
-                )
+            val quietContent: @Composable () -> Unit = {
+                if (state.kind == ScheduleHeroKind.IDLE) {
+                    QuietIdleRow(state = state, fgColor = quietFg, isLargeFont = isLargeFont)
+                } else if (presentation == ScheduleHeroPresentation.QUIET_STRIP_COMPACT) {
+                    QuietTomorrowCompactRow(
+                        state = state,
+                        fgColor = quietFg,
+                        onToggleBannerCollapse = onToggleBannerCollapse
+                    )
+                } else {
+                    QuietTomorrowStrip(
+                        state = state,
+                        fgColor = quietFg,
+                        collapsed = false,
+                        isLargeFont = isLargeFont,
+                        onToggleBannerCollapse = onToggleBannerCollapse
+                    )
+                }
+            }
+            if (compactDensity != null) {
+                CompositionLocalProvider(LocalDensity provides compactDensity) {
+                    quietContent()
+                }
             } else {
-                QuietTomorrowStrip(
-                    state = state,
-                    fgColor = quietFg,
-                    collapsed = isLargeFont && isCompactHeight,
-                    isLargeFont = isLargeFont,
-                    onToggleBannerCollapse = onToggleBannerCollapse
-                )
+                quietContent()
             }
         }
         return
@@ -246,23 +268,34 @@ private fun ScheduleNextClassHero(
                 }
             )
     ) {
-        when (presentation) {
-            ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT -> HeroCompactRow(
-                state = state,
-                fgColor = fgColor,
-                onToggleBannerCollapse = onToggleBannerCollapse
-            )
-            ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE -> HeroAdaptiveColumn(
-                state = state,
-                fgColor = fgColor,
-                collapsed = isCompactHeight,
-                onToggleBannerCollapse = onToggleBannerCollapse
-            )
-            else -> HeroExpandedRow(
-                state = state,
-                fgColor = fgColor,
-                onToggleBannerCollapse = onToggleBannerCollapse
-            )
+        if (compactDensity != null) {
+            // 大字号 + 紧凑高度：单行渐变条（字号封顶 1.15×）。
+            CompositionLocalProvider(LocalDensity provides compactDensity) {
+                HeroCompactRow(
+                    state = state,
+                    fgColor = fgColor,
+                    onToggleBannerCollapse = onToggleBannerCollapse
+                )
+            }
+        } else {
+            when (presentation) {
+                ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT -> HeroCompactRow(
+                    state = state,
+                    fgColor = fgColor,
+                    onToggleBannerCollapse = onToggleBannerCollapse
+                )
+                ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE -> HeroAdaptiveColumn(
+                    state = state,
+                    fgColor = fgColor,
+                    collapsed = isCompactHeight,
+                    onToggleBannerCollapse = onToggleBannerCollapse
+                )
+                else -> HeroExpandedRow(
+                    state = state,
+                    fgColor = fgColor,
+                    onToggleBannerCollapse = onToggleBannerCollapse
+                )
+            }
         }
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
@@ -52,6 +53,11 @@ import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
  * `仅本周 ▾ / 含其他周 ▾`（默认仅本周）。它不新增一整行：无状态时它就是这一行唯一的胶囊，
  * 有状态时与状态胶囊同一行；日视图只画所选单日，范围胶囊隐藏（设置值保持不变）。
  * 所有胶囊视觉 32dp 高，可点触控由 clickable 的外扩命中区保证（实测 ≥ 42–48dp），不额外撑高首屏。
+ *
+ * v5.1（M-1）：范围胶囊固定在行尾后，FlowRow 的可用宽度变窄（360dp≈237dp、411dp/1.3×≈274dp）。
+ * 状态胶囊文字改为最多 2 行 + 省略号（见 [STATUS_CHIP_TEXT_MAX_LINES]），长 DDL 标签的
+ * 「今天截止 / 逾期 N 天 / +N」在 360dp/1.0× 与 411dp/1.3× 下换行完整显示，不再 `Clip` 硬裁。
+ * 默认 393dp/1.0× 下 冲突 + 整周实践 仍是一行（合计约 244dp ≤ FlowRow 约 270dp），首屏高度不变。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -245,7 +251,8 @@ internal fun ScheduleScopeChip(
                 fontWeight = FontWeight.SemiBold,
                 color = content,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -300,8 +307,10 @@ private fun ScheduleStatusChip(
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = contentColor,
-                maxLines = 1,
-                softWrap = false
+                // M-1：长标签（如长标题临期 DDL）允许 2 行，防止尾部倒计时 / +N 被无提示硬裁；极窄/2.0× 时以省略号收尾。
+                maxLines = STATUS_CHIP_TEXT_MAX_LINES,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

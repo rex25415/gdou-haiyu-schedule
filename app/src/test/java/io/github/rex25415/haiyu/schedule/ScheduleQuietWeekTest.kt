@@ -16,18 +16,30 @@ import io.github.rex25415.haiyu.schedule.ui.screens.LARGE_FONT_SCALE_THRESHOLD
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleHeroKind
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleHeroPresentation
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleStatusChipKind
+import io.github.rex25415.haiyu.schedule.ui.screens.STATUS_CHIP_CHROME_WIDTH_DP
+import io.github.rex25415.haiyu.schedule.ui.screens.STATUS_CHIP_TEXT_MAX_LINES
 import io.github.rex25415.haiyu.schedule.ui.screens.WEEK_GRID_MAX_FONT_SCALE
+import io.github.rex25415.haiyu.schedule.ui.screens.compactHeroFontScale
+import io.github.rex25415.haiyu.schedule.ui.screens.conflictChipLabel
+import io.github.rex25415.haiyu.schedule.ui.screens.ddlChipLabel
 import io.github.rex25415.haiyu.schedule.ui.screens.defaultDayViewForFontScale
+import io.github.rex25415.haiyu.schedule.ui.screens.estimateChipTextWidthDp
+import io.github.rex25415.haiyu.schedule.ui.screens.estimatedChipLines
+import io.github.rex25415.haiyu.schedule.ui.screens.estimatedScopeChipWidthDp
 import io.github.rex25415.haiyu.schedule.ui.screens.isLargeFontScale
 import io.github.rex25415.haiyu.schedule.ui.screens.orderedStatusChipKinds
+import io.github.rex25415.haiyu.schedule.ui.screens.practiceChipLabel
 import io.github.rex25415.haiyu.schedule.ui.screens.scheduleHeroPresentation
 import io.github.rex25415.haiyu.schedule.ui.screens.scopeChipContentDescription
 import io.github.rex25415.haiyu.schedule.ui.screens.scopeChipLabel
 import io.github.rex25415.haiyu.schedule.ui.screens.scopeChipOnClickLabel
 import io.github.rex25415.haiyu.schedule.ui.screens.scopeChipStateDescription
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldShowScheduleTips
+import io.github.rex25415.haiyu.schedule.ui.screens.shouldShowLargeFontWeekViewHint
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldShowScopeChip
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldShowStatusChipRow
+import io.github.rex25415.haiyu.schedule.ui.screens.shortenTaskTitle
+import io.github.rex25415.haiyu.schedule.ui.screens.statusChipFlowWidthDp
 import io.github.rex25415.haiyu.schedule.ui.screens.usesActiveGradient
 import io.github.rex25415.haiyu.schedule.ui.screens.weekGridContentFontScale
 import io.github.rex25415.haiyu.schedule.ui.screens.weekPickerColumnCount
@@ -507,10 +519,10 @@ class ScheduleQuietWeekTest {
             ScheduleHeroPresentation.QUIET_IDLE_STRIP,
             scheduleHeroPresentation(ScheduleHeroKind.IDLE, isCompactHeight = false, isLargeFont = false)
         )
-        // 大字号：不论是否紧凑/是否手动收起，一律走自适应两行结构（不回到旧的硬裁紧凑行）。
+        // 大字号 + 非紧凑高度（竖屏正常 / 1.3× 默认周视图）：走自适应两行结构。
         assertEquals(
             ScheduleHeroPresentation.QUIET_STRIP_LARGE_FONT_ADAPTIVE,
-            scheduleHeroPresentation(ScheduleHeroKind.TOMORROW_FIRST, isCompactHeight = true, isLargeFont = true)
+            scheduleHeroPresentation(ScheduleHeroKind.TOMORROW_FIRST, isCompactHeight = false, isLargeFont = true)
         )
         assertEquals(
             ScheduleHeroPresentation.QUIET_STRIP_LARGE_FONT_ADAPTIVE,
@@ -518,7 +530,20 @@ class ScheduleQuietWeekTest {
         )
         assertEquals(
             ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE,
+            scheduleHeroPresentation(ScheduleHeroKind.ACTIVE, isCompactHeight = false, isLargeFont = true)
+        )
+        // M-2：大字号 + 紧凑高度（横屏 / 短屏 / 手动收起）回退单行紧凑条，把高度留给周网格。
+        assertEquals(
+            ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT,
             scheduleHeroPresentation(ScheduleHeroKind.ACTIVE, isCompactHeight = true, isLargeFont = true)
+        )
+        assertEquals(
+            ScheduleHeroPresentation.QUIET_STRIP_COMPACT,
+            scheduleHeroPresentation(ScheduleHeroKind.TOMORROW_FIRST, isCompactHeight = true, isLargeFont = true)
+        )
+        assertEquals(
+            ScheduleHeroPresentation.QUIET_IDLE_STRIP,
+            scheduleHeroPresentation(ScheduleHeroKind.IDLE, isCompactHeight = true, isLargeFont = true)
         )
     }
 
@@ -531,5 +556,134 @@ class ScheduleQuietWeekTest {
         assertEquals(3, weekPickerColumnCount(1.9f))
         assertEquals(250, weekPickerGridHeightDp(1.0f))
         assertEquals(300, weekPickerGridHeightDp(1.3f))
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. M-2：大字号 + 紧凑高度（横屏 / 短屏 / 手动收起）
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun largeFontCompactHeightFallsBackToSingleLineAndClampedType() {
+        // 紧凑条在大字号下把行内字号封顶 1.15×（dp 不变），避免单行条又被 1.3×/2.0× 撑成多行。
+        assertEquals(1.15f, compactHeroFontScale(1.3f), 0.0001f)
+        assertEquals(1.15f, compactHeroFontScale(2.0f), 0.0001f)
+        assertEquals(1.0f, compactHeroFontScale(1.0f), 0.0001f)
+        assertEquals(1.1f, compactHeroFontScale(1.1f), 0.0001f)
+
+        // 大字号 + 紧凑高度：ACTIVE 回退单行渐变条（仍是渐变，但不再走约 100dp 的三行自适应卡）。
+        for (kind in ScheduleHeroKind.entries) {
+            val presentation = scheduleHeroPresentation(kind, isCompactHeight = true, isLargeFont = true)
+            assertTrue(
+                "$kind 在紧凑高度下必须是单行形态",
+                presentation in setOf(
+                    ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT,
+                    ScheduleHeroPresentation.QUIET_STRIP_COMPACT,
+                    ScheduleHeroPresentation.QUIET_IDLE_STRIP
+                )
+            )
+        }
+        // 1.0× 下原有分支不变（竖屏 1.0 不回归）。
+        assertEquals(
+            ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT,
+            scheduleHeroPresentation(ScheduleHeroKind.ACTIVE, isCompactHeight = true, isLargeFont = false)
+        )
+        assertEquals(
+            ScheduleHeroPresentation.QUIET_STRIP_COMPACT,
+            scheduleHeroPresentation(ScheduleHeroKind.TOMORROW_FIRST, isCompactHeight = true, isLargeFont = false)
+        )
+    }
+
+    @Test
+    fun largeFontWeekViewHintIsHiddenInCompactHeightAndDayView() {
+        assertTrue(
+            "大字号 + 竖屏周视图：显示「切到日视图」提示",
+            shouldShowLargeFontWeekViewHint(isLargeFont = true, isDayViewMode = false, isCompactBannerActive = false)
+        )
+        assertFalse(
+            "横屏 / 短屏 / 手动收起（isCompactBannerActive）时不显示提示条，把高度让给周网格",
+            shouldShowLargeFontWeekViewHint(isLargeFont = true, isDayViewMode = false, isCompactBannerActive = true)
+        )
+        assertFalse(
+            "日视图不需要提示",
+            shouldShowLargeFontWeekViewHint(isLargeFont = true, isDayViewMode = true, isCompactBannerActive = false)
+        )
+        assertFalse(
+            "1.0× 不显示大字号提示",
+            shouldShowLargeFontWeekViewHint(isLargeFont = false, isDayViewMode = false, isCompactBannerActive = false)
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. M-1：状态胶囊宽度预算（长 DDL 标签在 360dp/1.0×、411dp/1.3× 下需 2 行且不得硬裁）
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun longDdlChipFitsInTwoLinesOnNarrowAndLargeFontLayouts() {
+        assertEquals(2, STATUS_CHIP_TEXT_MAX_LINES)
+        val longTitle = "动手实践报告与总结作业" // 11 字 → shortenTaskTitle 截成 10 字（9 字 + …）
+        val label = ddlChipLabel(title = longTitle, daysLeft = 0L, extraCount = 1)
+        assertTrue(label.startsWith("DDL "))
+        assertTrue(label.endsWith(" · 今天截止 +1"))
+        assertTrue("标题被截成 10 字（含省略号）", label.contains(shortenTaskTitle(longTitle, 10)))
+
+        // 411dp / 1.3×：单行放不下（旧 Clip 会裁掉「今天截止」后半与 +N），但 2 行足够完整显示。
+        val textAvail13 = statusChipFlowWidthDp(411f, showScopeChip = true, fontScale = 1.3f) -
+            STATUS_CHIP_CHROME_WIDTH_DP
+        assertTrue(
+            "411dp/1.3× 下长 DDL 单行确实放不下",
+            estimateChipTextWidthDp(label, 1.3f) > textAvail13
+        )
+        assertTrue(
+            "411dp/1.3× 下 2 行可完整显示（倒计时/+N 不丢）",
+            estimatedChipLines(label, textAvail13, 1.3f) <= STATUS_CHIP_TEXT_MAX_LINES
+        )
+        // 360dp / 1.0×：同样单行放不下，2 行够。
+        val textAvail10 = statusChipFlowWidthDp(360f, showScopeChip = true, fontScale = 1.0f) -
+            STATUS_CHIP_CHROME_WIDTH_DP
+        assertTrue("360dp/1.0× 下长 DDL 单行放不下", estimateChipTextWidthDp(label, 1.0f) > textAvail10)
+        assertTrue(
+            "360dp/1.0× 下 2 行可完整显示",
+            estimatedChipLines(label, textAvail10, 1.0f) <= STATUS_CHIP_TEXT_MAX_LINES
+        )
+        // 360dp / 1.3×：最窄 + 大字仍然 2 行够用。
+        val textAvailNarrow13 = statusChipFlowWidthDp(360f, showScopeChip = true, fontScale = 1.3f) -
+            STATUS_CHIP_CHROME_WIDTH_DP
+        assertTrue(
+            "360dp/1.3× 下 2 行仍可完整显示",
+            estimatedChipLines(label, textAvailNarrow13, 1.3f) <= STATUS_CHIP_TEXT_MAX_LINES
+        )
+        // 393dp / 1.0×（默认设备）：长 DDL 仍能单行放下（不因 2 行能力而变高）。
+        val textAvailDefault = statusChipFlowWidthDp(393f, showScopeChip = true, fontScale = 1.0f) -
+            STATUS_CHIP_CHROME_WIDTH_DP
+        assertTrue(
+            "393dp/1.0× 下长 DDL 仍单行放下",
+            estimateChipTextWidthDp(label, 1.0f) <= textAvailDefault
+        )
+        // 411dp / 2.0×（极端）：2 行仍不够时以省略号收尾（Text overflow=Ellipsis，不再无提示 Clip）。
+        val textAvail20 = statusChipFlowWidthDp(411f, showScopeChip = true, fontScale = 2.0f) -
+            STATUS_CHIP_CHROME_WIDTH_DP
+        assertTrue(
+            "2.0× 极端字号下会超过 2 行 → 由 Ellipsis 收尾",
+            estimatedChipLines(label, textAvail20, 2.0f) > STATUS_CHIP_TEXT_MAX_LINES
+        )
+    }
+
+    @Test
+    fun defaultThreeChipsStillFitOnOneLineAt393dp() {
+        // 默认 393dp/1.0×（冲突 1 处 + 整周实践 1 项 + 行尾范围胶囊）：三颗同一行，行高维持 34dp 不增高。
+        val scopeWidth = estimatedScopeChipWidthDp(1.0f)
+        val conflictWidth = estimateChipTextWidthDp(conflictChipLabel(1), 1.0f) + STATUS_CHIP_CHROME_WIDTH_DP
+        val practiceWidth = estimateChipTextWidthDp(practiceChipLabel(1), 1.0f) + STATUS_CHIP_CHROME_WIDTH_DP
+        val flowWidth = statusChipFlowWidthDp(393f, showScopeChip = true, fontScale = 1.0f)
+        assertTrue(
+            "冲突 + 整周实践 应装进 FlowRow 一行（无需换行）: $conflictWidth + 6 + $practiceWidth <= $flowWidth",
+            conflictWidth + 6f + practiceWidth <= flowWidth
+        )
+        assertTrue(
+            "三颗（含范围胶囊）总宽不超过行宽 369dp: ${conflictWidth + 6f + practiceWidth + 6f + scopeWidth}",
+            conflictWidth + 6f + practiceWidth + 6f + scopeWidth <= 393f - 24f
+        )
+        // 范围胶囊估算随字号增长（1.3× 时明显更宽，所以不能把长 DDL 挤在它旁边单行硬塞）。
+        assertTrue(estimatedScopeChipWidthDp(1.3f) > estimatedScopeChipWidthDp(1.0f))
     }
 }
