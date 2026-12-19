@@ -3,24 +3,19 @@
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Coastal Editorial · 夜潮封面：深松绿到墨绿的缓慢过渡 -->
-    <path android:pathData="M0,0h108v108h-108z">
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- Coastal Editorial · 周印：深松绿到墨绿的封面渐变 -->
+    <path android:pathData="M0,0h1024v1024h-1024z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="12"
-                android:startY="8"
-                android:endX="100"
-                android:endY="108"
+                android:startX="0" android:startY="0"
+                android:endX="0" android:endY="1024"
                 android:type="linear">
-                <item android:offset="0.0" android:color="#0F6658" />
-                <item android:offset="0.55" android:color="#0B544A" />
-                <item android:offset="1.0" android:color="#073B34" />
+                <item android:offset="0.0" android:color="#0E6759" />
+                <item android:offset="0.5" android:color="#0B5D52" />
+                <item android:offset="1.0" android:color="#063C34" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- 隐约的暖纸色天光 -->
-    <path android:fillColor="#10F4EFE4" android:pathData="M80,20m-30,0a30,30 0,1 1,60 0a30,30 0,1 1,-60 0" />
-    <path android:fillColor="#0CD7BE95" android:pathData="M22,92m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" />
 </vector>
