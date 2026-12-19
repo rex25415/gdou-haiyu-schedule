@@ -6,21 +6,23 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -52,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -66,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +82,7 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.SignatureTrustState
 import io.github.rex25415.haiyu.schedule.update.SignatureVerificationResult
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.widget.CompactSquareWidgetProvider
 import io.github.rex25415.haiyu.schedule.widget.CountdownWidgetProvider
 import io.github.rex25415.haiyu.schedule.widget.NextClassWidgetProvider
@@ -93,38 +98,74 @@ internal fun HaiyuCompactSegmentButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (selected) null else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.height(36.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val shape = RoundedCornerShape(10.dp)
+    // 暗色选中态不再整块铺亮 primary（避免选中分段与主 CTA 同级高亮），改用容器色 + 1dp primary 描边；
+    // 浅色沿用 primary / onPrimary。未选中两套主题都保持 surfaceContainerLow + outlineVariant。
+    val containerColor = when {
+        selected && darkSurface -> colorScheme.primaryContainer
+        selected -> colorScheme.primary
+        else -> colorScheme.surfaceContainerLow
+    }
+    val contentColor = when {
+        selected && darkSurface -> colorScheme.onPrimaryContainer
+        selected -> colorScheme.onPrimary
+        else -> colorScheme.onSurface
+    }
+    val border = when {
+        selected && darkSurface -> BorderStroke(1.dp, colorScheme.primary)
+        selected -> null
+        else -> BorderStroke(0.8.dp, colorScheme.outlineVariant)
+    }
+    // v5 a11y：外层 48dp 可点区 + selectable(role=RadioButton)，内层保持 36dp 视觉胶囊居中，
+    // 这样触控达标（原 Surface(onClick) 的 minimumInteractive 被 height(36.dp) 钳死）且视觉不回归。
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
+        Surface(
+            shape = shape,
+            color = containerColor,
+            border = border,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxWidth()
+                .heightIn(min = 36.dp)
         ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(13.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                }
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.width(3.dp))
             }
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -140,53 +181,80 @@ fun HaiyuSoftSegmentedTabRow(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    // 浅色沿用白色浮起胶囊 + primary 字；暗色下 surfaceContainerLowest 已抬成卡片色，
+    // 选中胶囊改用 primaryContainer + onPrimaryContainer（与日视图选中日同一先例），
+    // 既有别于轨道（约 1.6–1.8:1 的色块边界），又不与主 CTA 的实心 primary 抢层级。
+    val selectedPillColor = if (darkSurface) colorScheme.primaryContainer else colorScheme.surfaceContainerLowest
+    val selectedTextColor = if (darkSurface) colorScheme.onPrimaryContainer else colorScheme.primary
+    val pillShape = RoundedCornerShape(11.dp)
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        color = colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
         shape = RoundedCornerShape(14.dp),
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(3.dp),
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 3.dp)
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             options.forEachIndexed { idx, label ->
                 val selected = idx == selectedIndex
                 val bgColor = animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
+                    targetValue = if (selected) selectedPillColor else Color.Transparent,
                     animationSpec = tween(durationMillis = 160),
                     label = "segBg_$idx"
                 ).value
                 val textColor = animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (selected) selectedTextColor else colorScheme.onSurfaceVariant,
                     animationSpec = tween(durationMillis = 160),
                     label = "segFg_$idx"
                 ).value
-                Surface(
-                    color = bgColor,
-                    shadowElevation = if (selected) 1.5.dp else 0.dp,
-                    shape = RoundedCornerShape(11.dp),
+                // 每项 48dp 可点区（外层轨道 48dp、内层视觉胶囊 40dp），读屏报 Tab + 已选中/未选中。
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(11.dp))
-                        .clickable { onSelect(idx) }
+                        .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelect(idx) }
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Text(
-                            text = label,
-                            fontSize = 12.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = textColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        )
+                    Surface(
+                        color = bgColor,
+                        shadowElevation = if (selected) 1.5.dp else 0.dp,
+                        shape = pillShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 40.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 40.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = textColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -199,11 +267,35 @@ internal fun SettingSwitchRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
 ) {
+    // v5 a11y：显式指定 Switch 颜色 —— 不再依赖未覆写的 M3 基线 token。
+    // 选中：primaryContainer 轨道 + primary 滑块；未选中：surfaceContainerHighest 轨道 +
+    // onSurfaceVariant 滑块 + outline 描边（浅/暗都按当前主题色相取值）。
+    val colorScheme = MaterialTheme.colorScheme
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = colorScheme.primary,
+        checkedTrackColor = colorScheme.primaryContainer,
+        checkedBorderColor = Color.Transparent,
+        checkedIconColor = colorScheme.onPrimary,
+        uncheckedThumbColor = colorScheme.onSurfaceVariant,
+        uncheckedTrackColor = colorScheme.surfaceContainerHighest,
+        uncheckedBorderColor = colorScheme.outline,
+        uncheckedIconColor = colorScheme.onSurfaceVariant
+    )
+    // v5 a11y：整行 toggleable(role=Switch) 合并标题/副标题/状态，Switch 只负责视觉（onCheckedChange=null），
+    // 避免出现两个可点节点或读屏只念“开关 已开启”而没有名称。
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -222,7 +314,7 @@ internal fun SettingSwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled, colors = switchColors)
     }
 }
 
@@ -261,7 +353,9 @@ fun AppearanceWorkbenchSheet(
                 Text("配色方案", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
                 ) {
                     AppThemePalette.entries.forEach { p ->
                         HaiyuCompactSegmentButton(
@@ -278,7 +372,9 @@ fun AppearanceWorkbenchSheet(
                 Text("深浅模式", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
                 ) {
                     DarkModeOption.entries.forEach { m ->
                         HaiyuCompactSegmentButton(

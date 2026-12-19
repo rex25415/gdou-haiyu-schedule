@@ -6,8 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -51,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -436,51 +439,79 @@ private fun ToolboxEntryCard(
 
 @Composable
 private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
-    Row(
+    val fontScale = LocalDensity.current.fontScale
+    val columns = toolboxColumnCount(fontScale)
+    val rows = remember(items, fontScale) { toolboxGridRows(items, fontScale) }
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items.forEach { item ->
-            Surface(
-                onClick = item.onClick,
-                shape = ToolboxCardShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.weight(1f)
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    ToolboxIconSquare(icon = item.icon, badge = item.badge)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = item.title,
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = item.subtitle,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                rowItems.forEach { item ->
+                    Surface(
+                        onClick = item.onClick,
+                        shape = ToolboxCardShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            ToolboxIconSquare(icon = item.icon, badge = item.badge)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = item.title,
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = item.subtitle,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                // 末行不足一整行时补等宽占位，保证 1.0×/1.3×、3 或 4 个入口时列宽都与上一行对齐。
+                repeat(columns - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
     }
 }
+
+/** 大字号阈值：fontScale ≥ 1.2 时百宝箱小卡网格从 4 列降为 2 列（1.0× 保持 4 列）。 */
+internal const val TOOLBOX_TWO_COLUMN_FONT_SCALE = 1.2f
+
+internal fun toolboxColumnCount(fontScale: Float): Int =
+    if (fontScale >= TOOLBOX_TWO_COLUMN_FONT_SCALE) 2 else 4
+
+/** 把入口按列数切成行：保持原顺序、不丢入口，末行可不满。 */
+internal fun <T> toolboxGridRows(items: List<T>, fontScale: Float): List<List<T>> =
+    items.chunked(toolboxColumnCount(fontScale))
 
 /**
  * The single shared icon tile grammar: a primaryContainer rounded square with
