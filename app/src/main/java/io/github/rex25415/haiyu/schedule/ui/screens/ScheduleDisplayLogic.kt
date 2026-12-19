@@ -394,9 +394,15 @@ internal fun shouldShowLargeFontWeekViewHint(
     isCompactBannerActive: Boolean
 ): Boolean = isLargeFont && !isDayViewMode && !isCompactBannerActive
 
-/** 范围胶囊的可见短标签：默认「仅本周」，点按后变「含其他周」。 */
+/**
+ * 范围胶囊的可见短标签：默认「仅本周」，点按后变「全部周」。
+ *
+ * 两个标签必须是等宽的 3 个全角字：范围胶囊与状态胶囊共用一行，右侧标签一旦变宽会挤窄左侧
+ * FlowRow，让恰好卡在临界宽度的「整周实践」在「时间冲突」右侧与下方之间来回换行/跳行。
+ * 语义上的「含其他周课程预览」仍由 contentDescription / stateDescription 完整说明。
+ */
 internal fun scopeChipLabel(showNonCurrentWeekCourses: Boolean): String =
-    if (showNonCurrentWeekCourses) "含其他周" else "仅本周"
+    if (showNonCurrentWeekCourses) "全部周" else "仅本周"
 
 internal fun scopeChipContentDescription(showNonCurrentWeekCourses: Boolean): String =
     if (showNonCurrentWeekCourses) "课程范围：含其他周课程预览"

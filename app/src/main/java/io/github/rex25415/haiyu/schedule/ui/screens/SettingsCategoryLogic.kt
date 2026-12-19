@@ -66,9 +66,9 @@ fun settingsCategorySummary(
     SettingsCategory.APPEARANCE_BACKUP_ABOUT -> appearanceBackupAboutSummary(settings, autoBackupCount)
 }
 
-/** 课表显示：其他周次/周末/考试三项开关 + 行高密度。 */
+/** 课表显示：其他周次/周末/考试三项开关 + 行高密度。范围摘要与首页胶囊一致（仅本周 / 全部周）。 */
 internal fun scheduleDisplaySummary(settings: AppSettings): String {
-    val otherWeeks = if (settings.showNonCurrentWeekCourses) "含其他周" else "仅本周"
+    val otherWeeks = if (settings.showNonCurrentWeekCourses) "全部周" else "仅本周"
     val weekend = if (settings.showWeekend) "含周末" else "仅工作日"
     val exams = if (settings.showExamsOnTimetable) "显示考试" else "隐藏考试"
     return "$otherWeeks · ${settings.gridRowDensity.label} · $weekend · $exams"

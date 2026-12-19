@@ -304,14 +304,22 @@ class ScheduleQuietWeekTest {
         assertEquals("仅显示本周课程；点按显示其他周预览", scopeChipStateDescription(showNonCurrentWeekCourses = false))
         assertEquals("显示其他周课程预览", scopeChipOnClickLabel(showNonCurrentWeekCourses = false))
 
-        // 开启：含其他周
-        assertEquals("含其他周", scopeChipLabel(showNonCurrentWeekCourses = true))
+        // 开启：全部周（与「仅本周」等宽，避免切换时挤压左侧状态胶囊）
+        assertEquals("全部周", scopeChipLabel(showNonCurrentWeekCourses = true))
         assertEquals("课程范围：含其他周课程预览", scopeChipContentDescription(showNonCurrentWeekCourses = true))
         assertEquals("含其他周课程预览；点按仅显示本周课程", scopeChipStateDescription(showNonCurrentWeekCourses = true))
         assertEquals("仅显示本周课程", scopeChipOnClickLabel(showNonCurrentWeekCourses = true))
 
         // 两种状态的可理解文案互不相同、且不再是旧眼睛图标的“显示或隐藏非本周课程”笼统说法
         assertNotEquals(scopeChipLabel(false), scopeChipLabel(true))
+        // 回归：范围胶囊两态必须等宽。否则 FlowRow 可用宽度随标签变化，「整周实践」会在
+        // 「时间冲突」右侧与下方之间跳行（真机 1.0× 在临界宽度下可复现）。
+        assertEquals(
+            "范围胶囊两态必须等宽（切换不重排状态胶囊）",
+            estimateChipTextWidthDp(scopeChipLabel(false), 1.0f),
+            estimateChipTextWidthDp(scopeChipLabel(true), 1.0f),
+            0.001f
+        )
         assertFalse(scopeChipStateDescription(false).contains("隐藏"))
         assertTrue(scopeChipStateDescription(false).contains("仅显示本周课程"))
         assertTrue(scopeChipStateDescription(false).contains("显示其他周预览"))

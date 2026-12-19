@@ -127,7 +127,7 @@ class SettingsCategorySummaryTest {
         )
         val withOtherWeeks = defaults.copy(showNonCurrentWeekCourses = true)
         assertEquals(
-            "含其他周 · 标准舒适 · 含周末 · 显示考试",
+            "全部周 · 标准舒适 · 含周末 · 显示考试",
             summary(SettingsCategory.SCHEDULE_DISPLAY, withOtherWeeks)
         )
 
