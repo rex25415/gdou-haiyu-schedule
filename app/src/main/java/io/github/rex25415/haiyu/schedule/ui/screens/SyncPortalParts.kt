@@ -45,7 +45,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,7 +64,8 @@ import androidx.compose.ui.unit.sp
  *
  * 信息层级约定：
  * - [SyncLocalDataStrip] 是全页唯一展示“上次同步”时间的位置；主卡不再重复时间；
- * - [SyncConnectingCard] 保持紧凑，明确正在校验登录会话，不暗示“已同步”；
+ * - [SyncLocalDataStrip] 也是连接中态唯一一句“数据仍可离线查看”的安抚文案，连接状态不再重复；
+ * - [SyncConnectingCard] 压成单行状态（spinner + 标题 + 子说明），明确正在校验登录会话，不暗示“已同步”；
  * - 通道切换、指标卡、核心操作按钮的触控高度均至少 48dp。
  */
 
@@ -126,99 +131,60 @@ internal fun SyncLocalDataStrip(
 }
 
 /**
- * 连接中 / 认证后建连的紧凑状态卡：
+ * 连接中 / 认证后建连的单行紧凑状态：
  * - 非认证后态：标题沿用调用方的校验提示（如“正在连接广海教务...”），副标题明确“正在校验登录会话”；
  * - 认证后态：显示“广海统一身份认证已通过”，避免再闪回登录按钮；
- * - 底部安抚条按是否存在本机数据切换文案，明确只校验会话、不暗示已同步、不改动旧数据。
+ * - 只保留 spinner + 标题 + 子说明，不再嵌套第二张安抚卡；“本机数据仍可离线查看”只在
+ *   [SyncLocalDataStrip] 出现一次，避免同一屏反复安抚；
+ * - 标题 + 子说明合并为一个 polite live region：文案变化（切通道 / 认证通过 / 建连）时才播报，
+ *   spinner 本身不进入语义节点，也不会按帧或定时 tick 反复播报。
  */
 @Composable
 internal fun SyncConnectingCard(
     sessionStatusHint: String,
     channelLabel: String,
     isPostAuthConnecting: Boolean,
-    hasLocalData: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        modifier = modifier.fillMaxWidth()
+    val title = if (isPostAuthConnecting) {
+        "广海统一身份认证已通过"
+    } else {
+        sessionStatusHint.ifBlank { "正在连接广海教务..." }
+    }
+    val subtitle = if (isPostAuthConnecting) {
+        "正在建立教务连接并读取本学期…"
+    } else {
+        "正在校验登录会话 · $channelLabel"
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(22.dp),
+            strokeWidth = 2.5.dp
+        )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .weight(1f)
+                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    strokeWidth = 2.5.dp
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = if (isPostAuthConnecting) {
-                            "广海统一身份认证已通过"
-                        } else {
-                            sessionStatusHint.ifBlank { "正在连接广海教务..." }
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (isPostAuthConnecting) {
-                            "正在建立教务连接并读取本学期…"
-                        } else {
-                            "正在校验登录会话 · $channelLabel"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = when {
-                            isPostAuthConnecting && hasLocalData ->
-                                "正在建立教务会话，本机已保存的数据仍可离线查看。"
-                            isPostAuthConnecting ->
-                                "正在建立教务会话；进入后即可同步课表、成绩与考试。"
-                            hasLocalData ->
-                                "只校验登录会话，本机已保存的数据仍可离线查看。"
-                            else ->
-                                "只校验登录会话；通过后即可同步课表、成绩与考试。"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -308,9 +274,12 @@ internal fun SyncChannelSwitchRow(
 }
 
 /**
- * 当前学期本机数据概览：三张指标卡（课表 / 成绩 / 考试）都可点击直达对应页面，
+ * 当前学期本机数据概览：三张指标卡（课表 / 成绩 / 考试）在 READY 态可点击直达对应页面，
  * 标题行右侧给出轻量提示：有本机数据时为“点卡片可跳转查看”，避免被误认成静态统计；
  * 尚无任何本机数据时显示“尚未同步”，与顶部本机数据条的“上次同步时间未知”边界区分开。
+ *
+ * [readOnly] 用于 CHECKING 等尚未确认实时连接的阶段：数字仍取自同一份本地快照，
+ * 但标题明确标注“上次保存的数据 · 只读”，三张指标卡不可点击、整体弱化，避免被误认为实时数据。
  */
 @Composable
 internal fun SyncDataOverview(
@@ -322,8 +291,14 @@ internal fun SyncDataOverview(
     onOpenSchedule: () -> Unit,
     onOpenGrades: () -> Unit,
     onOpenExams: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    readOnly: Boolean = false
 ) {
+    val hintText = when {
+        readOnly && hasLocalData -> "上次保存的数据 · 只读"
+        !hasLocalData -> "尚未同步"
+        else -> "点卡片可跳转查看"
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
@@ -348,9 +323,15 @@ internal fun SyncDataOverview(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = if (hasLocalData) "点卡片可跳转查看" else "尚未同步",
+                    text = hintText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    color = if (readOnly) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    },
+                    fontWeight = if (readOnly) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(start = 8.dp)
                 )
             }
             Row(
@@ -361,18 +342,21 @@ internal fun SyncDataOverview(
                     label = "课表",
                     value = "$courseCount 条",
                     modifier = Modifier.weight(1f),
+                    enabled = !readOnly,
                     onClick = onOpenSchedule
                 )
                 SyncOverviewMetricTile(
                     label = "成绩",
                     value = "$gradesCount 条",
                     modifier = Modifier.weight(1f),
+                    enabled = !readOnly,
                     onClick = onOpenGrades
                 )
                 SyncOverviewMetricTile(
                     label = "考试",
                     value = "$examsCount 场",
                     modifier = Modifier.weight(1f),
+                    enabled = !readOnly,
                     onClick = onOpenExams
                 )
             }
@@ -385,14 +369,25 @@ internal fun SyncOverviewMetricTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+    val shape = RoundedCornerShape(12.dp)
+    val interaction = if (enabled) {
+        Modifier
+            .clip(shape)
             .clickable(role = Role.Button, onClickLabel = "查看$label", onClick = onClick)
+    } else {
+        Modifier.clip(shape)
+    }
+    Surface(
+        color = if (enabled) {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.68f)
+        },
+        shape = shape,
+        modifier = modifier.then(interaction)
     ) {
         Column(
             modifier = Modifier
@@ -408,22 +403,28 @@ internal fun SyncOverviewMetricTile(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f)
+                    },
                     modifier = Modifier.weight(1f),
                     maxLines = 1
                 )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.size(13.dp)
-                )
+                if (enabled) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -434,7 +435,8 @@ internal fun SyncOverviewMetricTile(
 /**
  * 核心同步操作按钮组：有课表时主按钮为「刷新课表 · 检查调课」，否则为「一键同步（课表 · 成绩 · 考试）」；
  * 次行左侧为补充的全量/快速动作，右侧为「单项」下拉。
- * 三个按钮统一 48dp 高、14dp 圆角、同一套图标/文字间距，保证视觉层级一致且触控够大。
+ * 三个按钮统一 48dp 最小高度（heightIn，随 1.3×/2.0× 文案自然长高）、14dp 圆角、
+ * 同一套图标/文字间距，保证视觉层级一致且触控够大；文案允许折 2 行，1.0× 下仍为单行 48dp。
  */
 @Composable
 internal fun SyncActionButtons(
@@ -445,8 +447,10 @@ internal fun SyncActionButtons(
     onFullSync: () -> Unit,
     onSingleSyncMenuToggle: (Boolean) -> Unit,
     onSelectSingleSyncMode: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
+    val actionsEnabled = enabled && !isSyncing
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -454,16 +458,22 @@ internal fun SyncActionButtons(
         if (hasCourses) {
             Button(
                 onClick = onQuickRefresh,
-                enabled = !isSyncing,
+                enabled = actionsEnabled,
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("刷新课表 · 检查调课", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    "刷新课表 · 检查调课",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    textAlign = TextAlign.Center
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -472,20 +482,26 @@ internal fun SyncActionButtons(
             ) {
                 FilledTonalButton(
                     onClick = onFullSync,
-                    enabled = !isSyncing,
+                    enabled = actionsEnabled,
                     shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1.15f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("一键全同步", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(
+                        "一键全同步",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
                 }
                 SingleSyncDropdownButton(
                     expanded = singleSyncMenuExpanded,
-                    enabled = !isSyncing,
+                    enabled = actionsEnabled,
                     modifier = Modifier.weight(0.85f),
                     onToggle = onSingleSyncMenuToggle,
                     onSelectMode = onSelectSingleSyncMode
@@ -494,16 +510,22 @@ internal fun SyncActionButtons(
         } else {
             Button(
                 onClick = onFullSync,
-                enabled = !isSyncing,
+                enabled = actionsEnabled,
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("一键同步（课表 · 成绩 · 考试）", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    "一键同步（课表 · 成绩 · 考试）",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    textAlign = TextAlign.Center
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -512,20 +534,26 @@ internal fun SyncActionButtons(
             ) {
                 FilledTonalButton(
                     onClick = onQuickRefresh,
-                    enabled = !isSyncing,
+                    enabled = actionsEnabled,
                     shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1.15f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("刷新课表", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(
+                        "刷新课表",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
                 }
                 SingleSyncDropdownButton(
                     expanded = singleSyncMenuExpanded,
-                    enabled = !isSyncing,
+                    enabled = actionsEnabled,
                     modifier = Modifier.weight(0.85f),
                     onToggle = onSingleSyncMenuToggle,
                     onSelectMode = onSelectSingleSyncMode
@@ -548,12 +576,12 @@ internal fun SingleSyncDropdownButton(
             onClick = { onToggle(true) },
             enabled = enabled,
             shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = 48.dp)
         ) {
-            Text("单项", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text("单项", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.width(2.dp))
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
         }
@@ -587,18 +615,28 @@ internal fun SingleSyncDropdownButton(
 @Composable
 internal fun SyncOfficialWebsiteCard(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         modifier = modifier
             .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
             .clip(RoundedCornerShape(20.dp))
             .clickable(
+                enabled = enabled,
                 onClickLabel = "打开广海正方教务官网",
                 role = Role.Button,
                 onClick = onClick
+            )
+            .then(
+                if (enabled) {
+                    Modifier
+                } else {
+                    Modifier.semantics { stateDescription = "连接校验完成后可打开" }
+                }
             )
     ) {
         Row(
@@ -635,7 +673,7 @@ internal fun SyncOfficialWebsiteCard(
                     text = "教学评价、自主选课、培养方案等官网事务",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
