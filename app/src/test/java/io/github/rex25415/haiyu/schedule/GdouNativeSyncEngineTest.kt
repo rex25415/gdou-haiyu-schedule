@@ -8,9 +8,13 @@ import io.github.rex25415.haiyu.schedule.sync.CampusNetworkState
 import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
 import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
 import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
+import io.github.rex25415.haiyu.schedule.sync.PersistedEmptyRoomContext
+import io.github.rex25415.haiyu.schedule.sync.PersistedSemesterInfo
+import io.github.rex25415.haiyu.schedule.sync.PersistedTermOptions
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import io.github.rex25415.haiyu.schedule.sync.TermOption
 import io.github.rex25415.haiyu.schedule.sync.TermOptionsPayload
 import io.github.rex25415.haiyu.schedule.sync.SyncWarmEndpointStore
 import kotlinx.coroutines.runBlocking
@@ -1814,19 +1818,64 @@ class GdouNativeSyncEngineTest {
 
     private class FakeWarmEndpointStore(
         var grade: String? = null,
-        var exam: String? = null
+        var exam: String? = null,
+        var termOptions: PersistedTermOptions? = null,
+        var semesterInfo: PersistedSemesterInfo? = null,
+        var emptyRoomCtx: PersistedEmptyRoomContext? = null
     ) : SyncWarmEndpointStore {
         var cleared = false
+        var termOptionsOwner: SyncChannel? = null
+        var semesterInfoOwner: SyncChannel? = null
+        var emptyRoomCtxOwner: SyncChannel? = null
+        var savedTermOptionsCalls = 0
+        var savedSemesterInfoCalls = 0
+        var savedEmptyRoomCtxCalls = 0
+        var clearedEmptyRoomCtxCalls = 0
         override fun gradeEndpoint(channel: SyncChannel): String? = grade
         override fun examEndpoint(channel: SyncChannel): String? = exam
         override fun saveGradeEndpoint(channel: SyncChannel, endpoint: String) { grade = endpoint }
         override fun saveExamEndpoint(channel: SyncChannel, endpoint: String) { exam = endpoint }
         override fun removeGradeEndpoint(channel: SyncChannel) { grade = null }
         override fun removeExamEndpoint(channel: SyncChannel) { exam = null }
+        override fun loadTermOptions(channel: SyncChannel): PersistedTermOptions? =
+            termOptions?.takeIf { termOptionsOwner == null || termOptionsOwner == channel }
+        override fun saveTermOptions(channel: SyncChannel, snapshot: PersistedTermOptions) {
+            termOptions = snapshot
+            termOptionsOwner = channel
+            savedTermOptionsCalls++
+        }
+        override fun loadSemesterInfo(channel: SyncChannel, xnm: String, xqm: String): PersistedSemesterInfo? =
+            semesterInfo?.takeIf {
+                (semesterInfoOwner == null || semesterInfoOwner == channel) &&
+                    it.xnm == xnm.trim() && it.xqm == xqm.trim()
+            }
+        override fun saveSemesterInfo(channel: SyncChannel, info: PersistedSemesterInfo) {
+            semesterInfo = info
+            semesterInfoOwner = channel
+            savedSemesterInfoCalls++
+        }
+        override fun loadEmptyRoomContext(channel: SyncChannel): PersistedEmptyRoomContext? =
+            emptyRoomCtx?.takeIf { emptyRoomCtxOwner == null || emptyRoomCtxOwner == channel }
+        override fun saveEmptyRoomContext(channel: SyncChannel, snapshot: PersistedEmptyRoomContext) {
+            emptyRoomCtx = snapshot
+            emptyRoomCtxOwner = channel
+            savedEmptyRoomCtxCalls++
+        }
+        override fun clearEmptyRoomContext(channel: SyncChannel?) {
+            emptyRoomCtx = null
+            emptyRoomCtxOwner = null
+            clearedEmptyRoomCtxCalls++
+        }
         override fun clear(channel: SyncChannel?) {
             cleared = true
             grade = null
             exam = null
+            termOptions = null
+            termOptionsOwner = null
+            semesterInfo = null
+            semesterInfoOwner = null
+            emptyRoomCtx = null
+            emptyRoomCtxOwner = null
         }
     }
 
@@ -3090,6 +3139,610 @@ class GdouNativeSyncEngineTest {
             assertTrue("network failure fallback should switch channel and succeed: $outcome", outcome is QuickRefreshNativeOutcome.Success)
             assertEquals("should switch to off-campus WebVPN channel", SyncChannel.WEBVPN, (outcome as QuickRefreshNativeOutcome.Success).channel)
             assertEquals("existing NetworkChannelProbe switch logic must run exactly once", 1, probeCalls.get())
+        }
+    }
+
+    // ==================== v4.1：跨进程暖缓存（term options / 校历 / 空教室上下文） ====================
+
+    @Test
+    fun persistedTermOptionsHitOnNewEngineSkipsOptionsGetAndDoesNotFakeWarmVerify() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2025">2025-2026</option><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="12">2</option><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val menuHits = AtomicInteger(0)
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = "<html><body><div id='cdNav'></div></body></html>")
+                }
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore()
+            val engine1 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val first = engine1.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("first options fetch should succeed: $first", first is NativeCallResult.Success)
+            assertEquals(1, optionsHits.get())
+            assertEquals(0, menuHits.get())
+            val snapshot = store.termOptions
+            assertNotNull("live non-fallback options success must be persisted", snapshot)
+            assertEquals("persist count should be 1", 1, store.savedTermOptionsCalls)
+            assertTrue(
+                "persisted timestamp should be recent",
+                Math.abs(System.currentTimeMillis() - snapshot!!.savedAtMs) < 5_000L
+            )
+            assertFalse("persisted payload must not be fallback", snapshot.payload.isFallback)
+            assertEquals((first as NativeCallResult.Success).data, snapshot.payload)
+
+            // 模拟进程重启：新 engine 实例 + 同一持久存储（内存缓存为空）
+            val engine2 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            assertFalse(
+                "persisted options hit must not fabricate a live-verified session (lastVerifiedAt stays empty)",
+                engine2.isSessionWarm(SyncChannel.ON_CAMPUS)
+            )
+            val second = engine2.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("persisted options should be returned on cold engine: $second", second is NativeCallResult.Success)
+            assertEquals(snapshot.payload, (second as NativeCallResult.Success).data)
+            assertEquals("persisted hit must skip the default options GET", 1, optionsHits.get())
+            assertEquals("persisted hit must not trigger initMenu", 0, menuHits.get())
+            assertEquals("persisted hit must not rewrite the snapshot timestamp", 1, store.savedTermOptionsCalls)
+            assertFalse("persisted hit must not mark the session live-verified", engine2.isSessionWarm(SyncChannel.ON_CAMPUS))
+
+            // 同一进程第二次调用：命中已回填的内存缓存（0 请求、0 重写）
+            val third = engine2.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(third is NativeCallResult.Success)
+            assertEquals(1, optionsHits.get())
+            assertEquals(0, menuHits.get())
+            assertEquals(1, store.savedTermOptionsCalls)
+        }
+    }
+
+    @Test
+    fun expiredOrFuturePersistedTermOptionsFallsBackToNetworkAndRefreshesSnapshot() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val stalePayload = TermOptionsPayload(
+                yearOptions = listOf(TermOption("2025", "2025-2026")),
+                semesterOptions = listOf(TermOption("12", "第二学期")),
+                defaultYearIndex = 0,
+                defaultSemesterIndex = 0,
+                isFallback = false
+            )
+            val store = FakeWarmEndpointStore()
+            val now = System.currentTimeMillis()
+            // 超过 10 分钟 TTL → 必须回退网络，并覆盖旧快照
+            store.termOptions = PersistedTermOptions(savedAtMs = now - 10 * 60_000L - 5_000L, payload = stalePayload)
+            val engine1 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val first = engine1.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("expired persisted snapshot must fall back to network: $first", first is NativeCallResult.Success)
+            val firstData = (first as NativeCallResult.Success).data
+            assertEquals("expired persisted snapshot must not be served", "2026", firstData.yearOptions[firstData.defaultYearIndex].value)
+            assertEquals("3", firstData.semesterOptions[firstData.defaultSemesterIndex].value)
+            assertEquals(1, optionsHits.get())
+            val refreshed = store.termOptions
+            assertNotNull(refreshed)
+            assertEquals("network success should replace the expired snapshot", firstData, refreshed!!.payload)
+            assertTrue("refreshed timestamp should be recent", refreshed.savedAtMs >= now)
+
+            // 时间戳在未来（时钟回拨/被篡改）也不能当成有效缓存
+            store.termOptions = PersistedTermOptions(
+                savedAtMs = System.currentTimeMillis() + 120_000L,
+                payload = stalePayload
+            )
+            store.termOptionsOwner = SyncChannel.ON_CAMPUS
+            val engine2 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val second = engine2.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(second is NativeCallResult.Success)
+            val secondData = (second as NativeCallResult.Success).data
+            assertEquals("future-dated persisted snapshot must be ignored", "2026", secondData.yearOptions[secondData.defaultYearIndex].value)
+            assertEquals(2, optionsHits.get())
+            assertEquals("2026", store.termOptions!!.payload.yearOptions[0].value)
+        }
+    }
+
+    @Test
+    fun invalidOrFallbackPersistedTermOptionsAreNeverUsedAndFallbackIsNeverPersisted() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2025">2025-2026</option><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="12">2</option><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val optionsHits = AtomicInteger(0)
+        val menuHits = AtomicInteger(0)
+        val fallbackOnly = AtomicBoolean(false)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = "<html><body><div id='cdNav'></div></body></html>")
+                }
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    if (fallbackOnly.get()) {
+                        MockHttpResp(200, body = "<html><body><div id='cdNav'></div><p>请选择学年学期</p></body></html>")
+                    } else {
+                        MockHttpResp(200, body = optionsHtml)
+                    }
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore()
+            val now = System.currentTimeMillis()
+            val fallbackPayload = TermOptionsPayload(
+                yearOptions = listOf(TermOption("2026", "2026-2027")),
+                semesterOptions = listOf(TermOption("3", "第一学期"), TermOption("12", "第二学期")),
+                defaultYearIndex = 0,
+                defaultSemesterIndex = 0,
+                isFallback = true
+            )
+            // 1) 持久化的 fallback 启发式永不采用（也必须被 codec/引擎校验拒绝）
+            store.termOptions = PersistedTermOptions(savedAtMs = now, payload = fallbackPayload)
+            val engine1 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val first = engine1.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("fallback persisted snapshot must be ignored and network fetch succeed: $first", first is NativeCallResult.Success)
+            assertFalse("fallback snapshot must not be served", (first as NativeCallResult.Success).data.isFallback)
+            assertEquals(1, optionsHits.get())
+            val refreshed = store.termOptions!!
+            assertFalse(refreshed.payload.isFallback)
+            assertEquals(listOf("2025", "2026"), refreshed.payload.yearOptions.map { it.value })
+            assertEquals(1, store.savedTermOptionsCalls)
+
+            // 2) 结构损坏（空年份列表 / 越界默认下标）：忽略并回退网络，网络成功后覆盖
+            store.termOptions = PersistedTermOptions(
+                savedAtMs = now,
+                payload = refreshed.payload.copy(yearOptions = emptyList(), defaultYearIndex = 0)
+            )
+            store.termOptionsOwner = SyncChannel.ON_CAMPUS
+            val engine2 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val second = engine2.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(second is NativeCallResult.Success)
+            assertFalse((second as NativeCallResult.Success).data.isFallback)
+            assertEquals("corrupt persisted structure must fall back to network", 2, optionsHits.get())
+            assertFalse(store.termOptions!!.payload.yearOptions.isEmpty())
+            assertEquals(2, store.savedTermOptionsCalls)
+
+            // 3) 真正落到 fallback 启发式的路径（200 页面无 select、无任何错误）：绝不写持久缓存
+            fallbackOnly.set(true)
+            val engine3 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            // 先清掉 store 里上一段的有效快照，确保观察的是 fallback 路径是否落盘
+            store.termOptions = null
+            store.termOptionsOwner = null
+            val savedBefore = store.savedTermOptionsCalls
+            val menuBefore = menuHits.get()
+            val fb1 = engine3.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue("fallback heuristic should still be a Success(isFallback=true): $fb1", fb1 is NativeCallResult.Success)
+            assertTrue((fb1 as NativeCallResult.Success).data.isFallback)
+            assertTrue("fallback heuristic must never be persisted", store.termOptions == null)
+            assertEquals(savedBefore, store.savedTermOptionsCalls)
+            assertEquals("one fallback attempt should discover menu once", menuBefore + 1, menuHits.get())
+            val fb2 = engine3.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(fb2 is NativeCallResult.Success)
+            assertTrue((fb2 as NativeCallResult.Success).data.isFallback)
+            assertEquals("fallback result is not memory-cached either: second call still requests", 4, optionsHits.get())
+            assertEquals(savedBefore, store.savedTermOptionsCalls)
+            assertEquals("cached empty menu must be reused on second fallback", menuBefore + 1, menuHits.get())
+        }
+    }
+
+    @Test
+    fun forceRefreshBypassesPersistedTermOptionsAndRefreshesSnapshot() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore()
+            val engine1 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            assertTrue(engine1.fetchAcademicOptions(SyncChannel.ON_CAMPUS) is NativeCallResult.Success)
+            assertEquals(1, optionsHits.get())
+            val savedBefore = store.termOptions!!.savedAtMs
+
+            val engine2 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val forced = engine2.fetchAcademicOptions(SyncChannel.ON_CAMPUS, forceRefresh = true)
+            assertTrue("forceRefresh must succeed even when a fresh persisted snapshot exists: $forced", forced is NativeCallResult.Success)
+            assertEquals("forceRefresh must bypass the fresh persisted snapshot and hit network", 2, optionsHits.get())
+            assertEquals("forced success should rewrite the persisted snapshot", 2, store.savedTermOptionsCalls)
+            assertTrue(store.termOptions!!.savedAtMs >= savedBefore)
+
+            // 强制刷新成功后，普通调用本实例的内存缓存（不额外请求）
+            val cached = engine2.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(cached is NativeCallResult.Success)
+            assertEquals(2, optionsHits.get())
+        }
+    }
+
+    @Test
+    fun invalidateSessionCacheAndClearAllCookiesDropPersistedTermOptions() = runBlocking {
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        val optionsHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    MockHttpResp(200, body = optionsHtml)
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore()
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            assertTrue(engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS) is NativeCallResult.Success)
+            assertNotNull(store.termOptions)
+
+            engine.invalidateSessionCache(SyncChannel.ON_CAMPUS)
+            assertTrue(store.cleared)
+            assertTrue("invalidateSessionCache must clear persisted term options", store.termOptions == null)
+            assertFalse(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+            val afterInvalidate = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(afterInvalidate is NativeCallResult.Success)
+            assertEquals("after invalidation options must come from network again", 2, optionsHits.get())
+            assertNotNull("fresh network success should persist again", store.termOptions)
+
+            engine.clearAllCookiesAndCache()
+            assertTrue("clearAllCookiesAndCache must clear persisted term options", store.termOptions == null)
+            val engine2 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val afterClearAll = engine2.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+            assertTrue(afterClearAll is NativeCallResult.Success)
+            assertEquals("cleared persistence must not be resurrected on a new engine", 3, optionsHits.get())
+        }
+    }
+
+    @Test
+    fun persistedSemesterInfoSkipsCalendarPostOnColdEngineAndRespectsTtlAndStructure() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val calendarHits = AtomicInteger(0)
+        val courseHits = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when (req.path) {
+                "/kbcx/xskbcx_cxXsgrkb.html" -> {
+                    courseHits.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                }
+                "/kbcx/xskbcxZccx_cxZcByXnxq.html" -> {
+                    calendarHits.incrementAndGet()
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"},{"zs":"20","qsrq":"2027-01-11"}]""")
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore()
+            fun newEngine() = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val engine1 = newEngine()
+            val c1 = engine1.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue("first course sync should succeed: $c1", c1 is NativeCallResult.Success)
+            assertEquals("2026-08-31", (c1 as NativeCallResult.Success).data.startDate)
+            assertEquals(20, c1.data.totalWeeks)
+            assertEquals(1, calendarHits.get())
+            val snap = store.semesterInfo
+            assertNotNull("successful calendar parse must be persisted", snap)
+            assertEquals("2026", snap!!.xnm)
+            assertEquals("3", snap.xqm)
+            assertEquals("2026-08-31", snap.startDate)
+            assertEquals(20, snap.totalWeeks)
+            assertEquals("semester info should be saved once", 1, store.savedSemesterInfoCalls)
+
+            val engine2 = newEngine()
+            val c2 = engine2.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue(c2 is NativeCallResult.Success)
+            assertEquals("2026-08-31", (c2 as NativeCallResult.Success).data.startDate)
+            assertEquals(20, (c2 as NativeCallResult.Success).data.totalWeeks)
+            assertEquals("cold engine must hit persisted calendar info (no calendar POST)", 1, calendarHits.get())
+            assertEquals("course POST still runs (only calendar info is persisted)", 2, courseHits.get())
+            assertEquals(1, store.savedSemesterInfoCalls)
+
+            // 结构损坏（非法日期/总周数）→ 忽略并回退网络
+            store.semesterInfo = store.semesterInfo!!.copy(startDate = "not-a-date", totalWeeks = 0)
+            store.semesterInfoOwner = SyncChannel.ON_CAMPUS
+            val engine3 = newEngine()
+            val c3 = engine3.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue(c3 is NativeCallResult.Success)
+            assertEquals("invalid persisted semester info must fall back to network", 2, calendarHits.get())
+            assertEquals("valid network result should overwrite invalid snapshot", "2026-08-31", store.semesterInfo!!.startDate)
+            assertEquals(20, store.semesterInfo!!.totalWeeks)
+
+            // TTL 过期（>30 分钟）→ 回退网络并刷新时间戳
+            store.semesterInfo = store.semesterInfo!!.copy(savedAtMs = System.currentTimeMillis() - 30 * 60_000L - 5_000L)
+            store.semesterInfoOwner = SyncChannel.ON_CAMPUS
+            val engine4 = newEngine()
+            val c4 = engine4.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue(c4 is NativeCallResult.Success)
+            assertEquals("expired persisted semester info must fall back to network", 3, calendarHits.get())
+            assertTrue(store.semesterInfo!!.savedAtMs > System.currentTimeMillis() - 5_000L)
+
+            // 学期不匹配（xnm/xqm 绑定）→ 不命中旧条目
+            val engine5 = newEngine()
+            val c5 = engine5.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2027", "12")
+            assertTrue(c5 is NativeCallResult.Success)
+            assertEquals("different xnm/xqm must not reuse persisted semester info", 4, calendarHits.get())
+        }
+    }
+
+    @Test
+    fun persistedEmptyRoomContextSkipsContextGetOnColdEngineAndRespectsBindingAndTtl() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val ctxGets = AtomicInteger(0)
+        val blockPosts = AtomicInteger(0)
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.method == "GET" -> {
+                    ctxGets.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        body = """
+                            <html><body>
+                            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+                            <select id="xqm"><option value="3" selected>1</option></select>
+                            <select id="xqh_id"><option value="1" selected>湖光校区</option><option value="2">海滨校区</option></select>
+                            </body></html>
+                        """.trimIndent()
+                    )
+                }
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.method == "POST" -> {
+                    blockPosts.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"items":[{"cdmc":"钟海楼0203","jxlmc":"钟海楼","cdlbmc":"多媒体教室","zws":"120","xqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                    )
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore()
+            fun newEngine() = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val engine1 = newEngine()
+            val q1 = engine1.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 4, "")
+            assertTrue("first empty room query should succeed: $q1", q1 is NativeCallResult.Success)
+            assertEquals(1, (q1 as NativeCallResult.Success).data.rooms.size)
+            assertEquals(1, ctxGets.get())
+            assertEquals("sections 1-4 should issue one block POST per pair (2)", 2, blockPosts.get())
+            val snap = store.emptyRoomCtx
+            assertNotNull("successful context with explicit term must be persisted", snap)
+            assertEquals("湖光", snap!!.campusKeyword)
+            assertEquals("", snap.fallbackYear)
+            assertEquals("2026", snap.xnm)
+            assertEquals("3", snap.xqm)
+            assertEquals("1", snap.xqhId)
+            assertEquals(1, store.savedEmptyRoomCtxCalls)
+
+            // 新 engine：持久上下文命中 → 0 次上下文 GET；结果缓存是进程内的，所以 block POST 仍会重发
+            val engine2 = newEngine()
+            val q2 = engine2.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 4, "")
+            assertTrue(q2 is NativeCallResult.Success)
+            assertEquals("cold engine must reuse persisted context (no context GET)", 1, ctxGets.get())
+            assertEquals("block POSTs still run on a new engine", 4, blockPosts.get())
+            assertEquals(1, store.savedEmptyRoomCtxCalls)
+            // 同 engine 重复查询：结果缓存（xnm/xqm/xqhId key）直接命中，不再 GET/POST
+            val q3 = engine2.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 4, "")
+            assertTrue(q3 is NativeCallResult.Success)
+            assertEquals(1, ctxGets.get())
+            assertEquals(4, blockPosts.get())
+
+            // fallback 上下文绑定不匹配：同校区但 fallback 学年/学期不同 → 必须重新 GET
+            val engine3 = newEngine()
+            val q4 = engine3.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 4, "", "2025", "12")
+            assertTrue(q4 is NativeCallResult.Success)
+            assertEquals("fallback-year/semester mismatch must force a fresh context GET", 2, ctxGets.get())
+            assertEquals("2025", store.emptyRoomCtx!!.fallbackYear)
+            assertEquals("12", store.emptyRoomCtx!!.fallbackSemester)
+
+            // TTL 过期（>10 分钟）→ 回退 GET 并刷新时间戳
+            store.emptyRoomCtx = store.emptyRoomCtx!!.copy(savedAtMs = System.currentTimeMillis() - 10 * 60_000L - 5_000L)
+            store.emptyRoomCtxOwner = SyncChannel.ON_CAMPUS
+            val engine4 = newEngine()
+            val q5 = engine4.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 4, "", "2025", "12")
+            assertTrue(q5 is NativeCallResult.Success)
+            assertEquals("expired persisted context must fall back to context GET", 3, ctxGets.get())
+            assertTrue(store.emptyRoomCtx!!.savedAtMs > System.currentTimeMillis() - 5_000L)
+
+            // channel 绑定：ON_CAMPUS 保存的上下文不得被 WEBVPN 复用
+            store.emptyRoomCtxOwner = SyncChannel.ON_CAMPUS
+            val engine5 = newEngine()
+            val q6 = engine5.queryEmptyClassrooms(SyncChannel.WEBVPN, "湖光", 13, 2, 1, 4, "", "2025", "12")
+            assertTrue(q6 is NativeCallResult.Success)
+            assertEquals("cross-channel persisted context must not be reused", 4, ctxGets.get())
+        }
+    }
+
+    @Test
+    fun courseSyncClearsPersistedEmptyRoomContextButKeepsOptionsAndSemesterCaches() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val ctxGets = AtomicInteger(0)
+        val blockPosts = AtomicInteger(0)
+        val optionsHtml = """
+            <html><body>
+            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+            <select id="xqm"><option value="3" selected>1</option></select>
+            </body></html>
+        """.trimIndent()
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> MockHttpResp(200, body = optionsHtml)
+                req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                    200,
+                    headers = jsonHeaders,
+                    body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                )
+                req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                    MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.method == "GET" -> {
+                    ctxGets.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        body = """
+                            <html><body>
+                            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+                            <select id="xqm"><option value="3" selected>1</option></select>
+                            <select id="xqh_id"><option value="1" selected>湖光校区</option></select>
+                            </body></html>
+                        """.trimIndent()
+                    )
+                }
+                req.path == "/cdjy/cdjy_cxKxcdlb.html" && req.method == "POST" -> {
+                    blockPosts.incrementAndGet()
+                    MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"items":[{"cdmc":"钟海楼0203","jxlmc":"钟海楼","cdlbmc":"多媒体教室","zws":"120","xqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                    )
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val store = FakeWarmEndpointStore()
+            val engine = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            assertTrue(engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS) is NativeCallResult.Success)
+            assertNotNull(store.termOptions)
+            val firstCourse = engine.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue(firstCourse is NativeCallResult.Success)
+            assertNotNull("successful course sync should persist calendar info", store.semesterInfo)
+            val q1 = engine.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 4, "")
+            assertTrue(q1 is NativeCallResult.Success)
+            assertNotNull("query should persist empty-room context", store.emptyRoomCtx)
+            assertEquals(1, ctxGets.get())
+
+            // 课表同步成功只清空教室上下文（可能换学期），不得误清 options / 校历暖缓存
+            val clearedBefore = store.clearedEmptyRoomCtxCalls
+            val secondCourse = engine.syncCoursesAndCalendar(SyncChannel.ON_CAMPUS, "2026", "3")
+            assertTrue(secondCourse is NativeCallResult.Success)
+            assertEquals("course sync should clear persisted empty-room context", clearedBefore + 1, store.clearedEmptyRoomCtxCalls)
+            assertTrue("course sync must clear persisted empty-room context", store.emptyRoomCtx == null)
+            assertNotNull("course sync must keep persisted options", store.termOptions)
+            assertNotNull("course sync must keep persisted semester info", store.semesterInfo)
+
+            // 新 engine 必须重新 GET 上下文（旧上下文已被课表同步清掉）
+            val engine2 = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                warmEndpointStore = store
+            )
+            val q2 = engine2.queryEmptyClassrooms(SyncChannel.ON_CAMPUS, "湖光", 13, 2, 1, 4, "")
+            assertTrue(q2 is NativeCallResult.Success)
+            assertEquals("cleared persisted ctx must force a fresh context GET", 2, ctxGets.get())
+            assertNotNull(store.emptyRoomCtx)
+
+            // 退出登录/清缓存：全部持久暖缓存一起失效
+            engine2.invalidateSessionCache(SyncChannel.ON_CAMPUS)
+            assertTrue(store.cleared)
+            assertTrue(store.termOptions == null)
+            assertTrue(store.semesterInfo == null)
+            assertTrue(store.emptyRoomCtx == null)
         }
     }
 }

@@ -473,6 +473,10 @@ class GdouNativeSyncEngine(
             emptyRoomCtxCache.keys.removeIf { it.startsWith(prefix) }
             emptyRoomQueryCache.keys.removeIf { it.startsWith(prefix) }
         }
+        // 只清空教室上下文持久条目，不动同一暖存储里的 options / 校历 / 端点缓存。
+        try {
+            warmEndpointStore?.clearEmptyRoomContext(channel)
+        } catch (_: Throwable) {}
     }
 
     /**
@@ -1121,6 +1125,35 @@ class GdouNativeSyncEngine(
         val now = System.currentTimeMillis()
         lastVerifiedAt[channel] = now
         termOptionsCache[channel] = now to payload
+        // 只有真实解析出的非 fallback options 才落盘（fallback 启发式永不持久化）。
+        if (!payload.isFallback) {
+            try {
+                warmEndpointStore?.saveTermOptions(channel, PersistedTermOptions(now, payload))
+            } catch (_: Throwable) {
+                // 持久化失败不影响本次同步结果
+            }
+        }
+    }
+
+    /**
+     * 读取跨进程持久化的 term options（与内存缓存同 TTL、同“非 fallback”规则）。
+     * 过期 / 时间为未来（时钟回拨）/ 结构非法 / 异常一律返回 null，由调用方回退网络；
+     * 命中只写回内存缓存，**不会**刷新 [lastVerifiedAt]（持久缓存不构成实时会话校验）。
+     */
+    private fun loadValidPersistedTermOptions(
+        channel: SyncChannel,
+        nowMs: Long = System.currentTimeMillis()
+    ): PersistedTermOptions? {
+        val store = warmEndpointStore ?: return null
+        val snapshot = try {
+            store.loadTermOptions(channel)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val age = nowMs - snapshot.savedAtMs
+        if (age < 0L || age >= TERM_OPTIONS_TTL_MS) return null
+        if (!SyncWarmCacheCodec.isValidTermOptions(snapshot)) return null
+        return snapshot
     }
 
     private suspend fun fetchAcademicOptionsInternal(
@@ -1136,8 +1169,16 @@ class GdouNativeSyncEngine(
         withContext(Dispatchers.IO) {
             if (!forceRefresh) {
                 val cached = termOptionsCache[channel]
-                if (cached != null && !cached.second.isFallback && System.currentTimeMillis() - cached.first < 10 * 60_000L) {
+                val now = System.currentTimeMillis()
+                if (cached != null && !cached.second.isFallback && now - cached.first < TERM_OPTIONS_TTL_MS) {
                     return@withContext NativeCallResult.Success(cached.second)
+                }
+                // 进程重启后的 10 分钟暖缓存：直接把上次真实解析的选项写回内存并返回，跳过默认端点 GET。
+                // 时间戳沿用原保存时刻（TTL 不从命中时重新起算）。
+                val persisted = loadValidPersistedTermOptions(channel, now)
+                if (persisted != null) {
+                    termOptionsCache[channel] = persisted.savedAtMs to persisted.payload
+                    return@withContext NativeCallResult.Success(persisted.payload)
                 }
             }
             // v4：默认 options 端点直连优先。默认地址是正方固定的学生课表查询入口，不需要先拿菜单才知道；
@@ -2644,6 +2685,34 @@ class GdouNativeSyncEngine(
 
     private data class EmptyRoomCtx(val xnm: String, val xqm: String, val xqhId: String)
 
+    /**
+     * 读取跨进程持久化的空教室查询上下文（10 分钟 TTL，与内存缓存一致）。
+     * 必须同时匹配当前调用方的 channel + 校区关键字 + fallback 学年/学期绑定；过期/不匹配/损坏/异常一律 null 回退 GET。
+     * 命中只写回内存缓存，不刷新会话校验状态。
+     */
+    private fun loadValidPersistedEmptyRoomCtx(
+        channel: SyncChannel,
+        campusKeyword: String,
+        fallbackYear: String,
+        fallbackSem: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): PersistedEmptyRoomContext? {
+        val store = warmEndpointStore ?: return null
+        val snapshot = try {
+            store.loadEmptyRoomContext(channel)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        if (snapshot.campusKeyword != campusKeyword.trim() ||
+            snapshot.fallbackYear != fallbackYear.trim() ||
+            snapshot.fallbackSemester != fallbackSem.trim()
+        ) return null
+        val age = nowMs - snapshot.savedAtMs
+        if (age < 0L || age >= EMPTY_ROOM_CTX_TTL_MS) return null
+        if (!SyncWarmCacheCodec.isValidEmptyRoomContext(snapshot)) return null
+        return snapshot
+    }
+
     private suspend fun resolveEmptyRoomQueryContext(
         channel: SyncChannel,
         campusKeyword: String,
@@ -2651,9 +2720,17 @@ class GdouNativeSyncEngine(
         fallbackSem: String
     ): NativeCallResult<EmptyRoomCtx> {
         val cacheKey = "${channel.name}|${campusKeyword.trim()}|${fallbackYear.trim()}|${fallbackSem.trim()}"
+        val now = System.currentTimeMillis()
         val cached = emptyRoomCtxCache[cacheKey]
-        if (cached != null && System.currentTimeMillis() - cached.first < 10 * 60_000L) {
+        if (cached != null && now - cached.first < EMPTY_ROOM_CTX_TTL_MS) {
             return NativeCallResult.Success(cached.second)
+        }
+        // 冷启动命中持久上下文：少发一次上下文 GET；TTL 沿用原保存时刻。
+        val persisted = loadValidPersistedEmptyRoomCtx(channel, campusKeyword, fallbackYear, fallbackSem, now)
+        if (persisted != null) {
+            val ctx = EmptyRoomCtx(persisted.xnm, persisted.xqm, persisted.xqhId)
+            emptyRoomCtxCache[cacheKey] = persisted.savedAtMs to ctx
+            return NativeCallResult.Success(ctx)
         }
         var xnm = fallbackYear.ifBlank { getDefaultAcademicYear().toString() }
         var xqm = fallbackSem.ifBlank { if (isDefaultFirstSemester()) "3" else "12" }
@@ -2741,7 +2818,24 @@ class GdouNativeSyncEngine(
         val resolved = EmptyRoomCtx(xnm, xqm, xqhId)
         // 只有页面显式给出学年/学期才缓存上下文；fallback 值（可能来自旧 settings）不再被缓存 10 分钟。
         if (termSignal) {
-            emptyRoomCtxCache[cacheKey] = System.currentTimeMillis() to resolved
+            val savedAt = System.currentTimeMillis()
+            emptyRoomCtxCache[cacheKey] = savedAt to resolved
+            try {
+                warmEndpointStore?.saveEmptyRoomContext(
+                    channel,
+                    PersistedEmptyRoomContext(
+                        savedAtMs = savedAt,
+                        campusKeyword = campusKeyword.trim(),
+                        fallbackYear = fallbackYear.trim(),
+                        fallbackSemester = fallbackSem.trim(),
+                        xnm = resolved.xnm,
+                        xqm = resolved.xqm,
+                        xqhId = resolved.xqhId
+                    )
+                )
+            } catch (_: Throwable) {
+                // 持久化失败不影响本次查询
+            }
         }
         return NativeCallResult.Success(resolved)
     }
@@ -2829,11 +2923,42 @@ class GdouNativeSyncEngine(
         return emptyList()
     }
 
+    /**
+     * 读取跨进程持久化的校历信息（与内存缓存同 30 分钟 TTL；绑定的 xnm/xqm 必须与请求一致）。
+     * 过期 / 未来时间戳 / 结构非法 / 异常 → null，调用方回退真实 POST。
+     */
+    private fun loadValidPersistedSemesterInfo(
+        channel: SyncChannel,
+        xnm: String,
+        xqm: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): PersistedSemesterInfo? {
+        val store = warmEndpointStore ?: return null
+        val snapshot = try {
+            store.loadSemesterInfo(channel, xnm, xqm)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        if (snapshot.xnm != xnm.trim() || snapshot.xqm != xqm.trim()) return null
+        val age = nowMs - snapshot.savedAtMs
+        if (age < 0L || age >= SEMESTER_INFO_TTL_MS) return null
+        if (!SyncWarmCacheCodec.isValidSemesterInfo(snapshot)) return null
+        return snapshot
+    }
+
     private suspend fun fetchSemesterInfo(channel: SyncChannel, xnm: String, xqm: String): Pair<String?, Int>? {
         val cacheKey = "${channel.name}|$xnm|$xqm"
+        val now = System.currentTimeMillis()
         val cached = semesterInfoCache[cacheKey]
-        if (cached != null && System.currentTimeMillis() - cached.first < 30 * 60_000L) {
+        if (cached != null && now - cached.first < SEMESTER_INFO_TTL_MS) {
             return cached.second
+        }
+        // 冷启动命中持久校历：少发一次 POST；TTL 沿用原保存时刻，不刷新 lastVerifiedAt。
+        val persisted = loadValidPersistedSemesterInfo(channel, xnm, xqm, now)
+        if (persisted != null) {
+            val pair = persisted.startDate to persisted.totalWeeks
+            semesterInfoCache[cacheKey] = persisted.savedAtMs to pair
+            return pair
         }
         val resp = executeHttp(
             urlStr = buildJwUrl(channel, "/kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154"),
@@ -2854,9 +2979,18 @@ class GdouNativeSyncEngine(
         }
         val startDate = GdouSyncCourseParsing.findSemesterStartDate(arr)
         // 无法解析开学日期时不写 30 分钟负缓存，否则一次解析失败会被缓存半小时
-        if (startDate.isNullOrBlank()) return null
-        val result = startDate to (if (maxWeekNo > 0) maxWeekNo else arr.size)
-        semesterInfoCache[cacheKey] = System.currentTimeMillis() to result
+        val startDateText = startDate?.takeIf { it.isNotBlank() } ?: return null
+        val result = startDateText to (if (maxWeekNo > 0) maxWeekNo else arr.size)
+        val savedAt = System.currentTimeMillis()
+        semesterInfoCache[cacheKey] = savedAt to result
+        try {
+            warmEndpointStore?.saveSemesterInfo(
+                channel,
+                PersistedSemesterInfo(savedAt, xnm.trim(), xqm.trim(), startDateText, result.second)
+            )
+        } catch (_: Throwable) {
+            // 持久化失败不影响本次校历结果
+        }
         return result
     }
 
@@ -3485,6 +3619,9 @@ class GdouNativeSyncEngine(
         private val TRAILING_BRACKET_RE = Regex("""[（(][^）)]*[）)]$""")
         private val MENU_ATTR_SAMPLE_RE = Regex("""(?:onclick|href|data-[a-z0-9-]+)\s*=\s*["'][^"']*(?:kbcx|cjcx|kwgl|cdjy|gnmkdm|Menu|\.html)[^"']*["']""", RegexOption.IGNORE_CASE)
         private val CJK_RE = Regex("[\\u4e00-\\u9fa5]")
+        private const val TERM_OPTIONS_TTL_MS = 10 * 60_000L
+        private const val SEMESTER_INFO_TTL_MS = 30 * 60_000L
+        private const val EMPTY_ROOM_CTX_TTL_MS = 10 * 60_000L
 
         /**
          * 1x1 透明 PNG（用于认证 WebView 拦截 3.23MB one1.png / 492KB login_bg.png 等纯装饰背景图，大幅加速登录页打开）
