@@ -1,10 +1,15 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,24 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.BatterySaver
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,13 +37,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -61,17 +50,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -82,35 +68,30 @@ import io.github.rex25415.haiyu.schedule.BuildConfig
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
-import io.github.rex25415.haiyu.schedule.model.GdouCampus
-import io.github.rex25415.haiyu.schedule.model.GridRowDensity
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.ui.components.AboutUpdateWorkbenchSheet
 import io.github.rex25415.haiyu.schedule.ui.components.AppearanceWorkbenchSheet
 import io.github.rex25415.haiyu.schedule.ui.components.BellScheduleReferenceDialog
-import io.github.rex25415.haiyu.schedule.ui.components.HaiyuCompactSegmentButton
 import io.github.rex25415.haiyu.schedule.ui.components.OemKeepAliveGuideDialog
-import io.github.rex25415.haiyu.schedule.ui.components.SettingSwitchRow
 import io.github.rex25415.haiyu.schedule.ui.components.ShareAppDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WidgetsBackupWorkbenchSheet
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppSignatureVerifier
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo
-import io.github.rex25415.haiyu.schedule.reminder.DAILY_BRIEFING_TIME_PRESET_MINUTES
-import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
-import io.github.rex25415.haiyu.schedule.ui.components.SecuritySettingsCard
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-/** 设置页所有分段器组统一间距；分段器本身一律复用 HaiyuCompactSegmentButton（36dp 高 / 10dp 圆角 / 12sp）。 */
-private val SETTINGS_SEGMENT_SPACING = 6.dp
-
-/** 开关关闭时仍可预先点选的分段组统一弱化透明度（保持可读，又明确“尚未生效”）。 */
-private const val INACTIVE_SEGMENT_ALPHA = 0.68f
-
+/**
+ * v5 设置首页：一屏 5 组可展开目录（默认全部折叠、一次只展开一组）。
+ *
+ * 分组顺序按日常高频在前：课表显示 → 提醒与简报 → 隐私与安全 → 学期与校区 → 外观、备份与关于。
+ * 折叠态只显示标题 + 实时摘要；点整行展开后，原有全部开关/分段器/按钮/说明/弹窗/回调原样保留。
+ * 展开键用 rememberSaveable 保存（HaiyuApp 的 tab SaveableStateProvider 会在切 tab 后恢复）。
+ * 纯逻辑（分组枚举、展开键、摘要）见 SettingsCategoryLogic.kt；展开区内容见 SettingsCategoryParts.kt。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -188,6 +169,9 @@ fun SettingsScreen(
     var showWidgetsBackupSheet by remember { mutableStateOf(false) }
     var showAboutUpdateSheet by remember { mutableStateOf(false) }
 
+    // 当前展开的分组 storageKey（null = 全部折叠）。默认全部折叠；点不同组自动收起上一组。
+    var expandedCategoryKey by rememberSaveable { mutableStateOf(DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY) }
+
     val wallpaperPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -211,17 +195,18 @@ fun SettingsScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
         ) {
-            item {
+            item(key = "settings_header") {
                 Column {
                     Text("设置", style = MaterialTheme.typography.headlineSmall)
+                    // 副标题精简：只留版本号 + 上次同步（不再铺一整行 all-campus 长文案）。
                     Text(
-                        text = "海屿空间 v${BuildConfig.VERSION_NAME} · 广东海洋大学全校区支持" +
+                        text = "海屿空间 v${BuildConfig.VERSION_NAME}" +
                             if (settings.lastSyncTime.isNotBlank()) " · 上次同步 ${settings.lastSyncTime}" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -229,8 +214,9 @@ fun SettingsScreen(
                 }
             }
 
+            // 重要提示（更新 / 旧版卸载）仍放在目录之前，折叠不影响其可见性。
             if (availableUpdate != null) {
-                item {
+                item(key = "settings_update") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -271,7 +257,7 @@ fun SettingsScreen(
             }
 
             if (legacyInstall != null) {
-                item {
+                item(key = "settings_legacy") {
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
@@ -305,25 +291,37 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f)
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                if (snapshot.courses.isEmpty()) {
-                                    OutlinedButton(
-                                        onClick = onLaunchLegacyApp,
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text("打开旧版", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            if (snapshot.courses.isEmpty()) {
+                                // 1.3× 大字号下自动改为上下堆叠整行按钮，避免「前往卸载旧版」被挤裁。
+                                SettingsResponsiveButtonRow(
+                                    first = { buttonModifier ->
+                                        OutlinedButton(
+                                            onClick = onLaunchLegacyApp,
+                                            modifier = buttonModifier,
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text("打开旧版", fontSize = 12.sp, maxLines = 1)
+                                        }
+                                    },
+                                    second = { buttonModifier ->
+                                        Button(
+                                            onClick = onOpenLegacyUninstall,
+                                            modifier = buttonModifier,
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text("前往卸载旧版", fontSize = 12.sp, maxLines = 1)
+                                        }
                                     }
-                                }
+                                )
+                            } else {
                                 Button(
                                     onClick = onOpenLegacyUninstall,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    Text("前往卸载旧版", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                    Text("前往卸载旧版", fontSize = 12.sp, maxLines = 1)
                                 }
                             }
                         }
@@ -331,430 +329,81 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Campus & Semester Calendar
-            item {
-                SettingsCard(title = "广海校区与学期校历", icon = Icons.Rounded.School) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        GdouCampus.entries.forEach { campus ->
-                            HaiyuCompactSegmentButton(
-                                label = campus.label.removeSuffix("校区"),
-                                selected = settings.campus == campus,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onUpdateSettings { it.copy(campus = campus) } }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "${settings.campus.label}：${settings.campus.shortDesc}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
+            // 一屏目录：5 组默认全部折叠；展开/收起带高度+淡入淡出动画，一次最多展开一组。
+            item(key = "settings_directory") {
+                Card(
+                    shape = SETTINGS_DIRECTORY_CARD_SHAPE,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showDatePicker = true }
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .clip(SETTINGS_DIRECTORY_CARD_SHAPE)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("开学第一周星期一", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = "${settings.semesterStartDate}（自动从日历对齐周一）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Text("选日期", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showTermMetaDialog = true }
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("学期名称与总周数", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = "${settings.academicYearLabel} · 共 ${settings.totalWeeks} 周",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text("编辑", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = { showBellRefDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("三校区作息表", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenCampusServices,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("官网校历与公告", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-
-            // 2. Schedule Grid Display & Row Density
-            item {
-                SettingsCard(title = "课表视图与行高密度", icon = Icons.Rounded.CalendarMonth) {
-                    SettingSwitchRow(
-                        title = "显示非本周课程",
-                        subtitle = "空闲时段以安静虚线卡片预览其他周次排课（仅显示课名）",
-                        checked = settings.showNonCurrentWeekCourses,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(showNonCurrentWeekCourses = v) } }
-                    )
-                    SettingSwitchRow(
-                        title = "每周固定显示周一至周日（含周末）",
-                        subtitle = "关闭时若整学期周末均无排课则显示周一至周五",
-                        checked = settings.showWeekend,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(showWeekend = v) } }
-                    )
-                    SettingSwitchRow(
-                        title = "在周课表中显示考试安排",
-                        subtitle = "期末周自动把已同步考试以醒目卡片投影到对应周",
-                        checked = settings.showExamsOnTimetable,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(showExamsOnTimetable = v) } }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                    Text("课表行高密度", style = MaterialTheme.typography.labelMedium)
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = when (settings.gridRowDensity) {
-                            GridRowDensity.COMPACT -> "当前已选「紧凑一屏」：按手机实际屏幕高度自适应铺满 1–10 节，一眼看全少滑动。"
-                            GridRowDensity.STANDARD -> "当前已选「标准舒适」：字号与行高均衡，适合日常浏览。"
-                            GridRowDensity.COMFORTABLE -> "当前已选「宽松大字」：加大格子行高并同步放大课表文字，阅读更省眼。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        GridRowDensity.entries.forEach { density ->
-                            HaiyuCompactSegmentButton(
-                                label = density.label,
-                                selected = settings.gridRowDensity == density,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onUpdateSettings { it.copy(gridRowDensity = density) } }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2.5 成绩隐私遮罩（公共场合快速挡住成绩页）
-            item {
-                SettingsCard(title = "成绩隐私遮罩", icon = Icons.Rounded.VisibilityOff) {
-                    SettingSwitchRow(
-                        title = "进入学业页时隐藏成绩与 GPA",
-                        subtitle = "开启后打开「学业 → 成绩」会先显示“成绩已隐藏”，点「本次显示」才临时展示；离开成绩页、切到后台或重新打开后会自动恢复隐藏。",
-                        checked = settings.privacyShieldGrades,
-                        onCheckedChange = { v ->
-                            onUpdateSettings { it.copy(privacyShieldGrades = v) }
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .padding(top = 1.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "仅本机界面遮罩，不是加密：适合教室、地铁等公共场合快速挡一下；截图、录屏、分享或投屏仍请自行注意。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2.6 隐私与安全：应用锁、防截屏、锁屏通知隐私、每日简报时间
-            item {
-                SecuritySettingsCard(
-                    settings = snapshot.settings,
-                    onUpdateSettings = onUpdateSettings
-                )
-            }
-
-            // 3. Class & Exam Reminder Notifications + Daily Briefing (toggle & time presets together)
-            item {
-                SettingsCard(title = "课前与考前精准提醒", icon = Icons.Rounded.NotificationsActive) {
-                    SettingSwitchRow(
-                        title = "开启上课与考试前自动提醒",
-                        subtitle = "按所在校区错峰时间推送教室提醒，考前 1 小时同步推送考场与座号",
-                        checked = settings.reminderEnabled,
-                        onCheckedChange = onToggleReminder
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (!settings.reminderEnabled) Modifier.alpha(INACTIVE_SEGMENT_ALPHA) else Modifier)
-                    ) {
-                        listOf(10, 15, 20, 30).forEach { mins ->
-                            HaiyuCompactSegmentButton(
-                                label = "${mins}分钟",
-                                selected = settings.reminderMinutesBefore == mins,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onUpdateSettings { it.copy(reminderMinutesBefore = mins) } }
-                            )
-                        }
-                    }
-                    if (!settings.reminderEnabled) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "开启后按所选提前 ${settings.reminderMinutesBefore} 分钟推送提醒",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if ((settings.reminderEnabled || settings.dailyBriefingEnabled) && !exactAlarmGranted) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        text = "未开启系统「精准闹钟」权限",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                    )
-                                    Text(
-                                        text = "Android 12+ 可能延迟闹钟；开启后课表、考试、DDL 与简报提醒可按设定时间准点送达。",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
-                                    )
+                        SettingsCategory.entries.forEachIndexed { index, category ->
+                            val expanded = isSettingsCategoryExpanded(expandedCategoryKey, category)
+                            SettingsCategoryDirectoryRow(
+                                category = category,
+                                summary = settingsCategorySummary(category, settings, autoBackupCount),
+                                expanded = expanded,
+                                onToggle = {
+                                    expandedCategoryKey = toggledSettingsCategoryKey(expandedCategoryKey, category)
                                 }
-                                TextButton(
-                                    onClick = { ClassReminderScheduler.openExactAlarmPermissionSettings(context) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text("去开启", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            )
+                            AnimatedVisibility(
+                                visible = expanded,
+                                enter = expandVertically(animationSpec = tween(durationMillis = 220)) +
+                                    fadeIn(animationSpec = tween(durationMillis = 180)),
+                                exit = shrinkVertically(animationSpec = tween(durationMillis = 200)) +
+                                    fadeOut(animationSpec = tween(durationMillis = 120))
+                            ) {
+                                when (category) {
+                                    SettingsCategory.SCHEDULE_DISPLAY -> ScheduleDisplayCategoryBody(
+                                        settings = settings,
+                                        onUpdateSettings = onUpdateSettings
+                                    )
+                                    SettingsCategory.REMINDERS -> RemindersCategoryBody(
+                                        settings = settings,
+                                        exactAlarmGranted = exactAlarmGranted,
+                                        notificationsEnabled = notificationsEnabled,
+                                        onUpdateSettings = onUpdateSettings,
+                                        onToggleReminder = onToggleReminder,
+                                        onToggleDailyBriefing = onToggleDailyBriefing,
+                                        onTestNotification = onTestNotification,
+                                        onOpenOemGuide = { showOemGuideDialog = true }
+                                    )
+                                    SettingsCategory.PRIVACY_SECURITY -> PrivacySecurityCategoryBody(
+                                        settings = settings,
+                                        onUpdateSettings = onUpdateSettings
+                                    )
+                                    SettingsCategory.CAMPUS_TERM -> CampusTermCategoryBody(
+                                        settings = settings,
+                                        onUpdateSettings = onUpdateSettings,
+                                        onOpenDatePicker = { showDatePicker = true },
+                                        onOpenTermMeta = { showTermMetaDialog = true },
+                                        onOpenBellRef = { showBellRefDialog = true },
+                                        onOpenCampusServices = onOpenCampusServices
+                                    )
+                                    SettingsCategory.APPEARANCE_BACKUP_ABOUT -> AppearanceBackupAboutCategoryBody(
+                                        settings = settings,
+                                        availableUpdate = availableUpdate,
+                                        safetySnapshotSummary = safetySnapshotSummary,
+                                        onOpenAppearance = { showAppearanceSheet = true },
+                                        onOpenWidgetsBackup = { showWidgetsBackupSheet = true },
+                                        onOpenAboutUpdate = { showAboutUpdateSheet = true },
+                                        onOpenFeedback = onOpenFeedback
+                                    )
                                 }
                             }
-                        }
-                    }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingSwitchRow(
-                        title = "每日课程简报（${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)}）",
-                        subtitle = if (settings.dailyBriefingEnabled) {
-                            "已开启：每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要；关闭后不影响上课、考试与 DDL 提醒"
-                        } else {
-                            "默认关闭；开启后每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要，不影响上课、考试与 DDL 提醒"
-                        },
-                        checked = settings.dailyBriefingEnabled,
-                        onCheckedChange = onToggleDailyBriefing
-                    )
-                    if (settings.dailyBriefingEnabled && !notificationsEnabled) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "系统通知权限未开启，每日课程简报目前不会显示；请到系统设置允许「海屿空间」发送通知后重试。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "每日课程简报时间",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (!settings.dailyBriefingEnabled) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "开启后生效",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            if (index != SettingsCategory.entries.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                 )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(if (settings.dailyBriefingEnabled) 1f else INACTIVE_SEGMENT_ALPHA)
-                    ) {
-                        DAILY_BRIEFING_TIME_PRESET_MINUTES.chunked(3).forEach { rowPresets ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                rowPresets.forEach { minuteOfDay ->
-                                    val selected = settings.dailyBriefingMinuteOfDay == minuteOfDay
-                                    HaiyuCompactSegmentButton(
-                                        label = formatDailyBriefingTimeLabel(minuteOfDay),
-                                        selected = selected,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            if (!selected) {
-                                                onUpdateSettings { it.copy(dailyBriefingMinuteOfDay = minuteOfDay) }
-                                            }
-                                        }
-                                    )
-                                }
-                                repeat(3 - rowPresets.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (settings.dailyBriefingEnabled) {
-                            "选择后保存并重排下一次简报；关闭每日课程简报后不会发送。"
-                        } else {
-                            "选择后保存；开启每日课程简报后按所选时间发送。"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = onTestNotification,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("发一条测试提醒", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        FilledTonalButton(
-                            onClick = { showOemGuideDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1.25f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.BatterySaver, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("防杀后台保活指南", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-
-            // 4. Clean Sub-Workbench Directory (keeps main settings screen calm & under 2 swipes!)
-            item {
-                SettingsCard(title = "外观、备份与关于", icon = Icons.Rounded.Tune) {
-                    val hasBg = settings.scheduleBgFileName.isNotBlank()
-                    WorkbenchDirectoryRow(
-                        icon = Icons.Rounded.Palette,
-                        title = "主题装扮与课表壁纸",
-                        subtitle = "${settings.themePalette.label} · ${settings.darkMode.label} · ${if (hasBg) "已设自定义壁纸" else "默认背景"}",
-                        showBadge = false,
-                        onClick = { showAppearanceSheet = true }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    WorkbenchDirectoryRow(
-                        icon = Icons.Rounded.Widgets,
-                        title = "桌面小组件与数据备份",
-                        subtitle = "4 款桌面小组件 · .ics 日历 · 全量备份",
-                        showBadge = false,
-                        onClick = { showWidgetsBackupSheet = true }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    WorkbenchDirectoryRow(
-                        icon = Icons.Rounded.SystemUpdate,
-                        title = "应用更新、分享与开源合规",
-                        subtitle = if (availableUpdate != null) {
-                            "发现新版本 v${availableUpdate.versionName} · 点击升级"
-                        } else {
-                            "v${BuildConfig.VERSION_NAME} · 签名验真 · PolyForm 开源"
-                        },
-                        showBadge = availableUpdate != null,
-                        onClick = { showAboutUpdateSheet = true }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    WorkbenchDirectoryRow(
-                        icon = Icons.Rounded.BugReport,
-                        title = "问题反馈、诊断与建议",
-                        subtitle = if (AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER.isNotBlank()) {
-                            "QQ 交流群 ${AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER} · 闲聊、诊断与建议"
-                        } else {
-                            "一键复制脱敏模板 · 报异常自动预填环境"
-                        },
-                        showBadge = false,
-                        onClick = onOpenFeedback
-                    )
                 }
             }
         }
@@ -995,99 +644,6 @@ fun SettingsScreen(
                 onCopyDirectApkLink(directMirrorUrl)
             },
             onDismiss = { showShareAppDialog = false }
-        )
-    }
-}
-
-@Composable
-private fun SettingsCard(
-    title: String,
-    icon: ImageVector,
-    content: @Composable () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium)
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun WorkbenchDirectoryRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    showBadge: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.size(36.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (showBadge) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF0E9F6E))
-                    )
-                }
-            }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
         )
     }
 }
