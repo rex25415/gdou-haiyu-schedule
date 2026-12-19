@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -133,18 +134,22 @@ internal fun ScheduleLiveHeroHost(
 }
 
 /**
- * 首页今日/明日预告卡（薄荷青渐变，Material3 语义色，浅/暗自适应）。
+ * 首页今日/明日预告区（v5 Quiet Week 分级，薄荷青 Material3 语义色，浅/暗自适应）。
+ *
+ * 分级规则（见 [scheduleHeroPresentation]）：
+ * - **ACTIVE**（今天上课中 / 今日后续还有课）：唯一使用完整渐变大卡的形态；
+ * - **TOMORROW_FIRST**（今日无课/今日已结课，明天首节）：浅 primaryContainer 底的安静紧凑预告条，
+ *   第一行「状态徽章 + 课名」，第二行「冲突/错峰徽章 + 时间 · 地点」，不再用大渐变卡抢眼；
+ * - **IDLE**（今明都无课 / 开学前 / 结课后）：同一安静容器内的单行引导文案，不可点击。
+ *
+ * 大字号（fontScale ≥ 1.25）下三种形态都改用自适应两行结构：课名最多 2 行、时间与地点可换行，
+ * 彻底移除旧版 `widthIn(max = 118.dp)` + `softWrap = false` 造成的「10:1」硬裁；1.0× 仍保持紧凑。
  *
  * 与旧版实现相比的行为等价点：
  * - 数据来源、重叠组选择、点击回调（冲突 -> onConflictClick(day, courses)；单课 -> onCourseClick(course)）不变；
  * - 紧凑模式（短屏 / 设置开启）与折叠开关逻辑由调用方控制，这里只负责呈现与点击；
- * - 整卡点击与右上折叠按钮仍为嵌套点击，折叠按钮的命中区从 21dp 扩大到 36/40dp。
- *
- * 体验改进：
- * - 徽章只说「今日无课 / 今日已结课」，右侧时间统一写「明日 周X HH:mm」，不再把“明日”说两遍；
- * - 文本层级：状态胶囊 10.5sp / 课名 15.5sp Bold / 时间 13sp Bold / 地点 11.5sp，字距与行高更稳；
- * - 状态胶囊改用半透明深色底，白字/浅字对比更高；冲突徽章底色加深，白字对比 >= 4.5:1；
- * - 折叠按钮补齐 role=Button、contentDescription 与更大的点按区域；冲突徽章读作「N 门课时间冲突」。
+ * - 整卡读屏名称使用 [ScheduleHeroState.accessibilityLabel]（状态 / 课名 / 时间 / 地点 / 操作），
+ *   折叠按钮仍是独立可聚焦节点，不与整卡合并朗读。
  */
 @Composable
 private fun ScheduleNextClassHero(
@@ -155,9 +160,12 @@ private fun ScheduleNextClassHero(
     onCourseClick: (CourseItem) -> Unit,
     onConflictClick: (Int, List<CourseItem>) -> Unit
 ) {
-    val startBg = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
-    val endBg = if (isDark) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.tertiary
-    val fgColor = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+    val isLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
+    val presentation = scheduleHeroPresentation(
+        kind = state.kind,
+        isCompactHeight = isCompactHeight,
+        isLargeFont = isLargeFont
+    )
 
     val handleCardClick: () -> Unit = {
         if (state.clickable) {
@@ -169,52 +177,102 @@ private fun ScheduleNextClassHero(
         }
     }
     val clickModifier = if (state.clickable) {
-        Modifier.clickable(
-            role = Role.Button,
-            onClickLabel = if (state.isConflictClick) "查看时间冲突" else "查看课程详情",
-            onClick = handleCardClick
-        )
+        Modifier
+            .clickable(
+                role = Role.Button,
+                onClickLabel = if (state.isConflictClick) "查看时间冲突" else "查看课程详情",
+                onClick = handleCardClick
+            )
+            .semantics {
+                // P1-6：父节点显式给出完整可访问名称；子文本与折叠钮不再被重复合并朗读。
+                contentDescription = state.accessibilityLabel
+            }
     } else {
         Modifier
     }
 
+    if (!presentation.usesActiveGradient()) {
+        // 安静预告条：浅 primaryContainer 底，不用渐变，整体高度明显低于 ACTIVE 大卡。
+        val quietBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.78f else 0.62f)
+        val quietFg = MaterialTheme.colorScheme.onPrimaryContainer
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(quietBg)
+                .then(clickModifier)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            if (state.kind == ScheduleHeroKind.IDLE) {
+                QuietIdleRow(state = state, fgColor = quietFg, isLargeFont = isLargeFont)
+            } else if (presentation == ScheduleHeroPresentation.QUIET_STRIP_COMPACT) {
+                QuietTomorrowCompactRow(
+                    state = state,
+                    fgColor = quietFg,
+                    onToggleBannerCollapse = onToggleBannerCollapse
+                )
+            } else {
+                QuietTomorrowStrip(
+                    state = state,
+                    fgColor = quietFg,
+                    collapsed = isLargeFont && isCompactHeight,
+                    isLargeFont = isLargeFont,
+                    onToggleBannerCollapse = onToggleBannerCollapse
+                )
+            }
+        }
+        return
+    }
+
+    // ACTIVE：完整渐变卡（唯一使用渐变的大卡）。
+    val startBg = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
+    val endBg = if (isDark) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.tertiary
+    val fgColor = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+    val isAdaptiveLargeFont = presentation == ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = if (isCompactHeight) 2.dp else 3.dp)
-            .clip(RoundedCornerShape(if (isCompactHeight) 12.dp else 15.dp))
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(if (isCompactHeight && !isAdaptiveLargeFont) 12.dp else 15.dp))
             .background(Brush.horizontalGradient(listOf(startBg, endBg)))
             .then(clickModifier)
             .padding(
                 horizontal = 14.dp,
-                vertical = if (isCompactHeight) 3.dp else 8.dp
+                vertical = when {
+                    isAdaptiveLargeFont -> 9.dp
+                    isCompactHeight -> 3.dp
+                    else -> 7.dp
+                }
             )
     ) {
-        when (state.kind) {
-            ScheduleHeroKind.IDLE -> HeroIdleRow(state = state, fgColor = fgColor)
-            ScheduleHeroKind.ACTIVE, ScheduleHeroKind.TOMORROW_FIRST -> {
-                if (isCompactHeight) {
-                    HeroCompactRow(
-                        state = state,
-                        fgColor = fgColor,
-                        onToggleBannerCollapse = onToggleBannerCollapse
-                    )
-                } else {
-                    HeroExpandedRow(
-                        state = state,
-                        fgColor = fgColor,
-                        onToggleBannerCollapse = onToggleBannerCollapse
-                    )
-                }
-            }
+        when (presentation) {
+            ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT -> HeroCompactRow(
+                state = state,
+                fgColor = fgColor,
+                onToggleBannerCollapse = onToggleBannerCollapse
+            )
+            ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE -> HeroAdaptiveColumn(
+                state = state,
+                fgColor = fgColor,
+                collapsed = isCompactHeight,
+                onToggleBannerCollapse = onToggleBannerCollapse
+            )
+            else -> HeroExpandedRow(
+                state = state,
+                fgColor = fgColor,
+                onToggleBannerCollapse = onToggleBannerCollapse
+            )
         }
     }
 }
 
+/** IDLE：今明都无课 / 开学前 / 结课后 —— 安静单行动态文案，可换行但不占大卡。 */
 @Composable
-private fun HeroIdleRow(
+private fun QuietIdleRow(
     state: ScheduleHeroState,
-    fgColor: Color
+    fgColor: Color,
+    isLargeFont: Boolean
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -223,22 +281,166 @@ private fun HeroIdleRow(
         Icon(
             imageVector = Icons.Rounded.Schedule,
             contentDescription = null,
-            tint = fgColor,
-            modifier = Modifier.size(16.dp)
+            tint = fgColor.copy(alpha = 0.82f),
+            modifier = Modifier.size(15.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(7.dp))
         Text(
             text = state.title,
             color = fgColor,
             fontSize = 12.5.sp,
-            lineHeight = 17.sp,
+            lineHeight = if (isLargeFont) 19.sp else 17.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 2,
+            maxLines = if (isLargeFont) 3 else 2,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * TOMORROW_FIRST 安静预告条（默认 / 大字号）：
+ * 第一行「状态徽章 + 课名（1–2 行）」；第二行「冲突/错峰徽章 + 时间 · 地点（大字可换行）」；
+ * 折叠钮在右侧独立节点。1.0× 两行约 45dp，比旧渐变大卡矮约 16dp 且不再抢眼。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuietTomorrowStrip(
+    state: ScheduleHeroState,
+    fgColor: Color,
+    collapsed: Boolean,
+    isLargeFont: Boolean,
+    onToggleBannerCollapse: (() -> Unit)?
+) {
+    val titleSize = if (isLargeFont) 15.sp else 14.sp
+    val titleLineHeight = if (isLargeFont) 21.sp else 18.sp
+    val metaSize = if (isLargeFont) 12.5.sp else 11.5.sp
+    val metaLineHeight = if (isLargeFont) 18.sp else 14.5.sp
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QuietStatusPill(text = state.badge, fgColor = fgColor)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = state.title,
+                    color = fgColor,
+                    fontSize = titleSize,
+                    lineHeight = titleLineHeight,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = if (collapsed) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
+            Spacer(modifier = Modifier.height(1.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (state.isConflictClick) {
+                    HeroConflictPill(count = state.conflictCount)
+                }
+                if (state.isStaggered) {
+                    HeroStaggeredPill()
+                }
+                Text(
+                    text = "${state.timeText} · ${state.locationText}",
+                    color = fgColor.copy(alpha = 0.9f),
+                    fontSize = metaSize,
+                    lineHeight = metaLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = if (isLargeFont) 2 else 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (onToggleBannerCollapse != null) {
+            Spacer(modifier = Modifier.width(4.dp))
+            HeroCollapseButton(
+                collapsed = collapsed,
+                fgColor = fgColor,
+                onClick = onToggleBannerCollapse
+            )
+        }
+    }
+}
+
+/**
+ * 用户显式收起（compactScheduleBanner）或短屏时的安静极简条：
+ * 单行「徽章 + 课名（1 行）+ 时间 + 折叠钮」；只在 1.0× 普通字号走这个分支，大字号始终用自适应两行。
+ */
+@Composable
+private fun QuietTomorrowCompactRow(
+    state: ScheduleHeroState,
+    fgColor: Color,
+    onToggleBannerCollapse: (() -> Unit)?
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        QuietStatusPill(text = state.badge, fgColor = fgColor)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = state.title,
+            color = fgColor,
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = state.timeText,
+            color = fgColor.copy(alpha = 0.92f),
+            fontSize = 11.5.sp,
+            lineHeight = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (onToggleBannerCollapse != null) {
+            Spacer(modifier = Modifier.width(2.dp))
+            HeroCollapseButton(
+                collapsed = true,
+                fgColor = fgColor,
+                onClick = onToggleBannerCollapse
+            )
+        }
+    }
+}
+
+/** 安静预告条的状态徽章（浅主色底 + 高对比 onPrimaryContainer 字）。 */
+@Composable
+private fun QuietStatusPill(
+    text: String,
+    fgColor: Color
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(999.dp)
+    ) {
+        Text(
+            text = text,
+            color = fgColor,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .clearAndSetSemantics { }
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/** ACTIVE 紧凑行（1.0× + 短屏/手动收起）：单行「徽章 课名 时间 折叠钮」。 */
 @Composable
 private fun HeroCompactRow(
     state: ScheduleHeroState,
@@ -269,7 +471,7 @@ private fun HeroCompactRow(
             lineHeight = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            softWrap = false
+            overflow = TextOverflow.Ellipsis
         )
         if (onToggleBannerCollapse != null) {
             Spacer(modifier = Modifier.width(4.dp))
@@ -282,6 +484,86 @@ private fun HeroCompactRow(
     }
 }
 
+/**
+ * ACTIVE 大字号自适应两行结构：
+ * - 第一行：状态/冲突/错峰徽章（可自动换行）+ 课名（展开最多 2 行、收起 1 行）+ 折叠钮；
+ * - 第二行：时间与地点各自作为 FlowRow 项，可自动换行；不再有 `widthIn(max = 118.dp)` 与无 overflow 的硬裁。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HeroAdaptiveColumn(
+    state: ScheduleHeroState,
+    fgColor: Color,
+    collapsed: Boolean,
+    onToggleBannerCollapse: (() -> Unit)?
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    HeroStatusPill(text = state.badge, fgColor = fgColor)
+                    if (state.isConflictClick) {
+                        HeroConflictPill(count = state.conflictCount)
+                    }
+                    if (state.isStaggered) {
+                        HeroStaggeredPill()
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = state.title,
+                    color = fgColor,
+                    fontSize = 15.5.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = if (collapsed) 1 else 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (onToggleBannerCollapse != null) {
+                Spacer(modifier = Modifier.width(4.dp))
+                HeroCollapseButton(
+                    collapsed = collapsed,
+                    fgColor = fgColor,
+                    onClick = onToggleBannerCollapse
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = state.timeText,
+                color = fgColor,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = state.locationText,
+                color = fgColor.copy(alpha = 0.94f),
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** ACTIVE 展开行（1.0×，非紧凑高度）：左侧徽章与课名，右侧时间/地点，与旧版视觉保持一致。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroExpandedRow(
@@ -300,42 +582,10 @@ private fun HeroExpandedRow(
             ) {
                 HeroStatusPill(text = state.badge, fgColor = fgColor)
                 if (state.isConflictClick) {
-                    Surface(
-                        color = Color(0xFFC23A12),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text(
-                            text = "时间冲突×${state.conflictCount}",
-                            color = Color.White,
-                            fontSize = 9.5.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .clearAndSetSemantics {
-                                    contentDescription = "${state.conflictCount} 门课时间冲突"
-                                }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    HeroConflictPill(count = state.conflictCount)
                 }
                 if (state.isStaggered) {
-                    Surface(
-                        color = Color(0xFFFFD580),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text(
-                            text = "错峰",
-                            color = Color(0xFF4A2500),
-                            fontSize = 9.5.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    HeroStaggeredPill()
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -401,14 +651,63 @@ private fun HeroStatusPill(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            modifier = Modifier
+                .clearAndSetSemantics { }
+                .padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
 
 /**
- * 预告卡收起/展开按钮：视觉圆 24dp，命中区域 36dp（紧凑条）/ 40dp（展开卡），
- * 解决旧版 21dp 小圆点“想收起却点开课程详情”的误触问题。
+ * 冲突角标（视觉）：「时间冲突×N」。读屏不直接朗读机器记号：
+ * 整卡父节点已用 [ScheduleHeroState.accessibilityLabel] 播报「N 门课时间冲突」，这里清空子语义避免重复。
+ */
+@Composable
+private fun HeroConflictPill(count: Int) {
+    Surface(
+        color = Color(0xFFC23A12),
+        shape = RoundedCornerShape(999.dp)
+    ) {
+        Text(
+            text = "时间冲突×$count",
+            color = Color.White,
+            fontSize = 9.5.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .clearAndSetSemantics { }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/** 错峰角标（视觉）；含义已并入整卡读屏名称（「错峰 HH:mm 上课」），子节点不再重复朗读。 */
+@Composable
+private fun HeroStaggeredPill() {
+    Surface(
+        color = Color(0xFFFFD580),
+        shape = RoundedCornerShape(999.dp)
+    ) {
+        Text(
+            text = "错峰",
+            color = Color(0xFF4A2500),
+            fontSize = 9.5.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .clearAndSetSemantics { }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/**
+ * 预告卡收起/展开按钮：视觉圆 24dp，命中区域由 Compose 可点最小触控扩展到 48dp（短屏/手动收起 36dp 外盒）。
+ * 保持独立语义节点（不并入整卡读屏名称），解决旧版 21dp 小圆点“想收起却点开课程详情”的误触问题。
  */
 @Composable
 private fun HeroCollapseButton(

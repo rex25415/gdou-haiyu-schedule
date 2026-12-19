@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -98,6 +99,9 @@ fun ScheduleScreen(
     onOpenCampusServices: () -> Unit = {}
 ) {
     val settings = snapshot.settings
+    // v5 Quiet Week：大字号（≥1.25×）默认进入日视图；仅作为初始值，之后完全交给用户手动切换（不静默重置）。
+    val currentFontScale = LocalDensity.current.fontScale
+    val isLargeFont = isLargeFontScale(currentFontScale)
     // 「调课动态」角标：最近一次有变化的同步共发现多少项变更
     val latestSyncEvent = remember(snapshot.syncEvents) { snapshot.syncEvents.maxByOrNull { it.epochMs } }
     val latestSyncChangeCount = latestSyncEvent?.changes?.size ?: 0
@@ -185,7 +189,7 @@ fun ScheduleScreen(
     }
 
     val scope = rememberCoroutineScope()
-    var isDayViewMode by rememberSaveable { mutableStateOf(false) }
+    var isDayViewMode by rememberSaveable { mutableStateOf(defaultDayViewForFontScale(currentFontScale)) }
     var selectedWeekState by rememberSaveable(totalWeeks) {
         mutableIntStateOf(actualCurrentWeek.coerceIn(1, totalWeeks))
     }
@@ -234,6 +238,14 @@ fun ScheduleScreen(
             }
         }
     }
+    // 引导条退场：用户第一次左右滑到/跳到别的周后不再常驻首屏（只改状态，不重复写设置）。
+    LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned) {
+        if (!isDayViewMode && pagerRestoreAligned && !settings.dismissedScheduleTips &&
+            pagerState.currentPage != (actualCurrentWeek - 1).coerceIn(0, totalWeeks - 1)
+        ) {
+            onDismissScheduleTips()
+        }
+    }
 
     // 真实当前周发生变化（跨周/改学期）时才自动跟随；切 Tab 后恢复查看中的周次不被覆盖。
     LaunchedEffect(actualCurrentWeek) {
@@ -275,6 +287,12 @@ fun ScheduleScreen(
     var showSyncChangeCenter by remember { mutableStateOf(false) }
     var showTimetableArchive by remember { mutableStateOf(false) }
     var showAgenda by remember { mutableStateOf(false) }
+
+    // 引导条退场：首次打开百宝箱（原引导条 CTA 或 header 工具键）即视为用户已发现入口，持久关闭引导条。
+    val openToolsAndRetireTips: () -> Unit = {
+        if (!settings.dismissedScheduleTips) onDismissScheduleTips()
+        showToolsMenu = true
+    }
 
     val weekPracticeCourses = remember(snapshot.practiceCourses, selectedWeek) {
         snapshot.practiceCourses.filter { it.weeks.isEmpty() || selectedWeek in it.weeks }
@@ -328,15 +346,13 @@ fun ScheduleScreen(
             academicYearLabel = settings.academicYearLabel,
             campusLabel = settings.campus.label.removeSuffix("校区"),
             isRefreshingSchedule = isRefreshingSchedule,
-            showNonCurrentWeekCourses = settings.showNonCurrentWeekCourses,
             isDayViewMode = isDayViewMode,
             onOpenWeekPicker = { showWeekPicker = true },
             onOpenBellSchedule = { showBellRefDialog = true },
             onJumpToCurrentWeek = { jumpToWeek(actualCurrentWeek) },
             onQuickRefresh = onQuickRefreshSchedule,
-            onToggleShowNonCurrentWeek = onToggleShowNonCurrentWeek,
             onToggleDayView = { isDayViewMode = !isDayViewMode },
-            onOpenTools = { showToolsMenu = true }
+            onOpenTools = openToolsAndRetireTips
         )
 
         // Empty State Onboarding OR Active Schedule Views
@@ -358,6 +374,10 @@ fun ScheduleScreen(
                 cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
                 settings.gridRowDensity == GridRowDensity.COMPACT
             val isCompactBannerActive = isViewportShort || settings.compactScheduleBanner
+            // 大字号下用户手动切回周视图时：给出紧凑可见的「切到日视图」入口（不静默重置选择）。
+            if (isLargeFont && !isDayViewMode) {
+                LargeFontWeekViewHint(onSwitchToDayView = { isDayViewMode = true })
+            }
             if (!isDayViewMode) {
                 ScheduleLiveHeroHost(
                     courses = snapshot.courses,
@@ -384,16 +404,26 @@ fun ScheduleScreen(
             }
 
             // Subtle, dismissible 1-line discovery tip strip (moved to ScheduleTopHeader.kt)
-            if (!settings.dismissedScheduleTips && !isCompactBannerActive && !isDayViewMode) {
+            // 旧数据迁移后 dismissed=true 直接退场；新装首屏可见，首次滑周 / 开百宝箱后自动退场。
+            if (shouldShowScheduleTips(
+                    dismissedScheduleTips = settings.dismissedScheduleTips,
+                    isCompactBannerActive = isCompactBannerActive,
+                    isDayViewMode = isDayViewMode,
+                    isLargeFont = isLargeFont
+                )
+            ) {
                 ScheduleTipsStrip(
-                    onOpenTools = { showToolsMenu = true },
+                    onOpenTools = openToolsAndRetireTips,
                     onDismiss = onDismissScheduleTips
                 )
             }
 
-            // 状态入口：FlowRow 自动换行；整周实践用完整短标签，不再截字或被横滑隐藏（ScheduleStatusChips.kt）
-            if (selectedWeekExams.isNotEmpty() || urgentTasks.isNotEmpty() || weekConflictClusters.isNotEmpty() ||
-                weekPracticeCourses.isNotEmpty() || latestSyncChangeCount > 0
+            // 网格上方工具行：状态胶囊（冲突/考试/临期 DDL 优先）+ 行尾「仅本周 / 含其他周」范围胶囊。
+            // 周视图始终显示（至少含范围胶囊）；日视图只展示状态入口，不显示不适用的范围胶囊。
+            val hasAnyStatusChip = selectedWeekExams.isNotEmpty() || urgentTasks.isNotEmpty() ||
+                weekConflictClusters.isNotEmpty() || weekPracticeCourses.isNotEmpty() ||
+                latestSyncChangeCount > 0
+            if (shouldShowStatusChipRow(isDayViewMode = isDayViewMode, hasAnyStatus = hasAnyStatusChip)
             ) {
                 ScheduleStatusChipRow(
                     latestSyncChangeCount = latestSyncChangeCount,
@@ -402,6 +432,9 @@ fun ScheduleScreen(
                     conflictClusterCount = weekConflictClusters.size,
                     urgentTasks = urgentTasks,
                     isDark = isDark,
+                    showScopeChip = shouldShowScopeChip(isDayViewMode),
+                    showNonCurrentWeekCourses = settings.showNonCurrentWeekCourses,
+                    onToggleShowNonCurrentWeek = onToggleShowNonCurrentWeek,
                     onOpenSyncChanges = { showSyncChangeCenter = true },
                     onOpenPracticeCourses = { showPracticeCoursesDialog = true },
                     onOpenExams = {

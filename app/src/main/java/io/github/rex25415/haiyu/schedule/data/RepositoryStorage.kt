@@ -13,8 +13,14 @@ import java.time.format.DateTimeFormatter
 /** 持久化日志 tag：拆分前后保持一致，外部排查工具按此过滤。 */
 internal const val PERSIST_TAG = "HaiyuRepository"
 
-/** 当前本地快照的结构/迁移版本；低于此值会在读取或恢复备份时执行一次性迁移。 */
-internal const val SNAPSHOT_SETTINGS_VERSION = 3
+/**
+ * 当前本地快照的结构/迁移版本；低于此值会在读取或恢复备份时执行一次性迁移。
+ *
+ * - 3：v3.9 及以前（含旧的调课作用域 / 成绩备忘迁移、其他周预览默认开启、引导条默认常驻）；
+ * - 4：v5 Quiet Week。旧数据一次性迁移为 `showNonCurrentWeekCourses = false`（默认只看本周）与
+ *   `dismissedScheduleTips = true`（旧引导条退场）；用户之后的选择（含重新打开「含其他周」）不再被覆盖。
+ */
+internal const val SNAPSHOT_SETTINGS_VERSION = 4
 
 /** 顶层数据结构版本（与 settingsVersion 分开）；旧快照缺省为 0，当前为 1。 */
 internal const val SNAPSHOT_SCHEMA_VERSION = 1
@@ -231,18 +237,28 @@ internal fun createFreshSnapshot(today: LocalDate = LocalDate.now()): AppDataSna
 }
 
 /**
- * 本地快照迁移（幂等）：
- * A. settingsVersion < 3 时的旧数据迁移：
+ * 本地快照迁移（幂等，按 settingsVersion 分段、每段只对未到该版本的数据执行一次）：
+ * A. settingsVersion < 3 时的旧数据迁移（只有真正低于 3 才执行；v3→v4 不会重跑这些旧逻辑）：
  *   1. 旧版用户手写成绩备忘：把旧的 breakdown 快照进 legacyBreakdown，明显非教务格式的旧值直接回填 userMemo；
  *   2. 旧 CourseWeekMove 没有学期作用域：按快照当时的 settings（lastSyncYearCode/lastSyncSemesterCode/semesterStartDate）补齐，
  *      这样升级后第一次切到别的学期同步，旧调课不会被误套到新学期，也不会丢；
  *   3. 清理悬空的 rescheduleMoveId（如旧分享码导入后没有对应 move 的副本），降级为普通手工课；
  *   4. 保留 v2.3.0 的 showWeekend 迁移。
- * B. 顶层 schemaVersion < SNAPSHOT_SCHEMA_VERSION 时只补 schemaVersion（不改 settingsVersion=3 的数据内容），
+ * B. settingsVersion < 4 时的 Quiet Week 一次性迁移（旧版本默认 = 另一套行为，只对未到 v4 的旧数据生效）：
+ *    旧版本默认 `showNonCurrentWeekCourses = true`（首屏铺满其他周虚线预览、反客为主），
+ *    且 `dismissedScheduleTips = false`（引导条只能手动 × 才退场）。v4 起新装默认只看本周、
+ *    引导条首次交互后自动退场；为了让**旧数据**也立即进入 Quiet Week 又不删除「含其他周」功能：
+ *      - `showNonCurrentWeekCourses = false`（等价于旧默认开启 → 迁移为新的默认只看本周；用户之后可随时在首页范围胶囊/设置里重新打开）；
+ *      - `dismissedScheduleTips = true`（旧引导条直接退场；原本已手动关闭的仍保持 true）；
+ *      - `settingsVersion = 4`。
+ *    已经是 v4 的快照（含用户重新打开的 `showNonCurrentWeekCourses = true`、用户未关闭的引导条）原样保留，
+ *    因此再次读取/恢复不会覆盖用户在新版本里做出的选择。
+ * C. 顶层 schemaVersion < SNAPSHOT_SCHEMA_VERSION 时只补 schemaVersion（不改设置内容），
  *    新增设置字段（应用锁/防截屏/锁屏隐私/简报时间/已读公告键）都有默认值，旧 JSON 解码时自动补齐。
  */
 internal fun migrateAppSnapshot(snapshot: AppDataSnapshot): AppDataSnapshot {
-    val settingsNeedsMigration = snapshot.settings.settingsVersion < SNAPSHOT_SETTINGS_VERSION
+    val legacySettingsVersion = snapshot.settings.settingsVersion
+    val settingsNeedsMigration = legacySettingsVersion < SNAPSHOT_SETTINGS_VERSION
     val schemaNeedsMigration = snapshot.schemaVersion < SNAPSHOT_SCHEMA_VERSION
     if (!settingsNeedsMigration && !schemaNeedsMigration) return snapshot
     val legacySettings = snapshot.settings
@@ -250,29 +266,45 @@ internal fun migrateAppSnapshot(snapshot: AppDataSnapshot): AppDataSnapshot {
         // 只需补顶层 schemaVersion：其余数据/设置原样保留（幂等）
         return snapshot.copy(schemaVersion = SNAPSHOT_SCHEMA_VERSION)
     }
-    val legacyScope = legacySettings.termScope()
-    val scopedMoves = legacySettings.courseWeekMoves.map { move ->
-        if (move.hasTermScope()) move
-        else move.copy(
-            scopeYearCode = legacyScope.yearCode,
-            scopeSemesterCode = legacyScope.semesterCode,
-            scopeSemesterStartDate = legacyScope.startDate
+    var migrated = snapshot
+    if (legacySettingsVersion < 3) {
+        // A. v1/v2 旧数据：只对真正低于 3 的快照执行；已是 v3 的数据不会再进入此分支。
+        val legacyScope = legacySettings.termScope()
+        val scopedMoves = legacySettings.courseWeekMoves.map { move ->
+            if (move.hasTermScope()) move
+            else move.copy(
+                scopeYearCode = legacyScope.yearCode,
+                scopeSemesterCode = legacyScope.semesterCode,
+                scopeSemesterStartDate = legacyScope.startDate
+            )
+        }
+        val moveIds = scopedMoves.map { it.id }.toSet()
+        val sanitizedCourses = snapshot.courses.map { course ->
+            if (course.rescheduleMoveId.isNotBlank() && course.rescheduleMoveId !in moveIds) {
+                course.copy(rescheduleMoveId = "")
+            } else course
+        }
+        migrated = snapshot.copy(
+            courses = sanitizedCourses,
+            grades = migrateLegacyGradeMemos(snapshot.grades),
+            settings = legacySettings.copy(
+                showWeekend = if (legacySettingsVersion < 2) true else legacySettings.showWeekend,
+                courseWeekMoves = scopedMoves
+            )
         )
     }
-    val moveIds = scopedMoves.map { it.id }.toSet()
-    val sanitizedCourses = snapshot.courses.map { course ->
-        if (course.rescheduleMoveId.isNotBlank() && course.rescheduleMoveId !in moveIds) {
-            course.copy(rescheduleMoveId = "")
-        } else course
+    // B. v3→v4 Quiet Week：只对未到 v4 的旧数据套用新的“默认只看本周 + 旧引导条退场”，一次性生效。
+    val beforeQuietWeek = migrated.settings
+    val quietWeekSettings = if (legacySettingsVersion < 4) {
+        beforeQuietWeek.copy(
+            showNonCurrentWeekCourses = false,
+            dismissedScheduleTips = true
+        )
+    } else {
+        beforeQuietWeek
     }
-    return snapshot.copy(
-        courses = sanitizedCourses,
-        grades = migrateLegacyGradeMemos(snapshot.grades),
-        settings = legacySettings.copy(
-            showWeekend = if (legacySettings.settingsVersion < 2) true else legacySettings.showWeekend,
-            settingsVersion = SNAPSHOT_SETTINGS_VERSION,
-            courseWeekMoves = scopedMoves
-        ),
+    return migrated.copy(
+        settings = quietWeekSettings.copy(settingsVersion = SNAPSHOT_SETTINGS_VERSION),
         schemaVersion = SNAPSHOT_SCHEMA_VERSION
     )
 }

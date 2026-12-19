@@ -199,7 +199,7 @@ class GradeSyncMergeTest {
 
         val migrated = migrateAppSnapshot(snapshot)
 
-        assertEquals(3, migrated.settings.settingsVersion)
+        assertEquals(4, migrated.settings.settingsVersion)
         val scoped = migrated.settings.courseWeekMoves.single()
         assertEquals("2025-2026", scoped.scopeYearCode)
         assertEquals("1", scoped.scopeSemesterCode)
@@ -216,6 +216,6 @@ class GradeSyncMergeTest {
             AppDataSnapshot(settings = AppSettings(settingsVersion = 1, showWeekend = false))
         )
         assertTrue(v1.settings.showWeekend)
-        assertEquals(3, v1.settings.settingsVersion)
+        assertEquals(4, v1.settings.settingsVersion)
     }
 }
