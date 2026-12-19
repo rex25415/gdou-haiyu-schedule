@@ -150,7 +150,9 @@ private data class PendingEncryptedImport(
 @Composable
 fun HaiyuApp(
     onRequestNotificationPermission: ((Boolean) -> Unit) -> Unit,
-    onSystemBarThemeChanged: (Boolean) -> Unit = {}
+    onSystemBarThemeChanged: (Boolean) -> Unit = {},
+    shortcutRequest: AppShortcut? = null,
+    onShortcutConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -760,6 +762,29 @@ fun HaiyuApp(
         }
         activeSyncJob = job
         job.start()
+    }
+
+    // 桌面长按快捷方式：只做导航 / 触发一次现有入口，不新增任何直接数据写入或网络逻辑。
+    // 放到 HaiyuTheme 之前，确保主题/Content 重建不会重复消费；消费后立即通知 Activity 清空。
+    LaunchedEffect(shortcutRequest) {
+        when (shortcutRequest) {
+            AppShortcut.ADD_DDL -> {
+                academicRequestedSubTab = 0
+                academicSubTabNonce++
+                currentTab = 2
+            }
+            AppShortcut.EMPTY_CLASSROOM -> {
+                syncRequestedMode = 1
+                syncModeNonce++
+                currentTab = 1
+            }
+            AppShortcut.REFRESH_SCHEDULE -> {
+                currentTab = 0
+                triggerQuickRefreshSchedule()
+            }
+            null -> Unit
+        }
+        if (shortcutRequest != null) onShortcutConsumed()
     }
 
     HaiyuTheme(
