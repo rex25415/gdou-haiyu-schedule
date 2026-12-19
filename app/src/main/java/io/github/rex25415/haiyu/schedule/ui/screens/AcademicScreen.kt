@@ -23,12 +23,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AssignmentTurnedIn
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -555,48 +553,34 @@ private fun TasksContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // 只留品牌潮汐线作唯一符号（去掉薄荷圆底剪贴板图标），放大并略提 alpha 让它成为空态主角。
                 HaiyuTideMark(
-                    modifier = Modifier.width(76.dp).height(26.dp),
+                    modifier = Modifier.width(112.dp).height(38.dp),
                     color = MaterialTheme.colorScheme.primary,
-                    alpha = 0.6f,
-                    strokeWidth = 1.3.dp
+                    alpha = 0.78f,
+                    strokeWidth = 1.5.dp
                 )
-                Spacer(modifier = Modifier.height(16.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.AssignmentTurnedIn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 Text(
                     text = "暂无待办作业与实验 DDL",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "随时记下实验报告、课后作业或 PPT 汇报截止时间，也可以直接在课表点任意课程一键添加；临近截止前会在课表顶部贴心提醒你。",
+                    text = "实验报告、课后作业或 PPT 汇报，随手记下截止时间；课表点课程也能一键添加，临近截止会在顶部提醒。",
                     style = MaterialTheme.typography.bodySmall,
                     lineHeight = 19.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 340.dp)
+                    modifier = Modifier.widthIn(max = 352.dp)
                 )
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(22.dp))
                 Button(
                     onClick = onAddClick,
                     shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
