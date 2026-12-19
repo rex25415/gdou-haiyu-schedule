@@ -85,6 +85,13 @@ private const val STACK_BUTTONS_FONT_SCALE_THRESHOLD = 1.1f
 internal val SETTINGS_DIRECTORY_CARD_SHAPE = RoundedCornerShape(HaiyuEditorial.CardRadius)
 
 /**
+ * 目录行摘要的排版层微调（不改 [settingsCategorySummary] 的纯函数输出 / 测试期望）：
+ * 把分隔符 " · " 的前一词与圆点用 NBSP 粘住，换行只发生在点后的普通空格，避免 1.3× 下
+ * 第二行以悬空的「· 默认背景」开头。
+ */
+private fun settingsSummaryForDisplay(summary: String): String = summary.replace(" · ", "\u00A0· ")
+
+/**
  * 一屏目录的单个分组行：Coastal Editorial contents 行的排版——左侧 serif 大号序号 01–05
  * （primary，收起时压低透明度）、serif 标题 + sans Meta 摘要、右侧细线圆环 chevron。
  * 整行 56dp 以上可点，Role.Button。
@@ -145,7 +152,7 @@ internal fun SettingsCategoryDirectoryRow(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = summary,
+                text = settingsSummaryForDisplay(summary),
                 style = HaiyuEditorial.Meta,
                 color = colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -261,7 +268,7 @@ internal fun ScheduleDisplayCategoryBody(
         Spacer(modifier = Modifier.height(2.dp))
         SettingSwitchRow(
             title = "显示非本周课程",
-            subtitle = "空闲时段以安静虚线卡片预览其他周次排课（仅显示课名）",
+            subtitle = "其他周的课程以虚线条目预览，仅显示课名",
             checked = settings.showNonCurrentWeekCourses,
             onCheckedChange = { v -> onUpdateSettings { it.copy(showNonCurrentWeekCourses = v) } }
         )
