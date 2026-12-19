@@ -2,7 +2,7 @@ package io.github.rex25415.haiyu.schedule.ui.components
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,12 +11,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
@@ -48,8 +49,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -62,18 +61,27 @@ import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.data.CsvExporter
 import io.github.rex25415.haiyu.schedule.data.NoticeSeen
 
+private val ToolboxCardShape = RoundedCornerShape(14.dp)
+private val ToolboxIconShape = RoundedCornerShape(10.dp)
+private val ToolboxIconSize = 40.dp
+
+/**
+ * Quiet Mint toolbox card spec. Color is intentionally not part of the spec:
+ * every card shares one neutral surface, and mint is reserved for signals
+ * (icon tiles and real count badges) instead of decorative per-index tints.
+ */
 private data class ToolboxTileSpec(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
-    val containerColor: Color,
-    val iconTint: Color,
+    val badge: String? = null,
     val onClick: () -> Unit
 )
 
 /**
- * Visual 2x4 grid toolbox bottom sheet replacing the crowded text overflow menu
- * on the schedule screen, keeping daily campus utilities 1 tap away.
+ * Schedule toolbox bottom sheet: the agenda entry leads, status-aware tool
+ * entries follow, and campus queries / timetable care / exports use one quiet
+ * neutral card grammar.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,82 +127,78 @@ fun ScheduleToolboxBottomSheet(
             ).show()
         }
     }
-    val primaryBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-    val primaryTint = MaterialTheme.colorScheme.primary
-    val secondaryBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
-    val secondaryTint = MaterialTheme.colorScheme.secondary
-    val tertiaryBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
-    val tertiaryTint = MaterialTheme.colorScheme.tertiary
 
-    val row1 = listOf(
+    val queryRow = listOf(
         ToolboxTileSpec(
             title = "查空教室",
             subtitle = "实时找自习室",
             icon = Icons.Rounded.MeetingRoom,
-            containerColor = primaryBg,
-            iconTint = primaryTint,
             onClick = { onDismiss(); onOpenEmptyClassroom() }
         ),
         ToolboxTileSpec(
             title = "课程检索",
             subtitle = "搜课跳周学分",
             icon = Icons.Rounded.Search,
-            containerColor = tertiaryBg,
-            iconTint = tertiaryTint,
             onClick = { onDismiss(); onOpenCourseSearch() }
         ),
         ToolboxTileSpec(
             title = "空课对比",
             subtitle = "约自习/搭子",
             icon = Icons.Rounded.Group,
-            containerColor = secondaryBg,
-            iconTint = secondaryTint,
             onClick = { onDismiss(); onOpenFreeSlotMatcher() }
         ),
         ToolboxTileSpec(
             title = "校区作息",
             subtitle = "三校区错峰表",
             icon = Icons.Rounded.Schedule,
-            containerColor = primaryBg,
-            iconTint = primaryTint,
             onClick = { onDismiss(); onOpenBellSchedule() }
         )
     )
 
-    val row2 = listOf(
-        ToolboxTileSpec(
-            title = "手动加课",
-            subtitle = "补录/辅修排课",
-            icon = Icons.Rounded.Add,
-            containerColor = secondaryBg,
-            iconTint = secondaryTint,
-            onClick = { onDismiss(); onOpenAddCourse() }
-        ),
-        ToolboxTileSpec(
-            title = "导出长图",
-            subtitle = "含期末考场图",
-            icon = Icons.Rounded.Image,
-            containerColor = tertiaryBg,
-            iconTint = tertiaryTint,
-            onClick = { onDismiss(); onExportWeekImage() }
-        ),
-        ToolboxTileSpec(
-            title = "假期调休",
-            subtitle = "节假日搬整天",
-            icon = Icons.Rounded.SwapHoriz,
-            containerColor = primaryBg,
-            iconTint = primaryTint,
-            onClick = { onDismiss(); onOpenHolidayShift() }
-        ),
-        ToolboxTileSpec(
-            title = "同班分享",
-            subtitle = "分享码互导入",
-            icon = Icons.Rounded.Share,
-            containerColor = secondaryBg,
-            iconTint = secondaryTint,
-            onClick = { onDismiss(); onOpenShareCode() }
+    // 实践课入口由底部独立按钮并入本分区，沿用原回调与数量；仅存在实践课时展示。
+    val organizeRow = buildList {
+        add(
+            ToolboxTileSpec(
+                title = "手动加课",
+                subtitle = "补录辅修排课",
+                icon = Icons.Rounded.Add,
+                onClick = { onDismiss(); onOpenAddCourse() }
+            )
         )
-    )
+        add(
+            ToolboxTileSpec(
+                title = "假期调休",
+                subtitle = "节假日搬整天",
+                icon = Icons.Rounded.SwapHoriz,
+                onClick = { onDismiss(); onOpenHolidayShift() }
+            )
+        )
+        add(
+            ToolboxTileSpec(
+                title = "同班分享",
+                subtitle = "分享码互导入",
+                icon = Icons.Rounded.Share,
+                onClick = { onDismiss(); onOpenShareCode() }
+            )
+        )
+        if (practiceCount > 0) {
+            add(
+                ToolboxTileSpec(
+                    title = "实践课",
+                    subtitle = "整周集中安排",
+                    icon = Icons.Rounded.School,
+                    badge = "$practiceCount 门",
+                    onClick = { onDismiss(); onOpenPracticeCourses() }
+                )
+            )
+        }
+    }
+
+    val noticeTrailing: (@Composable () -> Unit)? = if (unseenNoticeCount > 0) {
+        { ToolboxNoticeBadge(unseenNoticeCount) }
+    } else {
+        null
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -209,398 +213,268 @@ fun ScheduleToolboxBottomSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            ToolboxHeader(selectedWeek = selectedWeek, campusLabel = campusLabel)
+
+            // 「今日与本周议程」主入口：中性白卡 + 薄荷描边/图标方略作强调
+            ToolboxEntryCard(
+                title = "今日与本周议程",
+                subtitle = "课程 · 考试 · DDL 按时间排好",
+                icon = Icons.AutoMirrored.Rounded.EventNote,
+                emphasized = true,
+                onClick = { onDismiss(); onOpenAgenda() }
+            )
+
+            // 「调课动态」：仅当最近一次同步确实记录了变更时才带数量徽标
+            ToolboxEntryCard(
+                title = "调课动态",
+                subtitle = if (recentChangeCount > 0) {
+                    "查看调课、换教室与考试变更明细"
+                } else {
+                    "同步后自动记录调课、换教室与考试安排变化"
+                },
+                icon = Icons.Rounded.Campaign,
+                badge = recentChangeCount.takeIf { it > 0 }?.let { "$it 项" },
+                onClick = { onDismiss(); onOpenSyncChangeCenter() }
+            )
+
+            // 「历史学期课表」：无档案时说明留存时机，有档案时直接报数量
+            ToolboxEntryCard(
+                title = "历史学期课表",
+                subtitle = if (archivedTimetableCount > 0) {
+                    "已留存 $archivedTimetableCount 个学期"
+                } else {
+                    "暂无历史学期 · 切换学期时自动留存"
+                },
+                icon = Icons.Rounded.History,
+                badge = archivedTimetableCount.takeIf { it > 0 }?.let { "$it 个" },
+                onClick = { onDismiss(); onOpenTimetableArchive() }
+            )
+
+            Column(
+                modifier = Modifier.padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "课表百宝箱",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                ToolboxSectionTitle("校园常用查询")
+                ToolboxTileRow(queryRow)
+            }
+
+            Column(
+                modifier = Modifier.padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ToolboxSectionTitle("官方服务与公告")
+                ToolboxEntryCard(
+                    title = "广海官方服务与教务公告",
+                    subtitle = "教务考核/选课公告 · 官方校历 · 一网通办 · 后勤",
+                    icon = Icons.Rounded.AccountBalance,
+                    trailing = noticeTrailing,
+                    onClick = { onDismiss(); onOpenCampusServices() }
                 )
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "第 $selectedWeek 周 · $campusLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
             }
 
-            // 「今日与本周议程」整行入口：课程 / 考试 / DDL 按天按时间排好
-            Surface(
-                onClick = { onDismiss(); onOpenAgenda() },
-                shape = RoundedCornerShape(14.dp),
-                color = tertiaryBg,
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier.padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.EventNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "今日与本周议程",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "课程 · 考试 · DDL 按时间排好",
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                ToolboxSectionTitle("课表打理与分享")
+                ToolboxTileRow(organizeRow)
             }
 
-            // 「调课动态」显眼入口：同步后有真实变化时带数量提示
-            Surface(
-                onClick = { onDismiss(); onOpenSyncChangeCenter() },
-                shape = RoundedCornerShape(14.dp),
-                color = primaryBg,
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+            // 导出与复制入口收拢到同一分区，三枚出口使用同一种卡片语法
+            Column(
+                modifier = Modifier.padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Campaign,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "调课动态",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (recentChangeCount > 0) {
-                                "最近一条变更记录有 $recentChangeCount 项 · 查看调课/换教室/考试变更明细"
-                            } else {
-                                "同步后自动记录调课、换教室与考试安排变化"
-                            },
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // 「历史学期课表」显眼入口：自动留存切学期前的旧课表，只读回看
-            Surface(
-                onClick = { onDismiss(); onOpenTimetableArchive() },
-                shape = RoundedCornerShape(14.dp),
-                color = secondaryBg,
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "历史学期课表",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "自动保存切换学期前的课表 · 已有 $archivedTimetableCount 个学期",
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "校园常用查询",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                ToolboxSectionTitle("导出与分享")
+                ToolboxEntryCard(
+                    title = "导出长图",
+                    subtitle = "含期末考场图",
+                    icon = Icons.Rounded.Image,
+                    onClick = { onDismiss(); onExportWeekImage() }
                 )
-                ToolboxRow(row1)
+                ToolboxEntryCard(
+                    title = "复制本周课表文本",
+                    subtitle = "纯文本，一键复制后可直接粘贴",
+                    icon = Icons.Rounded.ContentCopy,
+                    onClick = { onDismiss(); onCopyWeekText() }
+                )
+                ToolboxEntryCard(
+                    title = "导出课表 CSV",
+                    subtitle = "含周次、教师与备注 · Excel / WPS 可直接打开",
+                    icon = Icons.Rounded.FileDownload,
+                    onClick = { onDismiss(); exportTimetableCsv() }
+                )
+            }
+        }
+    }
+}
 
+@Composable
+private fun ToolboxHeader(selectedWeek: Int, campusLabel: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "课表百宝箱",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = CircleShape
+        ) {
+            Text(
+                text = "第 $selectedWeek 周 · $campusLabel",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolboxSectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 2.dp)
+    )
+}
+
+/**
+ * Full-width neutral card used for the agenda lead-in, status-aware tools,
+ * the official services entry and the three export exits.
+ */
+@Composable
+private fun ToolboxEntryCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    emphasized: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Surface(
+        onClick = onClick,
+        shape = ToolboxCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            width = if (emphasized) 1.dp else 0.7.dp,
+            color = if (emphasized) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ToolboxIconSquare(icon = icon, badge = badge)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "课表打理与分享",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = title,
+                    fontSize = if (emphasized) 15.sp else 14.sp,
+                    lineHeight = if (emphasized) 20.sp else 19.sp,
+                    fontWeight = if (emphasized) FontWeight.Bold else FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = if (emphasized) 12.sp else 11.5.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp)
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                ToolboxRow(row2)
             }
+            if (trailing != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                trailing()
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (emphasized) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
 
+@Composable
+private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items.forEach { item ->
             Surface(
-                onClick = { onDismiss(); onOpenCampusServices() },
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
+                onClick = item.onClick,
+                shape = ToolboxCardShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 2.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountBalance,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "广海官方服务与教务公告",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "教务考核/选课公告 · 官方校历 · 一网通办 · 后勤",
-                                fontSize = 10.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    if (unseenNoticeCount > 0) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.error,
-                                shape = CircleShape,
-                                modifier = Modifier.size(7.dp)
-                            ) {}
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "有新公告 $unseenNoticeCount",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                    ToolboxIconSquare(icon = item.icon, badge = item.badge)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = item.title,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (practiceCount > 0) {
-                    Surface(
-                        onClick = { onDismiss(); onOpenPracticeCourses() },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.School,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "整周实践课 (${practiceCount})",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                Surface(
-                    onClick = { onDismiss(); onCopyWeekText() },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "复制本周课表文本",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                onClick = { onDismiss(); exportTimetableCsv() },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileDownload,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "导出课表 CSV",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "含周次、教师与备注 · Excel / WPS 可直接打开",
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = item.subtitle,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -608,64 +482,77 @@ fun ScheduleToolboxBottomSheet(
     }
 }
 
+/**
+ * The single shared icon tile grammar: a primaryContainer rounded square with
+ * a primary glyph. A real count is drawn as a small solid primary badge pinched
+ * to its top-end corner; cards without a real count never get a mint badge.
+ */
 @Composable
-private fun ToolboxRow(items: List<ToolboxTileSpec>) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items.forEach { item ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = item.onClick)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Surface(
-                        color = item.containerColor,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.title,
-                                tint = item.iconTint,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = item.title,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = item.subtitle,
-                        fontSize = 9.5.sp,
-                        lineHeight = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+private fun ToolboxIconSquare(icon: ImageVector, badge: String? = null) {
+    Box(modifier = Modifier.size(ToolboxIconSize)) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = ToolboxIconShape,
+            modifier = Modifier.size(ToolboxIconSize)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(21.dp)
+                )
             }
+        }
+        if (badge != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 8.dp, y = (-7).dp)
+            ) {
+                Text(
+                    text = badge,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Unread campus notices use the semantic error pill, not a decorative tint. */
+@Composable
+private fun ToolboxNoticeBadge(count: Int) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = CircleShape
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .background(MaterialTheme.colorScheme.error, CircleShape)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "有新公告 $count",
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
