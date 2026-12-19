@@ -163,7 +163,7 @@ internal fun AcademicExamsPane(
         contentPadding = PaddingValues(
             start = HaiyuEditorial.PageHorizontal,
             end = HaiyuEditorial.PageHorizontal,
-            top = 8.dp,
+            top = 6.dp,
             bottom = 84.dp
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -175,12 +175,12 @@ internal fun AcademicExamsPane(
                 shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = 6.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
+                        .padding(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -202,7 +202,7 @@ internal fun AcademicExamsPane(
                             Text("复制清单", fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false)
                         }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
                         text = when {
                             upcomingExams.isEmpty() -> "本学期 ${sortedExams.size} 项考试已全部结束"
@@ -213,7 +213,7 @@ internal fun AcademicExamsPane(
                         style = HaiyuEditorial.SectionTitle.copy(fontSize = 19.sp, lineHeight = 25.sp),
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = if (pastCount > 0) {
                             "已结束 $pastCount 场 / 共 ${sortedExams.size} 场 · 点图钉可置顶到桌面组件"
@@ -225,7 +225,7 @@ internal fun AcademicExamsPane(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (sortedExams.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         LinearProgressIndicator(
                             progress = { (pastCount.toFloat() / sortedExams.size.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier
@@ -326,13 +326,13 @@ private fun AcademicExamCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 8.dp)
+            .padding(bottom = 4.dp)
             .alpha(if (isPast) 0.68f else 1f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 0.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ExamCountdownBadge(
@@ -359,7 +359,7 @@ private fun AcademicExamCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontFamily = FontFamily.Serif,
                         fontSize = 16.sp,
-                        lineHeight = 22.sp,
+                        lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
@@ -655,7 +655,7 @@ private fun PastExamsFoldRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 8.dp)
+            .padding(top = 0.dp, bottom = 4.dp)
             .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
             .clickable(
                 role = Role.Button,
@@ -668,7 +668,7 @@ private fun PastExamsFoldRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(horizontal = 4.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {

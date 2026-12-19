@@ -62,10 +62,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -85,6 +88,7 @@ import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
+import io.github.rex25415.haiyu.schedule.ui.screens.isLargeFontScale
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
@@ -427,7 +431,11 @@ internal fun AcademicGradesPane(
                         color = heroFg.copy(alpha = 0.20f)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    // 三列统计：细竖线切分（发丝线而不是三枚同重胶囊），等分宽度、左对齐。
+                    // 三列统计：细竖线切分（发丝线而不是三枚同重胶囊）。1.0× 保持三等分；1.3× 大字号下
+                    // 把更长的「已获/修读学分」列加宽、数值降一档字号并禁止折行，保证「27.5/41.5」这类
+                    // 数字 token 不会被拆成两行（标签仍可自然换行）。
+                    val statsLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
+                    val statsDividerPadding = if (statsLargeFont) 7.dp else 10.dp
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -442,7 +450,7 @@ internal fun AcademicGradesPane(
                         )
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = 10.dp)
+                                .padding(horizontal = statsDividerPadding)
                                 .width(HaiyuEditorial.Hairline)
                                 .fillMaxHeight()
                                 .background(heroFg.copy(alpha = 0.22f))
@@ -451,11 +459,11 @@ internal fun AcademicGradesPane(
                             label = creditLabel,
                             value = creditVal,
                             fgColor = heroFg,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(if (statsLargeFont) 1.4f else 1f)
                         )
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = 10.dp)
+                                .padding(horizontal = statsDividerPadding)
                                 .width(HaiyuEditorial.Hairline)
                                 .fillMaxHeight()
                                 .background(heroFg.copy(alpha = 0.22f))
@@ -464,7 +472,7 @@ internal fun AcademicGradesPane(
                             label = "门数",
                             value = "${metrics.courseCount}",
                             fgColor = heroFg,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(if (statsLargeFont) 0.6f else 1f)
                         )
                     }
                 }
@@ -1329,7 +1337,8 @@ internal fun AcademicGradesPane(
 
 /**
  * 学业筛选区的下划线式纸面触发器（学期 / 绩点口径共用）：无填充、无外框，仅文字 + 主色小箭头 +
- * 1dp 发丝下划线；触控高度保持 40dp 以上（与旧触发块同高）。
+ * 1dp 发丝下划线。下划线用 drawBehind 画在内容宽度上（不再用 fillMaxWidth 的独立底线），
+ * 让「全部学期」「有效去重」两个触发器按内容包裹、在同一行并排；触控高度为 48dp。
  */
 @Composable
 private fun GradeFilterTrigger(
@@ -1338,15 +1347,30 @@ private fun GradeFilterTrigger(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val underlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
     Column(
         modifier = modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(6.dp))
             .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
             .padding(horizontal = 4.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .drawBehind {
+                    val stroke = HaiyuEditorial.Hairline.toPx()
+                    val y = size.height - stroke / 2f
+                    drawLine(
+                        color = underlineColor,
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = stroke
+                    )
+                }
+                .padding(bottom = 4.dp)
+        ) {
             Text(
                 text = text,
                 fontSize = 12.5.sp,
@@ -1363,13 +1387,6 @@ private fun GradeFilterTrigger(
                 modifier = Modifier.size(15.dp)
             )
         }
-        Spacer(modifier = Modifier.height(2.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(HaiyuEditorial.Hairline)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
-        )
     }
 }
 
@@ -1469,8 +1486,9 @@ internal fun EmptyAcademicHint(
 }
 
 /**
- * GPA 封面里的 3 个等分统计列：数值用 serif 展示体在上、标签在下，左对齐；
- * 窄屏或 1.3× 时各自最多折两行、不截断，列间由调用方的发丝竖线切分。
+ * GPA 封面里的 3 个统计列：数值用 serif 展示体在上、标签在下，左对齐，列间由调用方的发丝竖线切分。
+ * 数值始终是单个不可折行的 token（`maxLines = 1, softWrap = false`）：1.0× 为 19sp；1.3× 等大字号
+ * 降一档到 15sp（实际约 19.5sp）配合加宽的学分列，避免「27.5/41.5」这类数字被拆行；标签允许最多两行。
  */
 @Composable
 private fun StatSmallColumn(
@@ -1479,15 +1497,17 @@ private fun StatSmallColumn(
     modifier: Modifier = Modifier,
     fgColor: Color = Color.White
 ) {
+    val largeFont = isLargeFontScale(LocalDensity.current.fontScale)
     Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
         Text(
             text = value,
             color = fgColor,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 19.sp,
-            lineHeight = 23.sp,
-            maxLines = 2
+            fontSize = if (largeFont) 15.sp else 19.sp,
+            lineHeight = if (largeFont) 20.sp else 23.sp,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = label,
