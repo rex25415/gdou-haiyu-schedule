@@ -23,19 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.EventNote
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.Assessment
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Public
@@ -83,7 +75,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.model.AppSettings
@@ -1220,50 +1211,19 @@ fun SyncPortalScreen(
                         }
                     }
 
-                    // Offline freshness strip: 本机已有同步数据时始终可见（含未登录 / 校外无权限态），
-                    // 让用户明确“不用反复重试登录，旧数据也能离线看”；时间每 60s 由 freshnessNowMs 驱动刷新。
+                    // 本机数据条 = 全页唯一权威的“上次同步”时间展示：本机已有同步数据时常驻
+                    // （连接中 / 已连接 / 未登录 / 网络错误均可见），主卡不再重复时间。
+                    // 时间每 60s 由 freshnessNowMs 驱动刷新，这里只消费格式化结果。
                     if (hasLocalData) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = if (hasFreshnessRecord) {
-                                            "离线可用 · 上次同步 $freshnessLabel"
-                                        } else {
-                                            "离线可用 · 上次同步时间未知"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        text = "数据已保存在本机，断网也能查看课表、成绩与考试。",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
+                        SyncLocalDataStrip(
+                            hasFreshnessRecord = hasFreshnessRecord,
+                            freshnessLabel = freshnessLabel
+                        )
                     }
 
                     when (sessionState) {
                         // ===== STATE 1: UNAUTHENTICATED / NETWORK ERROR (Pure focused welcome card!) =====
                         PortalSessionUiState.NEEDS_AUTH, PortalSessionUiState.NETWORK_ERROR -> {
-                            Spacer(modifier = Modifier.height(6.dp))
                             Card(
                                 shape = RoundedCornerShape(20.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -1615,74 +1575,14 @@ fun SyncPortalScreen(
 
                         // ===== STATE 2: CHECKING / POST-AUTH SEAMLESS TRANSITION (0-frame login button flicker!) =====
                         PortalSessionUiState.CHECKING -> {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    if (isPostAuthConnecting) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "广海统一身份认证已通过",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                            Text(
-                                                text = "正在建立教务连接并读取本学期...",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    } else {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(26.dp),
-                                            strokeWidth = 2.5.dp
-                                        )
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = sessionStatusHint.ifBlank { "正在连接广海教务..." },
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Text(
-                                                text = shortChannelLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            // 紧凑连接卡：与已连接 / 未登录态共用同一列起点（无额外 Spacer），
+                            // 顶部本机数据条继续作为主信息，避免大卡片造成的布局跳动与“已同步”误解。
+                            SyncConnectingCard(
+                                sessionStatusHint = sessionStatusHint,
+                                channelLabel = shortChannelLabel,
+                                isPostAuthConnecting = isPostAuthConnecting,
+                                hasLocalData = hasLocalData
+                            )
                         }
 
                         // ===== STATE 3: CONNECTED (Clean 2-Card Organic Hub: Sync Center + Single Official Website Entry!) =====
@@ -1695,268 +1595,55 @@ fun SyncPortalScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    // Lightweight channel pill + last sync timestamp
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                            shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable(enabled = !isSyncing) { togglePrimaryChannel() }
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primary)
-                                                )
-                                                Text(
-                                                    text = shortChannelLabel,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Rounded.SwapHoriz,
-                                                    contentDescription = "切换通道",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
+                                    // 唯一权威的“上次同步”时间已在上方本机数据条展示，主卡不再重复；
+                                    // 这里只保留可发现、整行可点的通道切换入口。
+                                    SyncChannelSwitchRow(
+                                        channelLabel = shortChannelLabel,
+                                        enabled = !isSyncing,
+                                        onToggleChannel = { togglePrimaryChannel() }
+                                    )
+
+                                    // 当前学期本机数据概览：三张指标卡可点击直达课表 / 成绩 / 考试。
+                                    SyncDataOverview(
+                                        academicYearLabel = settings.academicYearLabel,
+                                        courseCount = courses.size,
+                                        gradesCount = gradesCount,
+                                        examsCount = examsCount,
+                                        hasLocalData = hasLocalData,
+                                        onOpenSchedule = onSyncFinishedJumpSchedule,
+                                        onOpenGrades = { onSyncFinishedJumpAcademic(1) },
+                                        onOpenExams = { onSyncFinishedJumpAcademic(2) }
+                                    )
+
+                                    // 核心操作：有课表时主按钮为「刷新课表 · 检查调课」，否则为「一键同步」；
+                                    // 次行左为补充动作、右为「单项」下拉，三者统一 48dp 触控高度。
+                                    SyncActionButtons(
+                                        hasCourses = courses.isNotEmpty(),
+                                        isSyncing = isSyncing,
+                                        singleSyncMenuExpanded = showSingleSyncMenu,
+                                        onQuickRefresh = { runQuickRefreshInWorkbench(activeChannel) },
+                                        onFullSync = { startSyncFlow("all") },
+                                        onSingleSyncMenuToggle = { showSingleSyncMenu = it },
+                                        onSelectSingleSyncMode = { mode ->
+                                            showSingleSyncMenu = false
+                                            startSyncFlow(mode)
                                         }
-
-                                        Text(
-                                            text = if (hasFreshnessRecord) {
-                                                "上次同步 $freshnessLabel"
-                                            } else {
-                                                "尚未同步"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    // Current Semester Local Data Overview Strip (tapping jumps straight to target Tab/SubTab!)
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = settings.academicYearLabel.ifBlank { "当前学期数据" },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                SyncOverviewMetricTile(
-                                                    label = "课表",
-                                                    value = "${courses.size} 条",
-                                                    modifier = Modifier.weight(1f),
-                                                    onClick = { onSyncFinishedJumpSchedule() }
-                                                )
-                                                SyncOverviewMetricTile(
-                                                    label = "成绩",
-                                                    value = "${gradesCount} 门",
-                                                    modifier = Modifier.weight(1f),
-                                                    onClick = { onSyncFinishedJumpAcademic(1) }
-                                                )
-                                                SyncOverviewMetricTile(
-                                                    label = "考试",
-                                                    value = "${examsCount} 场",
-                                                    modifier = Modifier.weight(1f),
-                                                    onClick = { onSyncFinishedJumpAcademic(2) }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Smart Primary Action: Quick Refresh (with调课 diff!) once courses exist; Full Sync for brand-new users!
-                                    if (courses.isNotEmpty()) {
-                                        Button(
-                                            onClick = { runQuickRefreshInWorkbench(activeChannel) },
-                                            enabled = !isSyncing,
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("刷新课表 · 检查调课", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            FilledTonalButton(
-                                                onClick = { startSyncFlow("all") },
-                                                enabled = !isSyncing,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1.25f)
-                                                    .height(42.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text("一键全同步", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-
-                                            SingleSyncDropdownButton(
-                                                expanded = showSingleSyncMenu,
-                                                enabled = !isSyncing,
-                                                modifier = Modifier.weight(0.9f),
-                                                onToggle = { showSingleSyncMenu = it },
-                                                onSelectMode = { mode ->
-                                                    showSingleSyncMenu = false
-                                                    startSyncFlow(mode)
-                                                }
-                                            )
-                                        }
-                                    } else {
-                                        Button(
-                                            onClick = { startSyncFlow("all") },
-                                            enabled = !isSyncing,
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("一键同步（课表 · 成绩 · 考试）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            FilledTonalButton(
-                                                onClick = { runQuickRefreshInWorkbench(activeChannel) },
-                                                enabled = !isSyncing,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1.2f)
-                                                    .height(42.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(17.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("刷新课表", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-
-                                            SingleSyncDropdownButton(
-                                                expanded = showSingleSyncMenu,
-                                                enabled = !isSyncing,
-                                                modifier = Modifier.weight(0.95f),
-                                                onToggle = { showSingleSyncMenu = it },
-                                                onSelectMode = { mode ->
-                                                    showSingleSyncMenu = false
-                                                    startSyncFlow(mode)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Card 2: THE ONLY Official Website Direct Entry (matches SettingsScreen WorkbenchDirectoryRow DNA!)
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .clickable {
-                                        openFullBrowser("/xtgl/index_initMenu.html?jsdm=xs", "广海正方教务官网")
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Public,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "访问广海正方教务官网",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "教学评价、自主选课、培养方案等官网事务",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "仅在广海官方页面认证，本地不保存学号与密码",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                )
-                            }
+                            // Card 2: THE ONLY Official Website Direct Entry (matches SettingsScreen WorkbenchDirectoryRow DNA!)
+                            SyncOfficialWebsiteCard(
+                                onClick = {
+                                    openFullBrowser("/xtgl/index_initMenu.html?jsdm=xs", "广海正方教务官网")
+                                }
+                            )
+
+                            SyncPrivacyFootnote(
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
                         }
                     }
 
@@ -2306,40 +1993,6 @@ fun SyncPortalScreen(
     }
 }
 
-@Composable
-private fun SyncOverviewMetricTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-        }
-    }
-}
-
 /**
  * 单调递增的请求代次（纯 Kotlin，便于 JVM 单测）：
  * 只有持有最新 token 的协程可以回写状态；[invalidate] 用于关闭弹层/退出时使在途响应作废。
@@ -2358,50 +2011,5 @@ internal class UiRequestGate {
 
     fun invalidate() {
         generation += 1
-    }
-}
-
-@Composable
-private fun SingleSyncDropdownButton(
-    expanded: Boolean,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onToggle: (Boolean) -> Unit,
-    onSelectMode: (String) -> Unit
-) {
-    Box(modifier = modifier) {
-        OutlinedButton(
-            onClick = { onToggle(true) },
-            enabled = enabled,
-            shape = RoundedCornerShape(12.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-        ) {
-            Text("单项", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { onToggle(false) }
-        ) {
-            DropdownMenuItem(
-                text = { Text("指定学期同步课表") },
-                leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) },
-                onClick = { onSelectMode("courses") }
-            )
-            DropdownMenuItem(
-                text = { Text("仅同步成绩与 GPA") },
-                leadingIcon = { Icon(Icons.Rounded.Assessment, contentDescription = null) },
-                onClick = { onSelectMode("grades") }
-            )
-            DropdownMenuItem(
-                text = { Text("仅同步考试时间与考场") },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.EventNote, contentDescription = null) },
-                onClick = { onSelectMode("exams") }
-            )
-        }
     }
 }
