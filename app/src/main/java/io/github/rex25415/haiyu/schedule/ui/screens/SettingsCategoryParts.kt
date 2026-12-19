@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,16 +28,10 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -70,6 +66,9 @@ import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuCompactSegmentButton
 import io.github.rex25415.haiyu.schedule.ui.components.SecuritySettingsCard
 import io.github.rex25415.haiyu.schedule.ui.components.SettingSwitchRow
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 
@@ -82,11 +81,13 @@ internal const val INACTIVE_SEGMENT_ALPHA = 0.68f
 /** 字体缩放超过该阈值（含 1.3× 档）时，并排等宽按钮改为上下堆叠，避免中文按钮文案被挤成省略号或溢出。 */
 private const val STACK_BUTTONS_FONT_SCALE_THRESHOLD = 1.1f
 
-/** 目录卡片圆角：与全站柔和卡片一致。 */
-internal val SETTINGS_DIRECTORY_CARD_SHAPE = RoundedCornerShape(20.dp)
+/** 目录卡片圆角：与 Coastal Editorial 的纸面卡一致（18dp）。 */
+internal val SETTINGS_DIRECTORY_CARD_SHAPE = RoundedCornerShape(HaiyuEditorial.CardRadius)
 
 /**
- * 一屏目录的单个分组行：整行 48dp 以上可点，Role.Button。
+ * 一屏目录的单个分组行：Coastal Editorial contents 行的排版——左侧 serif 大号序号 01–05
+ * （primary，收起时压低透明度）、serif 标题 + sans Meta 摘要、右侧细线圆环 chevron。
+ * 整行 56dp 以上可点，Role.Button。
  * 语义：stateDescription = “已展开 / 已收起”，onClickLabel = “展开 / 收起 + 组名”；
  * 点击只切换展开键，不请求焦点。标题/摘要最多 2 行，1.3× 字号下不硬裁关键数字。
  */
@@ -97,73 +98,87 @@ internal fun SettingsCategoryDirectoryRow(
     expanded: Boolean,
     onToggle: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         label = "settingsCategoryChevron"
     )
+    val indexLabel = (category.ordinal + 1).toString().padStart(2, '0')
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 60.dp)
             .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
             .clickable(
                 onClickLabel = if (expanded) "收起${category.title}" else "展开${category.title}",
                 role = Role.Button,
                 onClick = onToggle
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.size(36.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = settingsCategoryIcon(category),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = indexLabel,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 24.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = 0.sp
+            ),
+            color = colorScheme.primary.copy(alpha = if (expanded) 1f else 0.68f),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.widthIn(min = 36.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = category.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = if (expanded) colorScheme.primary else colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = HaiyuEditorial.Meta,
+                color = colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(4.dp))
-        Icon(
-            imageVector = Icons.Rounded.KeyboardArrowDown,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .size(22.dp)
-                .rotate(chevronRotation)
-        )
+        Spacer(modifier = Modifier.width(6.dp))
+        // 克制的展开控件：28dp 细线圆环里只放一枚 17dp chevron，展开时环与箭头染成墨绿。
+        Surface(
+            color = if (expanded) colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent,
+            shape = CircleShape,
+            border = BorderStroke(
+                HaiyuEditorial.Hairline,
+                if (expanded) {
+                    colorScheme.primary.copy(alpha = 0.45f)
+                } else {
+                    colorScheme.outlineVariant.copy(alpha = 0.9f)
+                }
+            ),
+            modifier = Modifier.size(28.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = if (expanded) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(17.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+        }
     }
-}
-
-private fun settingsCategoryIcon(category: SettingsCategory): ImageVector = when (category) {
-    SettingsCategory.SCHEDULE_DISPLAY -> Icons.Rounded.CalendarMonth
-    SettingsCategory.REMINDERS -> Icons.Rounded.NotificationsActive
-    SettingsCategory.PRIVACY_SECURITY -> Icons.Rounded.Lock
-    SettingsCategory.CAMPUS_TERM -> Icons.Rounded.School
-    SettingsCategory.APPEARANCE_BACKUP_ABOUT -> Icons.Rounded.Tune
 }
 
 /**
@@ -199,26 +214,31 @@ internal fun SettingsResponsiveButtonRow(
     }
 }
 
-/** 展开区里的子小节标题（目前只有隐私组内的「成绩隐私遮罩」需要，避免与目录行标题重复）。 */
+/** 展开区顶部 / 分节用的发丝线（不套卡，让纸面一通到底）。 */
 @Composable
-private fun SettingsSubSectionHeader(
-    icon: ImageVector,
-    title: String
+private fun SettingsSectionRule(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+    EditorialHairline(modifier = modifier, color = color)
+}
+
+/** 展开区内的小节眉题：sans overline，像目录条目下的栏目小标。 */
+@Composable
+private fun SettingsSectionOverline(text: String) {
+    EditorialOverline(
+        text = text,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+/** 相邻开关行之间的极轻发丝线：比小节线更淡，只负责把纸面列表串起来。 */
+@Composable
+private fun SettingsSwitchRowRule() {
+    EditorialHairline(
+        modifier = Modifier.padding(horizontal = 2.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -233,28 +253,36 @@ internal fun ScheduleDisplayCategoryBody(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
     ) {
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionOverline("周次与考试")
+        Spacer(modifier = Modifier.height(2.dp))
         SettingSwitchRow(
             title = "显示非本周课程",
             subtitle = "空闲时段以安静虚线卡片预览其他周次排课（仅显示课名）",
             checked = settings.showNonCurrentWeekCourses,
             onCheckedChange = { v -> onUpdateSettings { it.copy(showNonCurrentWeekCourses = v) } }
         )
+        SettingsSwitchRowRule()
         SettingSwitchRow(
             title = "每周固定显示周一至周日（含周末）",
             subtitle = "关闭时若整学期周末均无排课则显示周一至周五",
             checked = settings.showWeekend,
             onCheckedChange = { v -> onUpdateSettings { it.copy(showWeekend = v) } }
         )
+        SettingsSwitchRowRule()
         SettingSwitchRow(
             title = "在周课表中显示考试安排",
             subtitle = "期末周自动把已同步考试以醒目卡片投影到对应周",
             checked = settings.showExamsOnTimetable,
             onCheckedChange = { v -> onUpdateSettings { it.copy(showExamsOnTimetable = v) } }
         )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-        Text("课表行高密度", style = MaterialTheme.typography.labelMedium)
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionOverline("课表行高密度")
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = when (settings.gridRowDensity) {
@@ -305,8 +333,12 @@ internal fun RemindersCategoryBody(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
     ) {
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionOverline("课前提醒")
+        Spacer(modifier = Modifier.height(2.dp))
         SettingSwitchRow(
             title = "开启上课与考试前自动提醒",
             subtitle = "按所在校区错峰时间推送教室提醒，考前 1 小时同步推送考场与座号",
@@ -352,8 +384,12 @@ internal fun RemindersCategoryBody(
         if ((settings.reminderEnabled || settings.dailyBriefingEnabled) && !exactAlarmGranted) {
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                border = BorderStroke(
+                    HaiyuEditorial.Hairline,
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -385,10 +421,11 @@ internal fun RemindersCategoryBody(
                 }
             }
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(vertical = 10.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        )
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionOverline("每日课程简报")
+        Spacer(modifier = Modifier.height(2.dp))
         SettingSwitchRow(
             title = "每日课程简报（${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)}）",
             subtitle = if (settings.dailyBriefingEnabled) {
@@ -420,15 +457,19 @@ internal fun RemindersCategoryBody(
             )
             if (!settings.dailyBriefingEnabled) {
                 Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(6.dp)
+                    color = Color.Transparent,
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(
+                        HaiyuEditorial.Hairline,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                    )
                 ) {
                     Text(
                         text = "开启后生效",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -476,7 +517,9 @@ internal fun RemindersCategoryBody(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(12.dp))
         SettingsResponsiveButtonRow(
             firstWeight = 1f,
             secondWeight = 1.25f,
@@ -485,17 +528,17 @@ internal fun RemindersCategoryBody(
                     onClick = onTestNotification,
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = buttonModifier,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Text("发一条测试提醒", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
             second = { buttonModifier ->
-                FilledTonalButton(
+                OutlinedButton(
                     onClick = onOpenOemGuide,
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = buttonModifier,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Icon(Icons.Rounded.BatterySaver, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -507,7 +550,7 @@ internal fun RemindersCategoryBody(
 }
 
 // ---------------------------------------------------------------------------
-// ③ 应用锁与隐私保护（成绩隐私遮罩 + 原样复用 SecuritySettingsCard）
+// ③ 应用锁与隐私保护（成绩隐私遮罩 + 改为纸面细线小节的 SecuritySettingsCard）
 // 目录行标题用「应用锁与隐私保护」，避免与卡内自带的「隐私与安全」标题重名（审查 L-3）。
 // ---------------------------------------------------------------------------
 
@@ -520,13 +563,11 @@ internal fun PrivacySecurityCategoryBody(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
         ) {
-            Spacer(modifier = Modifier.height(2.dp))
-            SettingsSubSectionHeader(
-                icon = Icons.Rounded.VisibilityOff,
-                title = "成绩隐私遮罩"
-            )
+            SettingsSectionRule()
+            Spacer(modifier = Modifier.height(10.dp))
+            SettingsSectionOverline("成绩隐私遮罩")
             Spacer(modifier = Modifier.height(2.dp))
             SettingSwitchRow(
                 title = "进入学业页时隐藏成绩与 GPA",
@@ -536,42 +577,32 @@ internal fun PrivacySecurityCategoryBody(
                     onUpdateSettings { it.copy(privacyShieldGrades = v) }
                 }
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(14.dp)
-                            .padding(top = 1.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "仅本机界面遮罩，不是加密：适合教室、地铁等公共场合快速挡一下；截图、录屏、分享或投屏仍请自行注意。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(13.dp)
+                        .padding(top = 2.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "仅本机界面遮罩，不是加密：适合教室、地铁等公共场合快速挡一下；截图、录屏、分享或投屏仍请自行注意。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Spacer(modifier = Modifier.height(12.dp))
         }
-        // 用一条分隔线明确切到下一子节；SecuritySettingsCard 组件本体与回调保持原样（无标题/容器参数可隐藏内层头）。
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        )
+        // 不再套第二层圆角卡：SecuritySettingsCard 自带发丝线小节，直接续在同一张纸面上。
         SecuritySettingsCard(
             settings = settings,
-            onUpdateSettings = onUpdateSettings
+            onUpdateSettings = onUpdateSettings,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
         )
     }
 }
@@ -592,8 +623,12 @@ internal fun CampusTermCategoryBody(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
     ) {
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionOverline("所在校区")
+        Spacer(modifier = Modifier.height(6.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
             modifier = Modifier
@@ -609,32 +644,37 @@ internal fun CampusTermCategoryBody(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "${settings.campus.label}：${settings.campus.shortDesc}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(10.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "${settings.campus.label}：${settings.campus.shortDesc}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(4.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onOpenDatePicker() }
-                .padding(vertical = 6.dp),
+                .heightIn(min = 52.dp)
+                .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "选择开学第一周星期一",
+                    onClick = onOpenDatePicker
+                )
+                .padding(horizontal = 2.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("开学第一周星期一", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = "开学第一周星期一",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = "${settings.semesterStartDate}（自动从日历对齐周一）",
                     style = MaterialTheme.typography.bodySmall,
@@ -643,20 +683,35 @@ internal fun CampusTermCategoryBody(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Text("选日期", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
         }
-        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+        SettingsSwitchRowRule()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onOpenTermMeta() }
-                .padding(vertical = 6.dp),
+                .heightIn(min = 52.dp)
+                .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "编辑学期名称与总周数",
+                    onClick = onOpenTermMeta
+                )
+                .padding(horizontal = 2.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("学期名称与总周数", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = "学期名称与总周数",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = "${settings.academicYearLabel} · 共 ${settings.totalWeeks} 周",
                     style = MaterialTheme.typography.bodySmall,
@@ -665,15 +720,23 @@ internal fun CampusTermCategoryBody(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Text("编辑", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(10.dp))
         SettingsResponsiveButtonRow(
             first = { buttonModifier ->
                 OutlinedButton(
                     onClick = onOpenBellRef,
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = buttonModifier,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -681,11 +744,11 @@ internal fun CampusTermCategoryBody(
                 }
             },
             second = { buttonModifier ->
-                FilledTonalButton(
+                OutlinedButton(
                     onClick = onOpenCampusServices,
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = buttonModifier,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -713,8 +776,10 @@ internal fun AppearanceBackupAboutCategoryBody(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
     ) {
+        SettingsSectionRule()
+        Spacer(modifier = Modifier.height(4.dp))
         val hasBg = settings.scheduleBgFileName.isNotBlank()
         WorkbenchDirectoryRow(
             icon = Icons.Rounded.Palette,
@@ -723,7 +788,7 @@ internal fun AppearanceBackupAboutCategoryBody(
             showBadge = false,
             onClick = onOpenAppearance
         )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingsSwitchRowRule()
         WorkbenchDirectoryRow(
             icon = Icons.Rounded.Widgets,
             title = "桌面小组件与数据备份",
@@ -731,7 +796,7 @@ internal fun AppearanceBackupAboutCategoryBody(
             showBadge = false,
             onClick = onOpenWidgetsBackup
         )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingsSwitchRowRule()
         WorkbenchDirectoryRow(
             icon = Icons.Rounded.SystemUpdate,
             title = "应用更新、分享与开源合规",
@@ -743,7 +808,7 @@ internal fun AppearanceBackupAboutCategoryBody(
             showBadge = availableUpdate != null,
             onClick = onOpenAboutUpdate
         )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingsSwitchRowRule()
         WorkbenchDirectoryRow(
             icon = Icons.Rounded.BugReport,
             title = "问题反馈、诊断与建议",
@@ -758,13 +823,17 @@ internal fun AppearanceBackupAboutCategoryBody(
         // 可撤销快照提示：折叠时摘要已显示快照份数；存在可撤销的操作前快照时在展开区常驻提示，
         // 点击回到「桌面小组件与数据备份」弹 sheet 里执行撤销（原撤销流程不变）。
         if (!safetySnapshotSummary.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                border = BorderStroke(
+                    HaiyuEditorial.Hairline,
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                     .clickable(
                         onClickLabel = "去撤销上次批量覆盖",
                         role = Role.Button,
@@ -772,14 +841,14 @@ internal fun AppearanceBackupAboutCategoryBody(
                     )
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -811,6 +880,8 @@ internal fun AppearanceBackupAboutCategoryBody(
 
 /**
  * 外观/备份/关于 4 个目录入口行（弹 sheet 的行为保持原样）。
+ * Coastal Editorial 纸面细线列表：去掉薄荷方形图标底块，只留一枚墨绿细线图标、
+ * 标题/摘要双行与细 chevron；不再用彩色方块抢目录行的视觉重心。
  * 1.3× 下副标题允许 2 行完整显示；整行最小 56dp 便于点按。
  */
 @Composable
@@ -825,32 +896,30 @@ internal fun WorkbenchDirectoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = title,
+                onClick = onClick
+            )
+            .padding(vertical = 9.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.size(36.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+            modifier = Modifier.size(18.dp)
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (showBadge) {
                     Spacer(modifier = Modifier.width(6.dp))
@@ -858,10 +927,11 @@ internal fun WorkbenchDirectoryRow(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0E9F6E))
+                            .background(MaterialTheme.colorScheme.primary)
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -870,11 +940,12 @@ internal fun WorkbenchDirectoryRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(modifier = Modifier.width(6.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            modifier = Modifier.size(17.dp)
         )
     }
 }

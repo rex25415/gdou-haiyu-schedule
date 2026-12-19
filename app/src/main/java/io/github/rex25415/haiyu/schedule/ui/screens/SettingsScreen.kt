@@ -10,6 +10,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,12 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,8 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -79,13 +78,20 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppSignatureVerifier
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialPageTitleBlock
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
- * v5 设置首页：一屏 5 组可展开目录（默认全部折叠、一次只展开一组）。
+ * v6 Coastal Editorial 设置首页：一屏 5 组可展开的刊物目录 / 偏好索引（默认全部折叠、一次只展开一组）。
+ * 页头是潮汐小签 + serif「设置」刊头；目录卡为暖纸底 + 发丝线，行首是 serif 序号 01–05。
  *
  * 分组顺序按日常高频在前：课表显示 → 提醒与简报 → 应用锁与隐私保护 → 学期与校区 → 外观、备份与关于。
  * 折叠态只显示标题 + 实时摘要；点整行展开后，原有全部开关/分段器/按钮/说明/弹窗/回调原样保留。
@@ -195,61 +201,119 @@ fun SettingsScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(
+                start = HaiyuEditorial.PageHorizontal,
+                end = HaiyuEditorial.PageHorizontal,
+                top = 14.dp,
+                bottom = 24.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
         ) {
             item(key = "settings_header") {
-                Column {
-                    Text("设置", style = MaterialTheme.typography.headlineSmall)
+                // Coastal Editorial 章首页眉：潮汐小签 + serif 标题，版本/上次同步收为一条小 caption。
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        EditorialPageTitleBlock(
+                            overline = "海屿空间 · 偏好",
+                            title = "设置",
+                            modifier = Modifier.weight(1f)
+                        )
+                        HaiyuTideMark(
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .width(56.dp)
+                                .height(20.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            alpha = 0.38f,
+                            strokeWidth = 1.2.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     // 副标题精简：只留版本号 + 上次同步（不再铺一整行 all-campus 长文案）。
-                    Text(
-                        text = "海屿空间 v${BuildConfig.VERSION_NAME}" +
-                            if (settings.lastSyncTime.isNotBlank()) " · 上次同步 ${settings.lastSyncTime}" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .width(18.dp)
+                                .height(HaiyuEditorial.Hairline)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "海屿空间 v${BuildConfig.VERSION_NAME}" +
+                                if (settings.lastSyncTime.isNotBlank()) " · 上次同步 ${settings.lastSyncTime}" else "",
+                            style = HaiyuEditorial.Meta,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
             // 重要提示（更新 / 旧版卸载）仍放在目录之前，折叠不影响其可见性。
             if (availableUpdate != null) {
                 item(key = "settings_update") {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    EditorialCard(
+                        shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenUpdateDialog() }
+                            .clip(RoundedCornerShape(HaiyuEditorial.CardRadius))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "查看新版本更新",
+                                onClick = onOpenUpdateDialog
+                            )
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Text(
-                                    text = "发现新版本 v${availableUpdate.versionName}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "点击即可应用内一键下载升级，保留全部课表与作业记录",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        Column(modifier = Modifier.padding(HaiyuEditorial.CardPadding)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                EditorialOverline(text = "新版本 · 可更新")
+                                Spacer(modifier = Modifier.weight(1f))
+                                HaiyuTideMark(
+                                    modifier = Modifier
+                                        .width(40.dp)
+                                        .height(14.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    alpha = 0.45f,
+                                    strokeWidth = 1.1.dp
                                 )
                             }
-                            Button(
-                                onClick = onOpenUpdateDialog,
-                                shape = RoundedCornerShape(12.dp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("立即更新", maxLines = 1, softWrap = false)
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(
+                                        text = "发现新版本 v${availableUpdate.versionName}",
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontSize = 20.sp,
+                                            lineHeight = 26.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "点击即可应用内一键下载升级，保留全部课表与作业记录",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = onOpenUpdateDialog,
+                                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text("立即更新", maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
@@ -258,29 +322,39 @@ fun SettingsScreen(
 
             if (legacyInstall != null) {
                 item(key = "settings_legacy") {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    EditorialCard(
+                        shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+                        border = BorderStroke(
+                            HaiyuEditorial.Hairline,
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(modifier = Modifier.padding(HaiyuEditorial.CardPadding)) {
+                            val legacyVer = legacyInstall.versionName.removePrefix("v").removePrefix("V")
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Rounded.WarningAmber,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                val legacyVer = legacyInstall.versionName.removePrefix("v").removePrefix("V")
-                                Text(
-                                    text = "检测到旧版（v$legacyVer）仍留在手机上",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                EditorialOverline(
+                                    text = "旧版提醒",
+                                    color = MaterialTheme.colorScheme.tertiary
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "检测到旧版（v$legacyVer）仍留在手机上",
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = 19.sp,
+                                    lineHeight = 25.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = if (snapshot.courses.isEmpty()) {
                                     "因 v2.8.0 起迁移独立应用标识，建议先打开旧版复制「同班分享码」导入海屿空间，确认课表就绪后再卸载旧版。"
@@ -288,7 +362,7 @@ fun SettingsScreen(
                                     "海屿空间数据已就绪！点下方按钮可直接前往系统页安全卸载旧版图标（不影响当前数据）。"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             if (snapshot.courses.isEmpty()) {
@@ -298,7 +372,7 @@ fun SettingsScreen(
                                         OutlinedButton(
                                             onClick = onLaunchLegacyApp,
                                             modifier = buttonModifier,
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                                             contentPadding = PaddingValues(horizontal = 8.dp)
                                         ) {
                                             Text("打开旧版", fontSize = 12.sp, maxLines = 1)
@@ -308,7 +382,7 @@ fun SettingsScreen(
                                         Button(
                                             onClick = onOpenLegacyUninstall,
                                             modifier = buttonModifier,
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                                             contentPadding = PaddingValues(horizontal = 8.dp)
                                         ) {
                                             Text("前往卸载旧版", fontSize = 12.sp, maxLines = 1)
@@ -319,7 +393,7 @@ fun SettingsScreen(
                                 Button(
                                     onClick = onOpenLegacyUninstall,
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                                 ) {
                                     Text("前往卸载旧版", fontSize = 12.sp, maxLines = 1)
                                 }
@@ -331,76 +405,102 @@ fun SettingsScreen(
 
             // 一屏目录：5 组默认全部折叠；展开/收起带高度+淡入淡出动画，一次最多展开一组。
             item(key = "settings_directory") {
-                Card(
-                    shape = SETTINGS_DIRECTORY_CARD_SHAPE,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 像刊物目录页的栏头：小眉题 + 发丝线 + 条目数。
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(SETTINGS_DIRECTORY_CARD_SHAPE)
+                            .padding(start = 2.dp, end = 2.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SettingsCategory.entries.forEachIndexed { index, category ->
-                            val expanded = isSettingsCategoryExpanded(expandedCategoryKey, category)
-                            SettingsCategoryDirectoryRow(
-                                category = category,
-                                summary = settingsCategorySummary(category, settings, autoBackupCount),
-                                expanded = expanded,
-                                onToggle = {
-                                    expandedCategoryKey = toggledSettingsCategoryKey(expandedCategoryKey, category)
-                                }
-                            )
-                            AnimatedVisibility(
-                                visible = expanded,
-                                enter = expandVertically(animationSpec = tween(durationMillis = 220)) +
-                                    fadeIn(animationSpec = tween(durationMillis = 180)),
-                                exit = shrinkVertically(animationSpec = tween(durationMillis = 200)) +
-                                    fadeOut(animationSpec = tween(durationMillis = 120))
-                            ) {
-                                when (category) {
-                                    SettingsCategory.SCHEDULE_DISPLAY -> ScheduleDisplayCategoryBody(
-                                        settings = settings,
-                                        onUpdateSettings = onUpdateSettings
-                                    )
-                                    SettingsCategory.REMINDERS -> RemindersCategoryBody(
-                                        settings = settings,
-                                        exactAlarmGranted = exactAlarmGranted,
-                                        notificationsEnabled = notificationsEnabled,
-                                        onUpdateSettings = onUpdateSettings,
-                                        onToggleReminder = onToggleReminder,
-                                        onToggleDailyBriefing = onToggleDailyBriefing,
-                                        onTestNotification = onTestNotification,
-                                        onOpenOemGuide = { showOemGuideDialog = true }
-                                    )
-                                    SettingsCategory.PRIVACY_SECURITY -> PrivacySecurityCategoryBody(
-                                        settings = settings,
-                                        onUpdateSettings = onUpdateSettings
-                                    )
-                                    SettingsCategory.CAMPUS_TERM -> CampusTermCategoryBody(
-                                        settings = settings,
-                                        onUpdateSettings = onUpdateSettings,
-                                        onOpenDatePicker = { showDatePicker = true },
-                                        onOpenTermMeta = { showTermMetaDialog = true },
-                                        onOpenBellRef = { showBellRefDialog = true },
-                                        onOpenCampusServices = onOpenCampusServices
-                                    )
-                                    SettingsCategory.APPEARANCE_BACKUP_ABOUT -> AppearanceBackupAboutCategoryBody(
-                                        settings = settings,
-                                        availableUpdate = availableUpdate,
-                                        safetySnapshotSummary = safetySnapshotSummary,
-                                        onOpenAppearance = { showAppearanceSheet = true },
-                                        onOpenWidgetsBackup = { showWidgetsBackupSheet = true },
-                                        onOpenAboutUpdate = { showAboutUpdateSheet = true },
-                                        onOpenFeedback = onOpenFeedback
-                                    )
-                                }
-                            }
-                            if (index != SettingsCategory.entries.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        EditorialOverline(
+                            text = "目录",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(HaiyuEditorial.Hairline)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "${SettingsCategory.entries.size.toString().padStart(2, '0')} 组偏好",
+                            style = HaiyuEditorial.Meta,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    EditorialCard(
+                        shape = SETTINGS_DIRECTORY_CARD_SHAPE,
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(
+                            HaiyuEditorial.Hairline,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                        )
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsCategory.entries.forEachIndexed { index, category ->
+                                val expanded = isSettingsCategoryExpanded(expandedCategoryKey, category)
+                                SettingsCategoryDirectoryRow(
+                                    category = category,
+                                    summary = settingsCategorySummary(category, settings, autoBackupCount),
+                                    expanded = expanded,
+                                    onToggle = {
+                                        expandedCategoryKey = toggledSettingsCategoryKey(expandedCategoryKey, category)
+                                    }
                                 )
+                                AnimatedVisibility(
+                                    visible = expanded,
+                                    enter = expandVertically(animationSpec = tween(durationMillis = 220)) +
+                                        fadeIn(animationSpec = tween(durationMillis = 180)),
+                                    exit = shrinkVertically(animationSpec = tween(durationMillis = 200)) +
+                                        fadeOut(animationSpec = tween(durationMillis = 120))
+                                ) {
+                                    when (category) {
+                                        SettingsCategory.SCHEDULE_DISPLAY -> ScheduleDisplayCategoryBody(
+                                            settings = settings,
+                                            onUpdateSettings = onUpdateSettings
+                                        )
+                                        SettingsCategory.REMINDERS -> RemindersCategoryBody(
+                                            settings = settings,
+                                            exactAlarmGranted = exactAlarmGranted,
+                                            notificationsEnabled = notificationsEnabled,
+                                            onUpdateSettings = onUpdateSettings,
+                                            onToggleReminder = onToggleReminder,
+                                            onToggleDailyBriefing = onToggleDailyBriefing,
+                                            onTestNotification = onTestNotification,
+                                            onOpenOemGuide = { showOemGuideDialog = true }
+                                        )
+                                        SettingsCategory.PRIVACY_SECURITY -> PrivacySecurityCategoryBody(
+                                            settings = settings,
+                                            onUpdateSettings = onUpdateSettings
+                                        )
+                                        SettingsCategory.CAMPUS_TERM -> CampusTermCategoryBody(
+                                            settings = settings,
+                                            onUpdateSettings = onUpdateSettings,
+                                            onOpenDatePicker = { showDatePicker = true },
+                                            onOpenTermMeta = { showTermMetaDialog = true },
+                                            onOpenBellRef = { showBellRefDialog = true },
+                                            onOpenCampusServices = onOpenCampusServices
+                                        )
+                                        SettingsCategory.APPEARANCE_BACKUP_ABOUT -> AppearanceBackupAboutCategoryBody(
+                                            settings = settings,
+                                            availableUpdate = availableUpdate,
+                                            safetySnapshotSummary = safetySnapshotSummary,
+                                            onOpenAppearance = { showAppearanceSheet = true },
+                                            onOpenWidgetsBackup = { showWidgetsBackupSheet = true },
+                                            onOpenAboutUpdate = { showAboutUpdateSheet = true },
+                                            onOpenFeedback = onOpenFeedback
+                                        )
+                                    }
+                                }
+                                if (index != SettingsCategory.entries.lastIndex) {
+                                    EditorialHairline(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    )
+                                }
                             }
                         }
                     }

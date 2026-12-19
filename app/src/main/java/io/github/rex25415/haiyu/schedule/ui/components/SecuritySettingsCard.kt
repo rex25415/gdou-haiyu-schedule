@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,9 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +42,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.ui.isDeviceSecureNow
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 
 private val APP_LOCK_GRACE_OPTIONS = listOf(
     0 to "每次验证",
@@ -147,127 +147,133 @@ fun SecuritySettingsCard(
     // 宽限期只在应用锁已开启且设备仍有安全锁屏时才有意义；否则整块隐藏，避免「假生效」的静默写入。
     val graceUsable = settings.appLockEnabled && deviceSecure
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("隐私与安全", style = MaterialTheme.typography.titleMedium)
-            }
-            Spacer(modifier = Modifier.height(6.dp))
+    // 不再自带 Card 外框：直接续在目录的纸面卡里，用一条发丝线 + serif 小节标题分节。
+    Column(modifier = modifier.fillMaxWidth()) {
+        EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "应用锁使用系统锁屏/生物识别验证，不保存独立密码；验证前隐藏内容。",
+                text = "隐私与安全",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "应用锁使用系统锁屏/生物识别验证，不保存独立密码；验证前隐藏内容。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+
+        SettingSwitchRow(
+            title = "应用锁",
+            subtitle = when {
+                !settings.appLockEnabled -> "开启后，冷启动或切回超过宽限期需验证系统锁屏"
+                !deviceSecure -> "系统锁屏已移除，应用锁暂时停用"
+                else -> "冷启动或切回超过宽限期时验证系统锁屏"
+            },
+            checked = settings.appLockEnabled,
+            onCheckedChange = { enabled -> updateAppLock(enabled) }
+        )
+
+        when (notice) {
+            AppLockSecurityNotice.INLINE_HINT -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                InlineLockSetupHint(onOpenSystemSettings = { openSystemSecuritySettings(context) })
+            }
+            AppLockSecurityNotice.ENABLE_REJECTED -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                AppLockAlertCard(
+                    title = "未设置安全锁屏，无法开启应用锁",
+                    body = "请先在系统设置中设置锁屏密码、图案、指纹或面容。",
+                    onOpenSystemSettings = { openSystemSecuritySettings(context) }
+                )
+            }
+            AppLockSecurityNotice.FAIL_OPEN -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                AppLockAlertCard(
+                    title = "重新设置锁屏可恢复保护",
+                    body = "为避免把您锁在门外，当前不会拦截进入；设置锁屏密码、图案、指纹或面容后返回即可恢复。",
+                    onOpenSystemSettings = { openSystemSecuritySettings(context) }
+                )
+            }
+            AppLockSecurityNotice.NONE -> Unit
+        }
+
+        if (graceUsable) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "切回应用时的宽限期",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(SECURITY_SEGMENT_SPACING),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup()
+            ) {
+                APP_LOCK_GRACE_OPTIONS.forEach { (minutes, label) ->
+                    HaiyuCompactSegmentButton(
+                        label = label,
+                        selected = settings.appLockGraceMinutes == minutes,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUpdateSettings { it.copy(appLockGraceMinutes = minutes) }
+                        }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "0 分钟表示每次从后台切回都需验证。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            SettingSwitchRow(
-                title = "应用锁",
-                subtitle = when {
-                    !settings.appLockEnabled -> "开启后，冷启动或切回超过宽限期需验证系统锁屏"
-                    !deviceSecure -> "系统锁屏已移除，应用锁暂时停用"
-                    else -> "冷启动或切回超过宽限期时验证系统锁屏"
-                },
-                checked = settings.appLockEnabled,
-                onCheckedChange = { enabled -> updateAppLock(enabled) }
-            )
-
-            when (notice) {
-                AppLockSecurityNotice.INLINE_HINT -> {
-                    InlineLockSetupHint(onOpenSystemSettings = { openSystemSecuritySettings(context) })
-                }
-                AppLockSecurityNotice.ENABLE_REJECTED -> {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    AppLockAlertCard(
-                        title = "未设置安全锁屏，无法开启应用锁",
-                        body = "请先在系统设置中设置锁屏密码、图案、指纹或面容。",
-                        onOpenSystemSettings = { openSystemSecuritySettings(context) }
-                    )
-                }
-                AppLockSecurityNotice.FAIL_OPEN -> {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    AppLockAlertCard(
-                        title = "重新设置锁屏可恢复保护",
-                        body = "为避免把您锁在门外，当前不会拦截进入；设置锁屏密码、图案、指纹或面容后返回即可恢复。",
-                        onOpenSystemSettings = { openSystemSecuritySettings(context) }
-                    )
-                }
-                AppLockSecurityNotice.NONE -> Unit
-            }
-
-            if (graceUsable) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "切回应用时的宽限期",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(SECURITY_SEGMENT_SPACING),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup()
-                ) {
-                    APP_LOCK_GRACE_OPTIONS.forEach { (minutes, label) ->
-                        HaiyuCompactSegmentButton(
-                            label = label,
-                            selected = settings.appLockGraceMinutes == minutes,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                onUpdateSettings { it.copy(appLockGraceMinutes = minutes) }
-                            }
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "0 分钟表示每次从后台切回都需验证。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            SecurityDivider()
-
-            SettingSwitchRow(
-                title = "防截屏与最近任务预览保护",
-                subtitle = "开启后截屏/录屏受限、最近任务隐藏预览；应用内导出与分享不受影响。",
-                checked = settings.screenCaptureProtected,
-                onCheckedChange = { enabled ->
-                    onUpdateSettings { it.copy(screenCaptureProtected = enabled) }
-                }
-            )
-
-            SecurityDivider()
-
-            SettingSwitchRow(
-                title = "锁屏通知隐私",
-                subtitle = "锁屏只显示通用提醒，隐藏课程、教师、教室、DDL 与简报；解锁后完整显示。",
-                checked = settings.lockScreenPrivacy,
-                onCheckedChange = { enabled ->
-                    onUpdateSettings { it.copy(lockScreenPrivacy = enabled) }
-                }
-            )
         }
+
+        SecurityDivider()
+
+        SettingSwitchRow(
+            title = "防截屏与最近任务预览保护",
+            subtitle = "开启后截屏/录屏受限、最近任务隐藏预览；应用内导出与分享不受影响。",
+            checked = settings.screenCaptureProtected,
+            onCheckedChange = { enabled ->
+                onUpdateSettings { it.copy(screenCaptureProtected = enabled) }
+            }
+        )
+
+        SecurityDivider()
+
+        SettingSwitchRow(
+            title = "锁屏通知隐私",
+            subtitle = "锁屏只显示通用提醒，隐藏课程、教师、教室、DDL 与简报；解锁后完整显示。",
+            checked = settings.lockScreenPrivacy,
+            onCheckedChange = { enabled ->
+                onUpdateSettings { it.copy(lockScreenPrivacy = enabled) }
+            }
+        )
     }
 }
 
 @Composable
 private fun SecurityDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(vertical = 10.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    EditorialHairline(
+        modifier = Modifier.padding(vertical = 9.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     )
 }
 
@@ -278,8 +284,12 @@ private fun SecurityDivider() {
 @Composable
 private fun InlineLockSetupHint(onOpenSystemSettings: () -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.75f),
-        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+        border = BorderStroke(
+            HaiyuEditorial.Hairline,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -330,7 +340,11 @@ private fun AppLockAlertCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+        border = BorderStroke(
+            HaiyuEditorial.Hairline,
+            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

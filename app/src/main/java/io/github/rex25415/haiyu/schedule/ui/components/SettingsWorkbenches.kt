@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,20 +34,15 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.HideImage
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -69,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +79,12 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.SignatureTrustState
 import io.github.rex25415.haiyu.schedule.update.SignatureVerificationResult
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.widget.CompactSquareWidgetProvider
 import io.github.rex25415.haiyu.schedule.widget.CountdownWidgetProvider
@@ -318,6 +321,65 @@ internal fun SettingSwitchRow(
     }
 }
 
+/** 底部弹层页眉：潮汐小签 + overline + serif 标题，与设置目录页头同一套 Coastal Editorial 刊头语言。 */
+@Composable
+private fun WorkbenchSheetHeader(
+    overline: String,
+    title: String
+) {
+    // 22sp（1.3× 时收到 19sp）：最长标题「应用更新、开源与隐私合规」在窄屏大字号下也不掉孤字。
+    val isLargeFont = LocalDensity.current.fontScale > 1.1f
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HaiyuTideMark(
+                modifier = Modifier
+                    .width(22.dp)
+                    .height(8.dp),
+                color = MaterialTheme.colorScheme.primary,
+                alpha = 0.85f,
+                strokeWidth = 1.05.dp
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            EditorialOverline(text = overline)
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = if (isLargeFont) 19.sp else 22.sp,
+                lineHeight = if (isLargeFont) 26.sp else 28.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/** 弹层内的小节眉题（sans overline）。 */
+@Composable
+private fun WorkbenchSectionLabel(text: String, modifier: Modifier = Modifier) {
+    EditorialOverline(
+        text = text,
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+/** 弹层内的小节标题：serif 17sp，低于页面主标题一档。 */
+@Composable
+private fun WorkbenchSectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        modifier = modifier,
+        style = MaterialTheme.typography.headlineSmall.copy(
+            fontSize = 17.sp,
+            lineHeight = 23.sp,
+            fontWeight = FontWeight.Medium
+        ),
+        color = MaterialTheme.colorScheme.onSurface
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceWorkbenchSheet(
@@ -339,37 +401,46 @@ fun AppearanceWorkbenchSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = HaiyuEditorial.PageHorizontal)
+                .padding(top = 2.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("主题装扮与课表壁纸", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
+            WorkbenchSheetHeader(
+                overline = "海屿空间 · 外观",
+                title = "主题装扮与课表壁纸"
+            )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("配色方案", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup()
+            // 配色方案：三张「色票」式纸面单选行（双色圆徽 + 名称/描述 + 墨绿勾），取代一排同重任分段。
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                WorkbenchSectionLabel("配色方案")
+                EditorialCard(
+                    shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    AppThemePalette.entries.forEach { p ->
-                        HaiyuCompactSegmentButton(
-                            label = p.label,
-                            selected = settings.themePalette == p,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onUpdateSettings { it.copy(themePalette = p) } }
-                        )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
+                    ) {
+                        AppThemePalette.entries.forEachIndexed { index, palette ->
+                            PaletteTicketRow(
+                                palette = palette,
+                                selected = settings.themePalette == palette,
+                                onSelect = { onUpdateSettings { it.copy(themePalette = palette) } }
+                            )
+                            if (index != AppThemePalette.entries.lastIndex) {
+                                EditorialHairline(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("深浅模式", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                WorkbenchSectionLabel("深浅模式")
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
@@ -394,10 +465,10 @@ fun AppearanceWorkbenchSheet(
                 onCheckedChange = { v -> onUpdateSettings { it.copy(compactScheduleBanner = v) } }
             )
 
-            HorizontalDivider()
+            EditorialHairline()
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("自定义课表壁纸（零权限）", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                WorkbenchSectionTitle("自定义课表壁纸（零权限）")
                 Text(
                     text = "精选喜欢的风景或纯色图作为周课表底图，图片仅压缩保存在本机私有目录，不申请系统相册权限。",
                     style = MaterialTheme.typography.bodySmall,
@@ -408,14 +479,19 @@ fun AppearanceWorkbenchSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    FilledTonalButton(
+                    Button(
                         onClick = onPickWallpaper,
                         enabled = !isImportingWallpaper,
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         if (isImportingWallpaper) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("正在导入处理...", fontSize = 12.5.sp)
                         } else {
@@ -428,7 +504,7 @@ fun AppearanceWorkbenchSheet(
                         OutlinedButton(
                             onClick = onClearWallpaper,
                             enabled = !isImportingWallpaper,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.HideImage, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -439,7 +515,7 @@ fun AppearanceWorkbenchSheet(
                 OutlinedButton(
                     onClick = onPickWallpaperFromFiles,
                     enabled = !isImportingWallpaper,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -458,7 +534,7 @@ fun AppearanceWorkbenchSheet(
                         } else {
                             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -505,6 +581,98 @@ fun AppearanceWorkbenchSheet(
                         },
                         valueRange = 0.62f..1.0f,
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 外观面板里的「色票」单选行：纸底 + 墨色圆点预览当前 palette 的两枚主题角色
+ * （不写死颜色、不新增主题），选中时整行淡墨绿洗底 + 墨绿勾。
+ * 保持 RadioButton 语义与 56dp 触控高度。
+ */
+@Composable
+private fun PaletteTicketRow(
+    palette: AppThemePalette,
+    selected: Boolean,
+    onSelect: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val preview = remember(palette, darkSurface) { haiYuColorScheme(palette, isDark = darkSurface) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            // 不额外 clip：选中态淡墨绿洗底铺满整行，靠外层 EditorialCard 的 18dp 圆角裁边。
+            .background(if (selected) colorScheme.primary.copy(alpha = 0.055f) else Color.Transparent)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onSelect
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            color = preview.background,
+            shape = CircleShape,
+            border = BorderStroke(
+                HaiyuEditorial.Hairline,
+                if (selected) {
+                    colorScheme.primary.copy(alpha = 0.7f)
+                } else {
+                    colorScheme.outlineVariant.copy(alpha = 0.9f)
+                }
+            ),
+            modifier = Modifier.size(30.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(preview.primary)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = palette.label,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = palette.desc,
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Surface(
+            color = if (selected) colorScheme.primary else Color.Transparent,
+            shape = CircleShape,
+            border = if (selected) {
+                null
+            } else {
+                BorderStroke(HaiyuEditorial.Hairline, colorScheme.outlineVariant.copy(alpha = 0.75f))
+            },
+            modifier = Modifier.size(22.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = colorScheme.onPrimary,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
@@ -580,100 +748,101 @@ fun WidgetsBackupWorkbenchSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = HaiyuEditorial.PageHorizontal)
+                .padding(top = 2.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("桌面小组件与数据备份", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
+            WorkbenchSheetHeader(
+                overline = "海屿空间 · 数据",
+                title = "桌面小组件与数据备份"
+            )
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
+            EditorialCard(
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(HaiyuEditorial.CardPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-            Text("桌面小组件支持（4 款深浅自适应）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    WorkbenchSectionTitle("桌面小组件支持（4 款深浅自适应）")
                     Text(
-                text = "可直接点右侧「放到桌面」快捷添置；若部分桌面拦截，也可长按桌面空白处 →「小组件」手动添加。",
+                        text = "可直接点右侧「放到桌面」快捷添置；若部分桌面拦截，也可长按桌面空白处 →「小组件」手动添加。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        widgetCatalog.forEach { entry ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        widgetCatalog.forEachIndexed { idx, entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Surface(
+                                            color = Color.Transparent,
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = BorderStroke(
+                                                HaiyuEditorial.Hairline,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                            )
                                         ) {
                                             Text(
-                                                text = entry.title,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false
+                                                text = entry.sizeBadge,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                             )
-                                            Surface(
-                                                color = MaterialTheme.colorScheme.primaryContainer,
-                                                shape = RoundedCornerShape(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = entry.sizeBadge,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                )
-                                            }
                                         }
-                                        Text(
-                                            text = entry.subtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
-                                    FilledTonalButton(
-                                        onClick = {
-                                            val outcome = WidgetScheduleHelper.requestPinWidget(
-                                                context = context,
-                                                providerClass = entry.providerClass,
-                                                requestCode = entry.requestCode
-                                            )
-                                            pinFeedback = when (outcome) {
-                                                PinWidgetOutcome.REQUESTED ->
-                                                    true to "已向桌面发起添置「${entry.title}（${entry.sizeBadge}）」，请在系统弹窗确认。"
-                                                PinWidgetOutcome.UNSUPPORTED_LAUNCHER,
-                                                PinWidgetOutcome.FAILED ->
-                                                    false to "当前桌面暂不支持应用内添置，请长按桌面空白处 →「小组件」查找「海屿${entry.title}」。"
-                                            }
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("放到桌面", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                                    }
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = entry.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
+                                OutlinedButton(
+                                    onClick = {
+                                        val outcome = WidgetScheduleHelper.requestPinWidget(
+                                            context = context,
+                                            providerClass = entry.providerClass,
+                                            requestCode = entry.requestCode
+                                        )
+                                        pinFeedback = when (outcome) {
+                                            PinWidgetOutcome.REQUESTED ->
+                                                true to "已向桌面发起添置「${entry.title}（${entry.sizeBadge}）」，请在系统弹窗确认。"
+                                            PinWidgetOutcome.UNSUPPORTED_LAUNCHER,
+                                            PinWidgetOutcome.FAILED ->
+                                                false to "当前桌面暂不支持应用内添置，请长按桌面空白处 →「小组件」查找「海屿${entry.title}」。"
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+                                ) {
+                                    Text("放到桌面", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            if (idx != widgetCatalog.lastIndex) {
+                                EditorialHairline(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                )
                             }
                         }
                     }
@@ -684,7 +853,7 @@ fun WidgetsBackupWorkbenchSheet(
                             } else {
                                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -699,19 +868,19 @@ fun WidgetsBackupWorkbenchSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilledTonalButton(
+                        OutlinedButton(
                             onClick = onRefreshWidget,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Text("刷新全部小组件", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        FilledTonalButton(
+                        OutlinedButton(
                             onClick = onExportIcs,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -721,16 +890,15 @@ fun WidgetsBackupWorkbenchSheet(
                 }
             }
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
+            EditorialCard(
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(HaiyuEditorial.CardPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("换机迁移与本地备份", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    WorkbenchSectionTitle("换机迁移与本地备份")
                     Text(
                         text = "全量备份包含课表、作业 DDL、成绩、考试与个性化设置（不含学号密码）；提示：课表高清长图与同班分享码请在「课表 → 右上工具箱」使用。",
                         style = MaterialTheme.typography.bodySmall,
@@ -740,21 +908,21 @@ fun WidgetsBackupWorkbenchSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilledTonalButton(
+                        Button(
                             onClick = onExportFullBackup,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("导出全量备份", fontSize = 12.sp)
                         }
-                        FilledTonalButton(
+                        OutlinedButton(
                             onClick = onLaunchBackupRestore,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -763,7 +931,7 @@ fun WidgetsBackupWorkbenchSheet(
                     }
                     OutlinedButton(
                         onClick = onExportEncryptedBackup,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -780,7 +948,7 @@ fun WidgetsBackupWorkbenchSheet(
                     OutlinedButton(
                         onClick = onUndoLastBulkAction,
                         enabled = undoSnapshotSummary != null,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -803,9 +971,9 @@ fun WidgetsBackupWorkbenchSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    FilledTonalButton(
+                    OutlinedButton(
                         onClick = onOpenAutoBackup,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -834,14 +1002,14 @@ fun WidgetsBackupWorkbenchSheet(
                 OutlinedButton(
                     onClick = { onDismiss(); onLoadDemoData() },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Text("加载示例课表", fontSize = 12.5.sp)
                 }
                 OutlinedButton(
                     onClick = { onDismiss(); onRequestClearData() },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Icon(
                         Icons.Rounded.DeleteForever,
@@ -860,6 +1028,7 @@ fun WidgetsBackupWorkbenchSheet(
 private data class WorkbenchSigStyle(
     val bg: Color,
     val fg: Color,
+    val iconTint: Color,
     val icon: ImageVector,
     val title: String,
     val desc: String
@@ -891,26 +1060,31 @@ fun AboutUpdateWorkbenchSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = HaiyuEditorial.PageHorizontal)
+                .padding(top = 2.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("应用更新、开源与隐私合规", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
+            WorkbenchSheetHeader(
+                overline = "海屿空间 · 关于",
+                title = "应用更新、开源与隐私合规"
+            )
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
+            EditorialCard(
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.padding(HaiyuEditorial.CardPadding),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = "海屿空间 v${BuildConfig.VERSION_NAME}（build ${BuildConfig.VERSION_CODE}）",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 17.sp,
+                            lineHeight = 23.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = updateStatusSummary
@@ -932,7 +1106,7 @@ fun AboutUpdateWorkbenchSheet(
                             enabled = !isCheckingUpdate,
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             if (isCheckingUpdate) {
                                 CircularProgressIndicator(
@@ -949,11 +1123,11 @@ fun AboutUpdateWorkbenchSheet(
                                 )
                             }
                         }
-                        FilledTonalButton(
+                        OutlinedButton(
                             onClick = { onDismiss(); onOpenShareApp() },
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -968,7 +1142,7 @@ fun AboutUpdateWorkbenchSheet(
                             onClick = { onDismiss(); onOpenFeedback() },
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -978,7 +1152,7 @@ fun AboutUpdateWorkbenchSheet(
                             onClick = { onDismiss(); onOpenGitHubRepo() },
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1000,17 +1174,21 @@ fun AboutUpdateWorkbenchSheet(
                 }
             }
 
+            EditorialHairline()
+
             val sigStyle = when (signatureInfo.state) {
                 SignatureTrustState.VERIFIED_ORIGINAL -> WorkbenchSigStyle(
-                    bg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                    fg = MaterialTheme.colorScheme.onPrimaryContainer,
+                    bg = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    fg = MaterialTheme.colorScheme.onSurface,
+                    iconTint = MaterialTheme.colorScheme.primary,
                     icon = Icons.Rounded.VerifiedUser,
                     title = "安装包签名验真通过（海屿空间原版构建）",
                     desc = "证书指纹：${signatureInfo.shortFingerprint}\n包名：${BuildConfig.APPLICATION_ID}"
                 )
                 SignatureTrustState.DEBUG_LOCAL_BUILD -> WorkbenchSigStyle(
-                    bg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                    fg = MaterialTheme.colorScheme.onSecondaryContainer,
+                    bg = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    fg = MaterialTheme.colorScheme.onSurface,
+                    iconTint = MaterialTheme.colorScheme.secondary,
                     icon = Icons.Rounded.Code,
                     title = "本地开发编译构建（Debug）",
                     desc = "证书指纹：${signatureInfo.shortFingerprint} · 源码自行编译版本"
@@ -1018,6 +1196,7 @@ fun AboutUpdateWorkbenchSheet(
                 SignatureTrustState.THIRD_PARTY_MODIFIED -> WorkbenchSigStyle(
                     bg = MaterialTheme.colorScheme.errorContainer,
                     fg = MaterialTheme.colorScheme.onErrorContainer,
+                    iconTint = MaterialTheme.colorScheme.onErrorContainer,
                     icon = Icons.Rounded.WarningAmber,
                     title = "警告：非原作者发布签名（疑似第三方重签）",
                     desc = "指纹 ${signatureInfo.shortFingerprint} 与原版不符，请前往开源主页下载纯净原版。"
@@ -1025,24 +1204,38 @@ fun AboutUpdateWorkbenchSheet(
             }
             Surface(
                 color = sigStyle.bg,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+                border = BorderStroke(
+                    HaiyuEditorial.Hairline,
+                    if (signatureInfo.state == SignatureTrustState.THIRD_PARTY_MODIFIED) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    }
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
                     Icon(
                         imageVector = sigStyle.icon,
                         contentDescription = null,
-                        tint = sigStyle.fg,
+                        tint = sigStyle.iconTint,
                         modifier = Modifier.size(18.dp).padding(top = 1.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
-                        Text(sigStyle.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = sigStyle.fg)
+                        Text(
+                            sigStyle.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = sigStyle.fg
+                        )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(sigStyle.desc, style = MaterialTheme.typography.labelSmall, color = sigStyle.fg.copy(alpha = 0.88f))
                     }
                 }
             }
+
+            EditorialHairline()
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
@@ -1059,7 +1252,7 @@ fun AboutUpdateWorkbenchSheet(
             OutlinedButton(
                 onClick = { onDismiss(); onLogoutJwSession() },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
