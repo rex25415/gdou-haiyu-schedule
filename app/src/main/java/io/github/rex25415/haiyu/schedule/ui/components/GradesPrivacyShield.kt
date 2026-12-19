@@ -3,17 +3,18 @@ package io.github.rex25415.haiyu.schedule.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,12 +28,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -102,7 +115,12 @@ internal fun GradesPrivacyShieldCard(
                 Text(
                     text = "成绩已隐藏",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    // 重新隐藏后遮罩卡取代成绩内容：作为标题 + 断言式播报，读屏无需移动焦点即可听到「成绩已隐藏」。
+                    modifier = Modifier.semantics {
+                        heading()
+                        liveRegion = LiveRegionMode.Assertive
+                    }
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -117,7 +135,7 @@ internal fun GradesPrivacyShieldCard(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Visibility,
@@ -139,44 +157,76 @@ internal fun GradesPrivacyShieldCard(
     }
 }
 
-/** 临时显示期间固定在成绩列表顶部的提示条，提供一键「重新隐藏」。 */
+/**
+ * 临时显示期间固定在成绩列表顶部的提示条，提供一键「重新隐藏」。
+ *
+ * v5 减重：视觉底板压成 40dp 高（由 48dp 高的整行居中绘制，上下各留 4dp 呼吸），
+ * 但「重新隐藏」仍是完整的 48dp 高触控按钮（无可见底板，叠在绘制底板之上），
+ * 文案「隐私遮罩已开启 · 成绩仅本次可见」与门禁 / 自动隐藏逻辑均不变。
+ */
 @Composable
 internal fun GradesPrivacyRevealedBar(
     onHide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Visibility,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "隐私遮罩已开启 · 成绩仅本次可见",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
+    val barColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
+    val barShape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .drawBehind {
+                val inset = 4.dp.toPx()
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset(0f, inset),
+                    size = Size(size.width, (size.height - inset * 2f).coerceAtLeast(0f)),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
                 )
             }
-            TextButton(onClick = onHide, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-                Text("重新隐藏", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            .semantics { stateDescription = "成绩隐私遮罩已开启，当前仅本次可见" }
+            .padding(start = 12.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Visibility,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = GRADES_PRIVACY_ONCE_TEXT,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(2.dp))
+        Surface(
+            color = Color.Transparent,
+            shape = barShape,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(barShape)
+                .clickable(role = Role.Button, onClickLabel = "重新隐藏成绩") { onHide() }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 10.dp)
+            ) {
+                Text(
+                    text = GRADES_PRIVACY_HIDE_LABEL,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }
