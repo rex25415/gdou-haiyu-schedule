@@ -50,6 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 
 /**
  * 课表首页顶部单行头部：左侧周次 / 校区 / 学期进度，右侧三个高频操作（刷新 / 周-日视图 / 百宝箱）。
@@ -81,9 +84,9 @@ internal fun ScheduleTopHeader(
     // 这样左侧「第 N 周 + 校区胶囊」不会在 393dp 1.3× 下挤到只剩省略号；普通字号保持 24sp 不变。
     val isLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
     val weekTitleStyle = if (isLargeFont) {
-        MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 29.sp)
+        MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, lineHeight = 29.sp)
     } else {
-        MaterialTheme.typography.headlineSmall
+        MaterialTheme.typography.headlineLarge.copy(fontSize = 29.sp, lineHeight = 35.sp)
     }
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -92,11 +95,33 @@ internal fun ScheduleTopHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 2.dp),
+                .padding(start = 20.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                // Coastal Editorial masthead：极小潮汐线 + 字距拉开的眉题，像一本校园周历的刊头。
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    HaiyuTideMark(
+                        modifier = Modifier.width(24.dp).height(9.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        alpha = 0.9f,
+                        strokeWidth = 1.1.dp
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "海屿空间 · 周历",
+                        style = HaiyuEditorial.Wordmark,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(1.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -130,11 +155,12 @@ internal fun ScheduleTopHeader(
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)),
                         modifier = Modifier
                             .heightIn(min = 32.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = "查看作息时间",
@@ -158,7 +184,7 @@ internal fun ScheduleTopHeader(
                                 fontSize = 10.5.sp,
                                 lineHeight = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -189,9 +215,9 @@ internal fun ScheduleTopHeader(
                     if (selectedWeek != actualCurrentWeek) {
                         Surface(
                             color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                                 .clickable(
                                     role = Role.Button,
                                     onClickLabel = "回到第 $actualCurrentWeek 周",
@@ -216,8 +242,9 @@ internal fun ScheduleTopHeader(
             Spacer(modifier = Modifier.width(4.dp))
 
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(999.dp)
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -232,6 +259,7 @@ internal fun ScheduleTopHeader(
                         loading = isRefreshingSchedule,
                         onClick = onQuickRefresh
                     )
+                    HeaderToolDivider()
                     HeaderActionButton(
                         icon = if (isDayViewMode) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
                         contentDescription = "切换周/日视图",
@@ -244,6 +272,7 @@ internal fun ScheduleTopHeader(
                         stateDescription = if (isDayViewMode) "当前为日视图，点击切换到周视图" else "当前为周视图，点击切换到日视图",
                         onClick = onToggleDayView
                     )
+                    HeaderToolDivider()
                     HeaderActionButton(
                         icon = Icons.Rounded.DashboardCustomize,
                         contentDescription = "课表百宝箱",
@@ -254,6 +283,16 @@ internal fun ScheduleTopHeader(
             }
         }
     }
+}
+
+@Composable
+private fun HeaderToolDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(18.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f))
+    )
 }
 
 @Composable
@@ -272,13 +311,6 @@ private fun HeaderActionButton(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(
-                if (active && enabled) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
-                } else {
-                    Color.Transparent
-                }
-            )
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -308,6 +340,16 @@ private fun HeaderActionButton(
                 contentDescription = contentDescription,
                 tint = tint,
                 modifier = Modifier.size(20.dp)
+            )
+        }
+        if (active && enabled) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+                    .size(3.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
             )
         }
     }

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 
 /**
  * 课表首页「网格上方工具行」：状态入口 + 课程范围胶囊。
@@ -89,7 +90,7 @@ internal fun ScheduleStatusChipRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 1.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.Top
     ) {
         FlowRow(
@@ -100,19 +101,19 @@ internal fun ScheduleStatusChipRow(
             orderedKinds.forEach { kind ->
                 when (kind) {
                     ScheduleStatusChipKind.CONFLICT -> ScheduleStatusChip(
-                        containerColor = if (isDark) Color(0xFF4A2516) else Color(0xFFFFEFE2),
-                        contentColor = if (isDark) Color(0xFFFFD8C2) else Color(0xFF8C3200),
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         icon = Icons.Rounded.WarningAmber,
-                        iconTint = if (isDark) Color(0xFFFFB085) else Color(0xFFC84B00),
+                        iconTint = MaterialTheme.colorScheme.tertiary,
                         text = conflictChipLabel(conflictClusterCount),
                         contentDescription = "本周 ${conflictChipLabel(conflictClusterCount)}，点击查看",
                         onClick = onOpenConflicts
                     )
                     ScheduleStatusChipKind.EXAMS -> ScheduleStatusChip(
-                        containerColor = if (isDark) Color(0xFF472C10) else Color(0xFFFFF0DB),
-                        contentColor = if (isDark) Color(0xFFFFE1B3) else Color(0xFF92400E),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         icon = Icons.AutoMirrored.Rounded.EventNote,
-                        iconTint = if (isDark) Color(0xFFFFCA80) else Color(0xFFB45309),
+                        iconTint = MaterialTheme.colorScheme.secondary,
                         text = "本周 $selectedWeekExamCount 场考试",
                         contentDescription = "本周 $selectedWeekExamCount 场考试，点击查看",
                         onClick = onOpenExams
@@ -122,19 +123,16 @@ internal fun ScheduleStatusChipRow(
                         val isCritical = daysLeft <= 1L
                         ScheduleStatusChip(
                             containerColor = when {
-                                isCritical && isDark -> Color(0xFF4E1B1A)
-                                isCritical -> Color(0xFFFFE7E5)
-                                else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
+                                isCritical -> MaterialTheme.colorScheme.errorContainer
+                                else -> MaterialTheme.colorScheme.secondaryContainer
                             },
                             contentColor = when {
-                                isCritical && isDark -> Color(0xFFFFDAD6)
-                                isCritical -> Color(0xFF93000A)
+                                isCritical -> MaterialTheme.colorScheme.onErrorContainer
                                 else -> MaterialTheme.colorScheme.onSecondaryContainer
                             },
                             icon = Icons.AutoMirrored.Rounded.Assignment,
                             iconTint = when {
-                                isCritical && isDark -> Color(0xFFFFB4AB)
-                                isCritical -> Color(0xFFBA1A1A)
+                                isCritical -> MaterialTheme.colorScheme.error
                                 else -> MaterialTheme.colorScheme.primary
                             },
                             text = ddlChipLabel(
@@ -151,7 +149,7 @@ internal fun ScheduleStatusChipRow(
                         )
                     }
                     ScheduleStatusChipKind.PRACTICE_WEEK -> ScheduleStatusChip(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         icon = Icons.Rounded.School,
                         iconTint = MaterialTheme.colorScheme.primary,
@@ -160,10 +158,10 @@ internal fun ScheduleStatusChipRow(
                         onClick = onOpenPracticeCourses
                     )
                     ScheduleStatusChipKind.SYNC_CHANGES -> ScheduleStatusChip(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.9f),
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         icon = Icons.Rounded.Campaign,
-                        iconTint = MaterialTheme.colorScheme.tertiary,
+                        iconTint = MaterialTheme.colorScheme.primary,
                         text = "调课动态 · $latestSyncChangeCount",
                         contentDescription = "调课动态 · $latestSyncChangeCount 项变更，点击查看",
                         onClick = onOpenSyncChanges
@@ -212,17 +210,17 @@ internal fun ScheduleScopeChip(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val border = if (showNonCurrentWeekCourses) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
     } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.95f))
     }
     Surface(
         color = container,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
         border = border,
         modifier = modifier
             .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
             .clickable(
                 role = Role.Button,
                 onClickLabel = scopeChipOnClickLabel(showNonCurrentWeekCourses),
@@ -277,10 +275,10 @@ private fun ScheduleStatusChip(
 ) {
     Surface(
         color = containerColor,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
         modifier = modifier
             .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
             .clickable(
                 role = Role.Button,
                 onClickLabel = contentDescription,
@@ -305,7 +303,8 @@ private fun ScheduleStatusChip(
                 text = text,
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.15.sp,
                 color = contentColor,
                 // M-1：长标签（如长标题临期 DDL）允许 2 行，防止尾部倒计时 / +N 被无提示硬裁；极窄/2.0× 时以省略号收尾。
                 maxLines = STATUS_CHIP_TEXT_MAX_LINES,

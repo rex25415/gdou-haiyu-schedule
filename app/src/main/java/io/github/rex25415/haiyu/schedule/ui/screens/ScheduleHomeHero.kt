@@ -1,6 +1,8 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,11 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -56,6 +60,8 @@ import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
 import io.github.rex25415.haiyu.schedule.data.TermWeekInfo
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -205,17 +211,23 @@ private fun ScheduleNextClassHero(
     }
 
     if (!presentation.usesActiveGradient()) {
-        // 安静预告条：浅 primaryContainer 底，不用渐变，整体高度明显低于 ACTIVE 大卡。
-        val quietBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.78f else 0.62f)
-        val quietFg = MaterialTheme.colorScheme.onPrimaryContainer
+        // Coastal Editorial 安静预告条：暖纸面 + 1dp 发丝线，serif 课名；不用渐变，整体高度低于 ACTIVE 深松绿大卡。
+        val quietBg = MaterialTheme.colorScheme.surfaceContainerLowest
+        val quietFg = MaterialTheme.colorScheme.onSurface
+        val quietShape = RoundedCornerShape(if (isCompactHeight && !isLargeFont) 12.dp else 16.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .padding(horizontal = 16.dp, vertical = 2.dp)
+                .clip(quietShape)
                 .background(quietBg)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.9f else 0.82f),
+                    shape = quietShape
+                )
                 .then(clickModifier)
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(horizontal = 14.dp, vertical = if (isCompactHeight) 5.dp else 8.dp)
         ) {
             val quietContent: @Composable () -> Unit = {
                 if (state.kind == ScheduleHeroKind.IDLE) {
@@ -249,14 +261,19 @@ private fun ScheduleNextClassHero(
 
     // ACTIVE：完整渐变卡（唯一使用渐变的大卡）。
     val startBg = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
-    val endBg = if (isDark) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.tertiary
-    val fgColor = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+    // 同一套墨绿向深处收束（而不是绿→珊瑚的糖果渐变），更像一张印得讲究的深松绿封面。
+    val endBg = if (isDark) {
+        lerp(MaterialTheme.colorScheme.primaryContainer, Color.Black, 0.18f)
+    } else {
+        lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.24f)
+    }
+    val fgColor = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
     val isAdaptiveLargeFont = presentation == ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(if (isCompactHeight && !isAdaptiveLargeFont) 12.dp else 15.dp))
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(if (isCompactHeight && !isAdaptiveLargeFont) 12.dp else HaiyuEditorial.CardRadius))
             .background(Brush.horizontalGradient(listOf(startBg, endBg)))
             .then(clickModifier)
             .padding(
@@ -268,6 +285,18 @@ private fun ScheduleNextClassHero(
                 }
             )
     ) {
+        if (!isCompactPresentation) {
+            HaiyuTideMark(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 68.dp)
+                    .width(92.dp)
+                    .height(26.dp),
+                color = fgColor,
+                alpha = 0.14f,
+                strokeWidth = 1.5.dp
+            )
+        }
         if (compactDensity != null) {
             // 大字号 + 紧凑高度：单行渐变条（字号封顶 1.15×）。
             CompositionLocalProvider(LocalDensity provides compactDensity) {
@@ -321,8 +350,9 @@ private fun QuietIdleRow(
         Text(
             text = state.title,
             color = fgColor,
-            fontSize = 12.5.sp,
-            lineHeight = if (isLargeFont) 19.sp else 17.sp,
+            fontFamily = FontFamily.Serif,
+            fontSize = if (isLargeFont) 16.sp else 14.5.sp,
+            lineHeight = if (isLargeFont) 23.sp else 20.sp,
             fontWeight = FontWeight.Medium,
             maxLines = if (isLargeFont) 3 else 2,
             overflow = TextOverflow.Ellipsis
@@ -344,8 +374,8 @@ private fun QuietTomorrowStrip(
     isLargeFont: Boolean,
     onToggleBannerCollapse: (() -> Unit)?
 ) {
-    val titleSize = if (isLargeFont) 15.sp else 14.sp
-    val titleLineHeight = if (isLargeFont) 21.sp else 18.sp
+    val titleSize = if (isLargeFont) 18.sp else 17.sp
+    val titleLineHeight = if (isLargeFont) 25.sp else 23.sp
     val metaSize = if (isLargeFont) 12.5.sp else 11.5.sp
     val metaLineHeight = if (isLargeFont) 18.sp else 14.5.sp
     Row(
@@ -359,9 +389,10 @@ private fun QuietTomorrowStrip(
                 Text(
                     text = state.title,
                     color = fgColor,
+                    fontFamily = FontFamily.Serif,
                     fontSize = titleSize,
                     lineHeight = titleLineHeight,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = if (collapsed) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -381,10 +412,10 @@ private fun QuietTomorrowStrip(
                 }
                 Text(
                     text = "${state.timeText} · ${state.locationText}",
-                    color = fgColor.copy(alpha = 0.9f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = metaSize,
                     lineHeight = metaLineHeight,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = if (isLargeFont) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -420,9 +451,10 @@ private fun QuietTomorrowCompactRow(
         Text(
             text = state.title,
             color = fgColor,
-            fontSize = 13.5.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Serif,
+            fontSize = 15.5.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -430,9 +462,10 @@ private fun QuietTomorrowCompactRow(
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = state.timeText,
-            color = fgColor.copy(alpha = 0.92f),
-            fontSize = 11.5.sp,
-            lineHeight = 15.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = FontFamily.Serif,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -455,15 +488,17 @@ private fun QuietStatusPill(
     fgColor: Color
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(999.dp)
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f))
     ) {
         Text(
             text = text,
-            color = fgColor,
+            color = MaterialTheme.colorScheme.primary,
             fontSize = 10.5.sp,
             lineHeight = 14.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.5.sp,
             maxLines = 1,
             softWrap = false,
             modifier = Modifier
@@ -489,9 +524,10 @@ private fun HeroCompactRow(
         Text(
             text = state.title,
             color = fgColor,
-            fontSize = 13.5.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Serif,
+            fontSize = 15.5.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -500,8 +536,9 @@ private fun HeroCompactRow(
         Text(
             text = state.timeText,
             color = fgColor.copy(alpha = 0.94f),
-            fontSize = 11.5.sp,
-            lineHeight = 15.sp,
+            fontFamily = FontFamily.Serif,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -552,9 +589,10 @@ private fun HeroAdaptiveColumn(
                 Text(
                     text = state.title,
                     color = fgColor,
-                    fontSize = 15.5.sp,
-                    lineHeight = 21.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = if (collapsed) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -577,9 +615,10 @@ private fun HeroAdaptiveColumn(
             Text(
                 text = state.timeText,
                 color = fgColor,
+                fontFamily = FontFamily.Serif,
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -625,9 +664,10 @@ private fun HeroExpandedRow(
             Text(
                 text = state.title,
                 color = fgColor,
-                fontSize = 15.5.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Serif,
+                fontSize = 18.sp,
+                lineHeight = 23.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -639,9 +679,10 @@ private fun HeroExpandedRow(
             Text(
                 text = state.timeText,
                 color = fgColor,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Serif,
+                fontSize = 15.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
             )
@@ -673,15 +714,17 @@ private fun HeroStatusPill(
     fgColor: Color
 ) {
     Surface(
-        color = Color.Black.copy(alpha = 0.16f),
-        shape = RoundedCornerShape(999.dp)
+        color = fgColor.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.28f))
     ) {
         Text(
             text = text,
             color = fgColor,
             fontSize = 10.5.sp,
             lineHeight = 14.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
             maxLines = 1,
             softWrap = false,
             modifier = Modifier
@@ -699,7 +742,7 @@ private fun HeroStatusPill(
 private fun HeroConflictPill(count: Int) {
     Surface(
         color = Color(0xFFC23A12),
-        shape = RoundedCornerShape(999.dp)
+        shape = RoundedCornerShape(6.dp)
     ) {
         Text(
             text = "时间冲突×$count",
@@ -721,7 +764,7 @@ private fun HeroConflictPill(count: Int) {
 private fun HeroStaggeredPill() {
     Surface(
         color = Color(0xFFFFD580),
-        shape = RoundedCornerShape(999.dp)
+        shape = RoundedCornerShape(6.dp)
     ) {
         Text(
             text = "错峰",

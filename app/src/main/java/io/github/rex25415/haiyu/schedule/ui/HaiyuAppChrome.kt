@@ -1,21 +1,30 @@
 package io.github.rex25415.haiyu.schedule.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -25,9 +34,13 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
@@ -55,40 +68,82 @@ internal fun HaiyuBottomNavigation(
     hasSettingsBadge: Boolean,
     onSelectTab: (Int) -> Unit
 ) {
-    Column {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+    ) {
         HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.42f)
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.88f else 0.78f)
         )
-        NavigationBar {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(64.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
             tabs.forEachIndexed { idx, tab ->
                 val selected = currentTab == idx
                 val showUpdateBadge = idx == SETTINGS_TAB_INDEX && hasSettingsBadge
-                // v5 a11y：NavigationBarItem 内部已是 selectable(selected, role = Role.Tab) 的单一合并节点
-                // （图标/标签都并入该节点）。图标若再写 contentDescription = tab.label，会与 label 的
-                // Text 组成两份相同文字造成重复播报；这里图标只保留视觉，名称由 label 提供。
-                // 角标圆点本身无文本/描述，用 stateDescription 把“有更新”并入同一节点（保留选中态措辞）。
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelectTab(idx) },
-                    icon = {
-                        if (showUpdateBadge) {
-                            BadgedBox(badge = { Badge() }) {
-                                Icon(tab.icon, contentDescription = null)
+                val content = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                // Coastal Editorial 底栏：暖纸底 + 发丝线；选中项用墨色/主色 + 一小段潮汐短线，
+                // 不使用默认 M3 的填充药丸。仍由 selectable(role=Tab) 提供单一可访问节点；
+                // 图标不再重复朗读，名称只来自 label；角标通过 stateDescription 并入节点。
+                Column(
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(64.dp)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(idx) }
+                        )
+                        .semantics(mergeDescendants = true) {
+                            if (showUpdateBadge) {
+                                stateDescription = if (selected) "已选中，有更新或提示" else "未选中，有更新或提示"
                             }
-                        } else {
-                            Icon(tab.icon, contentDescription = null)
                         }
-                    },
-                    label = { Text(tab.label) },
-                    modifier = if (showUpdateBadge) {
-                        Modifier.semantics {
-                            stateDescription = if (selected) "已选中，有更新或提示" else "未选中，有更新或提示"
+                        .padding(top = 6.dp, bottom = 4.dp)
+                ) {
+                    if (showUpdateBadge) {
+                        BadgedBox(badge = {
+                            Badge(containerColor = MaterialTheme.colorScheme.tertiary)
+                        }) {
+                            Icon(tab.icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
                         }
                     } else {
-                        Modifier
+                        Icon(tab.icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
                     }
-                )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = tab.label,
+                        color = content,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(if (selected) 16.dp else 0.dp)
+                            .height(2.dp)
+                            .background(
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = CircleShape
+                            )
+                    )
+                }
             }
         }
     }
