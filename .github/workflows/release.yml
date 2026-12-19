@@ -24,7 +24,7 @@ on:
         default: false
         type: boolean
       dry_run:
-        description: '仅云端校验与正式签名打包（不提交不公开 Release，用于验证 Secrets 与发版流水线）'
+        description: '仅云端校验与正式签名打包（不创建 tag/Release、不提交、不改 latest.json；签名 APK 仅作为 Actions artifact 保留 3 天供发版前复核）'
         required: false
         default: false
         type: boolean
@@ -370,9 +370,18 @@ jobs:
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "$APK_OUT" --clobber
             gh release edit "$TAG_NAME" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_notes.md" "$PRE_FLAG" "$LATEST_FLAG"
-          else
-            gh release create "$TAG_NAME" "$APK_OUT" "$PRE_FLAG" "$LATEST_FLAG" $TARGET_OPT --title "$TITLE" --notes-file "$RUNNER_TEMP/release_notes.md"
-          fi
+            else
+              gh release create "$TAG_NAME" "$APK_OUT" "$PRE_FLAG" "$LATEST_FLAG" $TARGET_OPT --title "$TITLE" --notes-file "$RUNNER_TEMP/release_notes.md"
+            fi
+
+      - name: Upload signed APK artifact for dry-run review (not a release)
+        if: github.event.inputs.dry_run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: HaiyuSchedule-GDOU-${{ steps.meta.outputs.version_name }}-signed-dry-run
+          path: ${{ steps.apk.outputs.apk_path }}
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Write dry-run verification summary
         if: github.event.inputs.dry_run == 'true'

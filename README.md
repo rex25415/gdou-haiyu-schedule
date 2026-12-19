@@ -1,11 +1,11 @@
 # 🌊 海屿空间（原名海屿课表）· 广海全校区纯净开源学业与课表工具
 
-[![Release](https://img.shields.io/badge/Release-v3.8.0-0C7D72)](https://github.com/rex25415/gdou-haiyu-schedule/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v3.9.0-0C7D72)](https://github.com/rex25415/gdou-haiyu-schedule/releases/latest)
 [![Android CI](https://github.com/rex25415/gdou-haiyu-schedule/actions/workflows/android-ci.yml/badge.svg)](https://github.com/rex25415/gdou-haiyu-schedule/actions/workflows/android-ci.yml)
 [![Android](https://img.shields.io/badge/Android-8.0%20~%2017%20(targetSdk%2036)-3DDC84?logo=android&logoColor=white)](https://rex25415.github.io/gdou-haiyu-schedule/)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-0C7D72)](LICENSE)
 
-专为 **广东海洋大学三校区（湖光主校区 · 海滨校区 · 阳江校区）** 适配的纯原生 **Kotlin + Jetpack Compose + Material 3** 安卓课表与学业空间（完全免费、零广告、免校园网教务同步、分楼精准错峰、官网公告校历直达、成绩 GPA 去重与反推、空教室自习查询及四款桌面小组件）；v3.8.0 起进一步支持应用锁/防截屏/锁屏通知隐私、加密备份与数据时光机、今日/本周议程、DDL 2.0、调课动态与历史学期课表。
+专为 **广东海洋大学三校区（湖光主校区 · 海滨校区 · 阳江校区）** 适配的纯原生 **Kotlin + Jetpack Compose + Material 3** 安卓课表与学业空间（完全免费、零广告、免校园网教务同步、分楼精准错峰、官网公告校历直达、成绩 GPA 去重与反推、空教室自习查询及四款桌面小组件）；v3.8.0 起进一步支持应用锁/防截屏/锁屏通知隐私、加密备份与数据时光机、今日/本周议程、DDL 2.0、调课动态与历史学期课表；**v3.9.0（Quiet Mint）** 完成周课表降噪、全站自适应控件/触控可访问性精修、跨进程同步暖缓存再加速与大规模架构拆分，并新增三个桌面长按快捷方式。
 
 - 🌐 **中文高速下载主页（推荐 · 手机浏览器/QQ 直达，微信请复制进浏览器）**：https://rex25415.github.io/gdou-haiyu-schedule/
 - 📦 **GitHub Releases 发布页**：https://github.com/rex25415/gdou-haiyu-schedule/releases/latest
@@ -75,6 +75,15 @@
 - **并发单飞 + 持久化端点缓存**：options / menu / verify 并发只发一次；全同步不再串行等菜单发现；成绩/考试已验证端点跨进程缓存（白名单校验、失败自动回退），冷启动少做 HTML warmup。
 - **单写者数据层**：本地状态写入统一串行化，避免主线程设置与备份/壁纸/恢复等 IO 线程互相覆盖；顶层 `schemaVersion` 幂等迁移。
 - **可诊断的耗时**：同步操作记录分阶段耗时与请求数（`SyncPerfProfile`），问题反馈自动附带最近一次诊断与崩溃记录。
+
+### 7. v3.9.0「Quiet Mint」：读得清、点得准、刷得快、拆得开
+- **周课表降噪**：非本周课程改为透明底 + 轻虚线框 + 实色单行课名（只显示课名，保留点按加课与读屏「非本周 · 课名」语义），对比度估算由浅色约 2:1 / 暗色约 3:1 提升到 **8.3:1 / 10.2:1**；本周课程保留彩色与基线字号。首页去掉重复周次、截断的实践课名与混用冲突术语；顶部四键 32→44dp、提示条关闭 24→40dp、预告卡收起 21→36/40dp。
+- **全站自适应控件**：空教室、记 DDL、成绩性质、考试预设、公告分类、校区选择、首页状态胶囊等横向滚动 chips 全部改 FlowRow，消除 1080 宽下的半字裁切；触控 ≥40–48dp，选中态与 `onClickLabel`/选中语义补齐。
+- **查空教室首屏直见结果**：首次查询成功后筛选面板默认折叠为实时摘要，点「修改筛选」展开完整面板；加载骨架、刷新保留旧结果、首次失败内联原因+重试；空教室上下文持久缓存 10 分钟。
+- **记 DDL 2.0 表单与列表**：默认日期改为**明天**并高亮；五组 chips 换行；课程全量可展开/筛选（不再 `take(10)` 硬截）；保留手输日期/时间与行内错误说明；提醒「默认提醒」含义写清。成绩工具栏 3 行→2 行，GPA 主卡重排，考试操作收为置顶+更多；设置隐私卡瘦身、无锁屏时宽限期整块隐藏不静默写设置、简报五档搬到提醒卡；百宝箱统一白卡+薄荷图标+真实数量 Badge。
+- **后端再加速**：options 默认端点直连优先（失败回退旧发现并复用响应）、成绩/考试/等级考默认端点先行、正则预编译；持久暖缓存覆盖 term options（10 分钟）、校历（30 分钟）、空教室上下文（10 分钟）并严格校验 TTL/绑定/fallback，`forceRefresh`/退出可清。真机 profile：冷进程快刷 **1 请求 / 900ms**（options 17ms、verify 0ms）、温快刷 **1 请求 / 655ms**、全同步 **6 请求 / 624ms**；全同步端到端 703–937ms（基线 1141ms）。冷启动端到端受校园网/调度波动大，不宣称固定大幅百分比。
+- **长按快捷方式**：桌面新增「记 DDL」（直接打开新建表单）、「查空教室」、「刷新课表」；应用锁锁定时不执行刷新/校验/查询副作用，解锁后消费。
+- **架构与验证**：`ScheduleScreen` 2358→820 行、`HaiyuApp` 1672→1008 行、`AppRepository` 1582→790 行、`GdouNativeSyncEngine` 3969→3515 非空行；新增 25 个周课表逻辑测试与数据层存储/缓存 codec 测试；**430 项 JVM 单测（42 套件）全绿、Lint 0 Errors**；Android 15 模拟器完成浅/暗首页、空教室折叠、DDL 快捷方式、备份恢复与锁定时快捷方式门控回归。已知边界与未逐项设备回归见 [CHANGELOG](CHANGELOG.md)。
 
 ---
 
