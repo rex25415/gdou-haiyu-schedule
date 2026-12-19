@@ -701,17 +701,17 @@ private fun WeekGridCourseCard(
     }
     val titleFontSize = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 10.8.sp else 9.8.sp
-        GridRowDensity.STANDARD -> if (dayCount == 5) 11.5.sp else 11.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 11.5.sp else 10.5.sp
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 13.sp else 12.sp
     }
     val titleLineHeight = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 12.5.sp else 11.3.sp
-        GridRowDensity.STANDARD -> if (dayCount == 5) 14.sp else 13.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 14.sp else 12.5.sp
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 16.sp else 14.5.sp
     }
     val locFontSize = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 8.8.sp else 8.2.sp
-        GridRowDensity.STANDARD -> 9.5.sp
+        GridRowDensity.STANDARD -> if (dayCount == 5) 9.5.sp else 8.8.sp
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 10.5.sp else 9.8.sp
     }
     val locLineHeight = when (rowDensity) {
@@ -902,8 +902,10 @@ private fun WeekGridOutOfWeekCourseCard(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
-    // Keep the quiet preview on the same type scale as the current-week card so the hierarchy is
-    // expressed by fill / accent / weight instead of by making preview text smaller.
+    // Quiet previews follow the baseline card type scale, except 7-day STANDARD: its title stays
+    // 11sp for legibility while the current-week 7-day STANDARD card keeps the baseline 10.5sp /
+    // 8.8sp (enlarging it regressed real-device wrapping: 4-char names and rooms wrapped earlier).
+    // The hierarchy comes from fill / accent / weight, not from shrinking preview text.
     val titleFontSize = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 10.8.sp else 9.8.sp
         GridRowDensity.STANDARD -> if (dayCount == 5) 11.5.sp else 11.sp
