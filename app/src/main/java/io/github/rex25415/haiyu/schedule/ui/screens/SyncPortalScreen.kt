@@ -73,6 +73,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -836,21 +841,27 @@ fun SyncPortalScreen(
                             }
                             Surface(
                                 color = badgeBg,
-                                shape = RoundedCornerShape(999.dp)
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.clearAndSetSemantics {
+                                    contentDescription = "教务连接状态：$badgeLabel"
+                                }
                             ) {
                                 Text(
                                     text = badgeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = badgeFg,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                 )
                             }
                         }
 
                         Box {
+                            // 可见 36dp；IconButton 自带 minimumInteractiveComponentSize，实际触控
+                            // 命中区由 Compose 扩到 48dp（lead 基线 uiautomator dump 实测 48.0dp），
+                            // 因此保持基线可见尺寸，不放大 header 行高。
                             IconButton(
                                 onClick = { showOverflowMenu = true },
                                 modifier = Modifier.size(36.dp)
@@ -1581,20 +1592,13 @@ fun SyncPortalScreen(
                             }
                         }
 
-                        // ===== STATE 2: CHECKING / POST-AUTH SEAMLESS TRANSITION (0-frame login button flicker!) =====
-                        PortalSessionUiState.CHECKING -> {
-                            // 紧凑连接卡：与已连接 / 未登录态共用同一列起点（无额外 Spacer），
-                            // 顶部本机数据条继续作为主信息，避免大卡片造成的布局跳动与“已同步”误解。
-                            SyncConnectingCard(
-                                sessionStatusHint = sessionStatusHint,
-                                channelLabel = shortChannelLabel,
-                                isPostAuthConnecting = isPostAuthConnecting,
-                                hasLocalData = hasLocalData
-                            )
-                        }
-
-                        // ===== STATE 3: CONNECTED (Clean 2-Card Organic Hub: Sync Center + Single Official Website Entry!) =====
-                        PortalSessionUiState.READY -> {
+                        // ===== STATE 2 / 3: CHECKING 与 READY 共用同一套骨架 =====
+                        // CHECKING（含认证后建连）不再空屏：顶部本机数据条之后，直接渲染与已连接态
+                        // 同位置、同顺序的主卡（单行连接状态 → 只读本地概览 → 禁用行动区）与下方
+                        // 禁用的官网入口、隐私脚注；进入 READY 只是原地启用并换成通道行，不发生二次跳动。
+                        // 概览数字取本地 snapshot 且标注“上次保存的数据 · 只读”，绝不被解读为实时连接结果。
+                        PortalSessionUiState.CHECKING, PortalSessionUiState.READY -> {
+                            val isChecking = sessionState == PortalSessionUiState.CHECKING
                             // Card 1: Core Sync Center (borderless 20dp surfaceContainerLowest matching SettingsCard!)
                             Card(
                                 shape = RoundedCornerShape(20.dp),
@@ -1605,15 +1609,26 @@ fun SyncPortalScreen(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    // 唯一权威的“上次同步”时间已在上方本机数据条展示，主卡不再重复；
-                                    // 这里只保留可发现、整行可点的通道切换入口。
-                                    SyncChannelSwitchRow(
-                                        channelLabel = shortChannelLabel,
-                                        enabled = !isSyncing,
-                                        onToggleChannel = { togglePrimaryChannel() }
-                                    )
+                                    if (isChecking) {
+                                        // 连接中：单行紧凑状态（spinner + 标题 + 子说明，polite live region），
+                                        // 占据与 READY 通道行相同的位置和最小高度，保证切换时布局连续。
+                                        SyncConnectingCard(
+                                            sessionStatusHint = sessionStatusHint,
+                                            channelLabel = shortChannelLabel,
+                                            isPostAuthConnecting = isPostAuthConnecting
+                                        )
+                                    } else {
+                                        // 唯一权威的“上次同步”时间已在上方本机数据条展示，主卡不再重复；
+                                        // 这里只保留可发现、整行可点的通道切换入口。
+                                        SyncChannelSwitchRow(
+                                            channelLabel = shortChannelLabel,
+                                            enabled = !isSyncing,
+                                            onToggleChannel = { togglePrimaryChannel() }
+                                        )
+                                    }
 
-                                    // 当前学期本机数据概览：三张指标卡可点击直达课表 / 成绩 / 考试。
+                                    // 当前学期本机数据概览：READY 时三张指标卡可点击直达课表 / 成绩 / 考试；
+                                    // CHECKING 时同一份本地快照只读展示且不可点击，避免误导为实时数据。
                                     SyncDataOverview(
                                         academicYearLabel = settings.academicYearLabel,
                                         courseCount = courses.size,
@@ -1622,30 +1637,37 @@ fun SyncPortalScreen(
                                         hasLocalData = hasLocalData,
                                         onOpenSchedule = onSyncFinishedJumpSchedule,
                                         onOpenGrades = { onSyncFinishedJumpAcademic(1) },
-                                        onOpenExams = { onSyncFinishedJumpAcademic(2) }
+                                        onOpenExams = { onSyncFinishedJumpAcademic(2) },
+                                        readOnly = isChecking
                                     )
 
                                     // 核心操作：有课表时主按钮为「刷新课表 · 检查调课」，否则为「一键同步」；
                                     // 次行左为补充动作、右为「单项」下拉，三者统一 48dp 触控高度。
+                                    // CHECKING 时三 CTA 全部禁用（保留位置不跳动），READY 后原地启用。
                                     SyncActionButtons(
                                         hasCourses = courses.isNotEmpty(),
                                         isSyncing = isSyncing,
-                                        singleSyncMenuExpanded = showSingleSyncMenu,
+                                        singleSyncMenuExpanded = !isChecking && showSingleSyncMenu,
                                         onQuickRefresh = { runQuickRefreshInWorkbench(activeChannel) },
                                         onFullSync = { startSyncFlow("all") },
                                         onSingleSyncMenuToggle = { showSingleSyncMenu = it },
                                         onSelectSingleSyncMode = { mode ->
                                             showSingleSyncMenu = false
                                             startSyncFlow(mode)
-                                        }
+                                        },
+                                        enabled = !isChecking
                                     )
                                 }
                             }
 
                             // Card 2: THE ONLY Official Website Direct Entry (matches SettingsScreen WorkbenchDirectoryRow DNA!)
+                            // CHECKING 时原位弱化且不可点（连接校验完成后启用）。
                             SyncOfficialWebsiteCard(
+                                enabled = !isChecking,
                                 onClick = {
-                                    openFullBrowser("/xtgl/index_initMenu.html?jsdm=xs", "广海正方教务官网")
+                                    if (!isChecking) {
+                                        openFullBrowser("/xtgl/index_initMenu.html?jsdm=xs", "广海正方教务官网")
+                                    }
                                 }
                             )
 
@@ -1685,7 +1707,8 @@ fun SyncPortalScreen(
                     Text(
                         text = syncStatusText ?: "正在同步，请稍候...",
                         color = MaterialTheme.colorScheme.inverseOnSurface,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
