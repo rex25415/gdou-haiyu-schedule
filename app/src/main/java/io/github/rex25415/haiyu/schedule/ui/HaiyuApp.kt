@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -180,10 +180,10 @@ fun HaiyuApp(
 
     val tabs = remember {
         listOf(
-            NavTab("课表", Icons.Rounded.CalendarMonth),
-            NavTab("教务", Icons.Rounded.CloudSync),
-            NavTab("学业", Icons.Rounded.School),
-            NavTab("设置", Icons.Rounded.Settings)
+            NavTab("课表", Icons.Outlined.CalendarMonth),
+            NavTab("教务", Icons.Outlined.CloudSync),
+            NavTab("学业", Icons.Outlined.School),
+            NavTab("设置", Icons.Outlined.Settings)
         )
     }
 
