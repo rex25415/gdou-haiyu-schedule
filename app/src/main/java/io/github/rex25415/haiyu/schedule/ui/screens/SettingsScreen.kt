@@ -97,12 +97,19 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppSignatureVerifier
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo
+import io.github.rex25415.haiyu.schedule.reminder.DAILY_BRIEFING_TIME_PRESET_MINUTES
 import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
 import io.github.rex25415.haiyu.schedule.ui.components.SecuritySettingsCard
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+
+/** 设置页所有分段器组统一间距；分段器本身一律复用 HaiyuCompactSegmentButton（36dp 高 / 10dp 圆角 / 12sp）。 */
+private val SETTINGS_SEGMENT_SPACING = 6.dp
+
+/** 开关关闭时仍可预先点选的分段组统一弱化透明度（保持可读，又明确“尚未生效”）。 */
+private const val INACTIVE_SEGMENT_ALPHA = 0.68f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -212,7 +219,7 @@ fun SettingsScreen(
         ) {
             item {
                 Column {
-                    Text("设置与工作台", style = MaterialTheme.typography.headlineSmall)
+                    Text("设置", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = "海屿空间 v${BuildConfig.VERSION_NAME} · 广东海洋大学全校区支持" +
                             if (settings.lastSyncTime.isNotBlank()) " · 上次同步 ${settings.lastSyncTime}" else "",
@@ -328,7 +335,7 @@ fun SettingsScreen(
             item {
                 SettingsCard(title = "广海校区与学期校历", icon = Icons.Rounded.School) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         GdouCampus.entries.forEach { campus ->
@@ -457,7 +464,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         GridRowDensity.entries.forEach { density ->
@@ -520,7 +527,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 3. Class & Exam Reminder Notifications
+            // 3. Class & Exam Reminder Notifications + Daily Briefing (toggle & time presets together)
             item {
                 SettingsCard(title = "课前与考前精准提醒", icon = Icons.Rounded.NotificationsActive) {
                     SettingSwitchRow(
@@ -531,10 +538,10 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (!settings.reminderEnabled) Modifier.alpha(0.55f) else Modifier)
+                            .then(if (!settings.reminderEnabled) Modifier.alpha(INACTIVE_SEGMENT_ALPHA) else Modifier)
                     ) {
                         listOf(10, 15, 20, 30).forEach { mins ->
                             HaiyuCompactSegmentButton(
@@ -548,13 +555,13 @@ fun SettingsScreen(
                     if (!settings.reminderEnabled) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "提示：开启上课与考试前自动提醒后，将按所选提前 ${settings.reminderMinutesBefore} 分钟准点推送提醒",
+                            text = "开启后按所选提前 ${settings.reminderMinutesBefore} 分钟推送提醒",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if ((settings.reminderEnabled || settings.dailyBriefingEnabled) && !exactAlarmGranted) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
                             shape = RoundedCornerShape(12.dp),
@@ -575,7 +582,7 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
-                                        text = "Android 12+ 默认会延迟省电闹钟，开启后可按 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} / 错峰时间准点提醒。",
+                                        text = "Android 12+ 可能延迟闹钟；开启后课表、考试、DDL 与简报提醒可按设定时间准点送达。",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                     )
@@ -589,10 +596,17 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
                     SettingSwitchRow(
                         title = "每日课程简报（${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)}）",
-                        subtitle = "每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要，默认关闭；关闭不影响上课、考试与 DDL 提醒",
+                        subtitle = if (settings.dailyBriefingEnabled) {
+                            "已开启：每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要；关闭后不影响上课、考试与 DDL 提醒"
+                        } else {
+                            "默认关闭；开启后每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要，不影响上课、考试与 DDL 提醒"
+                        },
                         checked = settings.dailyBriefingEnabled,
                         onCheckedChange = onToggleDailyBriefing
                     )
@@ -605,6 +619,73 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "每日课程简报时间",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (!settings.dailyBriefingEnabled) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "开启后生效",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (settings.dailyBriefingEnabled) 1f else INACTIVE_SEGMENT_ALPHA)
+                    ) {
+                        DAILY_BRIEFING_TIME_PRESET_MINUTES.chunked(3).forEach { rowPresets ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                rowPresets.forEach { minuteOfDay ->
+                                    val selected = settings.dailyBriefingMinuteOfDay == minuteOfDay
+                                    HaiyuCompactSegmentButton(
+                                        label = formatDailyBriefingTimeLabel(minuteOfDay),
+                                        selected = selected,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            if (!selected) {
+                                                onUpdateSettings { it.copy(dailyBriefingMinuteOfDay = minuteOfDay) }
+                                            }
+                                        }
+                                    )
+                                }
+                                repeat(3 - rowPresets.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (settings.dailyBriefingEnabled) {
+                            "选择后保存并重排下一次简报；关闭每日课程简报后不会发送。"
+                        } else {
+                            "选择后保存；开启每日课程简报后按所选时间发送。"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -633,7 +714,7 @@ fun SettingsScreen(
 
             // 4. Clean Sub-Workbench Directory (keeps main settings screen calm & under 2 swipes!)
             item {
-                SettingsCard(title = "装扮、备份与关于工作台", icon = Icons.Rounded.Tune) {
+                SettingsCard(title = "外观、备份与关于", icon = Icons.Rounded.Tune) {
                     val hasBg = settings.scheduleBgFileName.isNotBlank()
                     WorkbenchDirectoryRow(
                         icon = Icons.Rounded.Palette,
@@ -646,7 +727,7 @@ fun SettingsScreen(
                     WorkbenchDirectoryRow(
                         icon = Icons.Rounded.Widgets,
                         title = "桌面小组件与数据备份",
-                        subtitle = "4 款桌面微件 · .ics 日历 · 全量备份",
+                        subtitle = "4 款桌面小组件 · .ics 日历 · 全量备份",
                         showBadge = false,
                         onClick = { showWidgetsBackupSheet = true }
                     )
