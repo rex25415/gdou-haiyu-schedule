@@ -75,7 +75,7 @@ internal fun EmptyFilterSectionLabel(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() }
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         EditorialHairline()
     }
 }

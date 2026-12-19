@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -75,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -108,7 +111,6 @@ import io.github.rex25415.haiyu.schedule.sync.TermOptionsPayload
 import io.github.rex25415.haiyu.schedule.sync.formatSyncFreshness
 import io.github.rex25415.haiyu.schedule.sync.hasSyncFreshnessRecord
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
-import io.github.rex25415.haiyu.schedule.ui.components.HaiyuSoftSegmentedTabRow
 import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
@@ -117,6 +119,7 @@ import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -814,7 +817,7 @@ fun SyncPortalScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 6.dp)
+                            .padding(start = HaiyuEditorial.PageHorizontal, end = 8.dp, top = HaiyuEditorial.PageTop + 6.dp)
                             .heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -1002,21 +1005,20 @@ fun SyncPortalScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                    ) {
-                        HaiyuSoftSegmentedTabRow(
-                            options = listOf("教务同步", "查空教室"),
-                            selectedIndex = activePortalMode,
-                            onSelect = { activePortalMode = it }
-                        )
-                    }
                     Spacer(modifier = Modifier.height(8.dp))
-                    EditorialHairline()
+
+                    // 与学业中心 AcademicChapterTabRow 同一套章节 tab：选中墨绿实心（暗色 primaryContainer），
+                    // 轨道即暖纸页面本身，底部一条发丝线收口；保持 48dp / selectableGroup / Tab + selected 语义。
+                    PortalEditorialChapterTabRow(
+                        options = listOf("教务同步", "查空教室"),
+                        selectedIndex = activePortalMode,
+                        onSelect = { activePortalMode = it },
+                        modifier = Modifier.padding(horizontal = HaiyuEditorial.PageHorizontal)
+                    )
+                    EditorialHairline(
+                        modifier = Modifier.padding(horizontal = HaiyuEditorial.PageHorizontal),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
                 }
             }
 
@@ -2084,6 +2086,70 @@ fun SyncPortalScreen(
                 TextButton(onClick = { syncSuccessSummary = null }) { Text("留在此页") }
             }
         )
+    }
+}
+
+/**
+ * 教务中心顶部「教务同步 / 查空教室」章节 tab（v6 Coastal Editorial）。
+ *
+ * 与学业中心 `AcademicChapterTabRow` 保持同一套控件语言：纸底上无轨道色块，选中项为深松绿 solid
+ * （浅色 primary/onPrimary，暗色 primaryContainer/onPrimaryContainer），未选中为 onSurfaceVariant 文本；
+ * 10dp SmallRadius、每项 ≥48dp、`selectableGroup` + `Role.Tab` + `selected` 语义与原有回调全部保留。
+ */
+@Composable
+private fun PortalEditorialChapterTabRow(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val selectedContainer = if (darkSurface) colorScheme.primaryContainer else colorScheme.primary
+    val selectedContent = if (darkSurface) colorScheme.onPrimaryContainer else colorScheme.onPrimary
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Surface(
+                color = if (selected) selectedContainer else Color.Transparent,
+                contentColor = if (selected) selectedContent else colorScheme.onSurfaceVariant,
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+                    .selectable(
+                        selected = selected,
+                        role = Role.Tab,
+                        onClick = { onSelect(idx) }
+                    )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) selectedContent else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

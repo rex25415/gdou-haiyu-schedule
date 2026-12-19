@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -1189,6 +1190,20 @@ fun EmptyClassroomPane(
                         }
                     )
 
+                    // 有结果时「刷新当前时段空教室」是维持性操作，降为 tonal（primaryContainer/onPrimaryContainer）
+                    // 让结果数字保持页面最响；仅首次空态 / 无结果的主引导「立即查询空闲教室」保留深松绿 solid。
+                    // 两种形态都不改标签、回调、48dp 与禁用语义，暗色下均为主题对比角色。
+                    val hasResultSnapshot = results != null
+                    val queryCtaColors = if (hasResultSnapshot) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1200,6 +1215,7 @@ fun EmptyClassroomPane(
                             },
                             enabled = !isQuerying,
                             shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                            colors = queryCtaColors,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -1209,7 +1225,11 @@ fun EmptyClassroomPane(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = if (hasResultSnapshot) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
@@ -1217,7 +1237,11 @@ fun EmptyClassroomPane(
                                     fontSize = 14.sp,
                                     lineHeight = 18.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (hasResultSnapshot) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     textAlign = TextAlign.Center
                                 )
                             } else {
@@ -2061,29 +2085,39 @@ fun EmptyClassroomPane(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    EditorialOverline(text = "空教室 · 筛选")
+                    // 紧凑标题行（serif 标题 + overline）+ 一条随状态变化的短说明，替代原来的两段说明，
+                    // 让首屏能露出「教室类别」首行选项；提示含义（重查 / 即时过滤 / 楼栋数字 / 查询中 /
+                    // 先选后查）仍在，纯函数 emptyRoomFilterHint 与粘性 CTA、全部筛选组保持原样。
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "筛选空教室",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        EditorialOverline(
+                            text = "空教室 · 筛选",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Text(
-                        text = "筛选空教室",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Text(
-                        text = "点选即时生效：切换校区 / 周次 / 星期 / 节次会立即重新查询；楼栋、类别、座数与楼层即时过滤当前结果。",
+                        text = when {
+                            isQuerying -> "正在从教务系统拉取该时段的空教室，请稍候… 切换校区/周次/星期/节次即重新查询，其余即时过滤。"
+                            results == null -> "切换校区/周次/星期/节次即重新查询，楼栋、类别、座数与楼层即时过滤；选好节次与楼栋后点下方「立即查询」，即可查看该时段空教室。"
+                            else -> "切换校区/周次/星期/节次即重新查询，楼栋、类别、座数与楼层即时过滤；楼栋数字=当前类别/座数下空房数。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 18.sp
+                        lineHeight = 17.sp
                     )
-                    Text(
-                        text = emptyRoomFilterHint(isQuerying = isQuerying, hasResults = results != null),
-                        fontSize = 11.sp,
-                        lineHeight = 15.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp)
-                    )
-                    EditorialHairline()
 
                     // ---- 校区 / 周次 / 星期 ----
                     EmptyFilterSectionLabel(text = "校区与日期")
