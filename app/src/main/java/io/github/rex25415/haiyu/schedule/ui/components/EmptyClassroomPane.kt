@@ -2110,9 +2110,9 @@ fun EmptyClassroomPane(
                     }
                     Text(
                         text = when {
-                            isQuerying -> "正在从教务系统拉取该时段的空教室，请稍候… 切换校区/周次/星期/节次即重新查询，其余即时过滤。"
-                            results == null -> "切换校区/周次/星期/节次即重新查询，楼栋、类别、座数与楼层即时过滤；选好节次与楼栋后点下方「立即查询」，即可查看该时段空教室。"
-                            else -> "切换校区/周次/星期/节次即重新查询，楼栋、类别、座数与楼层即时过滤；楼栋数字=当前类别/座数下空房数。"
+                            isQuerying -> "正在从教务系统拉取该时段的空教室，请稍候… 切换校区/周次/星期/节次会重新查询，其余筛选即时生效。"
+                            results == null -> "切换校区/周次/星期/节次会重新查询，其余筛选即时生效；选好节次与楼栋后点下方「立即查询」即可查看空教室。"
+                            else -> "切换校区/周次/星期/节次会重新查询；楼栋、类别、座数、楼层即时生效。楼栋旁数字为当前空房数。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
