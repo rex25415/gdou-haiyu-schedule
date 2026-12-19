@@ -16,8 +16,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v5 a11y/theme 的纯 JVM 回归：
- * - 暗色三套主题的 surfaceContainerLowest 必须比背景亮一阶（卡片不再“下陷”），浅色原有品牌色不变；
+ * v5/v6 a11y/theme 的纯 JVM 回归：
+ * - 暗色三套主题的 surfaceContainerLowest 必须比背景亮一阶（卡片不再“下陷”）；
+ * - v6 Coastal Editorial：浅色三套改为暖纸 / 雾纸 / 砂纸审美，旧“纯白卡片、浅色品牌色不变”
+ *   断言更新为新的 editorial token，但对比门槛一个不删、只加不减；
  * - 六套主题补齐的 M3 token 不再回落到基线紫灰，Switch/分段选中态对比度满足可读性；
  * - 百宝箱小卡网格按 fontScale 在 4 列 / 2 列间切换且不丢入口。
  */
@@ -162,19 +164,21 @@ class V5ThemeA11yTest {
     }
 
     @Test
-    fun lightSchemesKeepOriginalBrandColorsAndRemainLight() {
+    fun lightSchemesUseCoastalEditorialTokensAndRemainLight() {
         data class Expected(
             val background: Long,
             val primary: Long,
             val surfaceContainerHigh: Long,
             val outlineVariant: Long,
-            val surfaceContainerHighest: Long
+            val surfaceContainerHighest: Long,
+            val surfaceContainerLowest: Long
         )
 
         val expected = mapOf(
-            AppThemePalette.HAIYU_MINT to Expected(0xF4FAF8, 0x0C7D72, 0xDDE9E5, 0xC1D2CD, 0xD4E3DE),
-            AppThemePalette.DEEP_OCEAN to Expected(0xF5F8FD, 0x0E64B5, 0xDCE5F0, 0xC3CDD9, 0xD2DDEB),
-            AppThemePalette.SUNSET_AMBER to Expected(0xFCF8F5, 0xB8541A, 0xEADFD7, 0xD6C6BC, 0xE2D5CB)
+            // v6 Coastal Editorial：暖燕麦纸 + 墨绿 / 冷调雾纸 + 港湾蓝 / 暖砂纸 + 赭陶。
+            AppThemePalette.HAIYU_MINT to Expected(0xF4EFE4, 0x0B5D52, 0xE8E1D2, 0xCFC5B4, 0xDED6C5, 0xFFFCF5),
+            AppThemePalette.DEEP_OCEAN to Expected(0xEEF2EF, 0x0F4C64, 0xE1E8E4, 0xC4D0CD, 0xD7E0DC, 0xFAFDFB),
+            AppThemePalette.SUNSET_AMBER to Expected(0xF5EDDF, 0x8A3D1E, 0xE9DDCC, 0xD3C4B0, 0xDFD2BF, 0xFFFBF4)
         )
 
         for (palette in AppThemePalette.entries) {
@@ -185,17 +189,24 @@ class V5ThemeA11yTest {
             assertEquals("${palette.name} light primary", rgb(want.primary), scheme.primary)
             assertEquals("${palette.name} light containerHigh", rgb(want.surfaceContainerHigh), scheme.surfaceContainerHigh)
             assertEquals("${palette.name} light outlineVariant", rgb(want.outlineVariant), scheme.outlineVariant)
-            assertEquals("${palette.name} light lowest stays white", Color.White, scheme.surfaceContainerLowest)
+            // v6：浅色卡片层不再是纯白，而是各自纸感的最亮暖/冷纸色（对比背景约 1.10–1.13:1）。
+            assertEquals("${palette.name} light editorial lowest", rgb(want.surfaceContainerLowest), scheme.surfaceContainerLowest)
+            assertNotEquals("${palette.name} light lowest must not be pure white", Color.White, scheme.surfaceContainerLowest)
             assertEquals("${palette.name} light highest tinted", rgb(want.surfaceContainerHighest), scheme.surfaceContainerHighest)
-            // 浅色选中胶囊仍为白色，压在 High@72% 轨道上仍能分辨。
+            // 浅色选中胶囊用最亮纸色 surfaceContainerLowest（SettingsWorkbenches 的既有实现），
+            // 压在 High@72% 轨道上仍能分辨；选中/未选中文字都保持可读。
             val tabTrack = lerp(scheme.background, scheme.surfaceContainerHigh, 0.72f)
             assertTrue(
-                "${palette.name}: light soft-tab white pill on track",
-                contrast(Color.White, tabTrack) >= 1.15f
+                "${palette.name}: light soft-tab paper pill on track",
+                contrast(scheme.surfaceContainerLowest, tabTrack) >= 1.15f
             )
             assertTrue(
-                "${palette.name}: light selected tab text on white",
-                contrast(scheme.primary, Color.White) >= 4.5f
+                "${palette.name}: light selected tab text on paper pill",
+                contrast(scheme.primary, scheme.surfaceContainerLowest) >= 4.5f
+            )
+            assertTrue(
+                "${palette.name}: light unselected tab text on track",
+                contrast(scheme.onSurfaceVariant, tabTrack) >= 4.5f
             )
         }
     }
