@@ -6,19 +6,23 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,8 +30,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlarmOn
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +48,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +68,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
@@ -68,6 +82,8 @@ import io.github.rex25415.haiyu.schedule.model.normalizeTaskPriority
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
+import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -76,6 +92,7 @@ import java.time.format.DateTimeFormatter
 /**
  * 广海三校区标准 & 错峰作息速查表
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BellScheduleReferenceDialog(
     initialCampus: GdouCampus,
@@ -94,8 +111,9 @@ fun BellScheduleReferenceDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     GdouCampus.entries.forEach { campus ->
@@ -103,7 +121,6 @@ fun BellScheduleReferenceDialog(
                         FilterChip(
                             selected = selected,
                             onClick = { selectedCampus = campus },
-                            modifier = Modifier.weight(1f),
                             leadingIcon = if (selected) {
                                 { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                             } else null,
@@ -113,18 +130,14 @@ fun BellScheduleReferenceDialog(
                                 selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             label = {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        campus.label.removeSuffix("校区"),
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                Text(
+                                    campus.label.removeSuffix("校区"),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 2,
+                                    softWrap = true,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         )
                     }
@@ -377,9 +390,12 @@ fun ScheduleShareCodeDialog(
 }
 
 /**
- * 快捷记录或编辑作业 / 实验报告 DDL 弹窗（支持可视化日历选截止日期与课程关联）
+ * 快捷记录或编辑作业 / 实验报告 DDL 弹窗（支持可视化日历选截止日期与课程关联）。
+ *
+ * 课程候选、快捷日期、截止时间、优先级、提前提醒等选项全部使用可换行的 [FlowRow]：
+ * 在常见宽度与放大字号下会自动换行并完整露出，不再依赖横向滚动而把 chip 拦腰裁切。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun QuickAddTaskDialog(
     initialCourseName: String = "",
@@ -403,10 +419,11 @@ fun QuickAddTaskDialog(
     var courseName by remember(initialCourseName, existingTask) {
         mutableStateOf(existingTask?.courseName ?: initialCourseName)
     }
+    // 新任务默认「明天」(today+1)，落在快捷日期预设上并自动高亮；编辑已有任务时原样回填（空串 = 无期限也保留）。
     var dueDate by remember(existingTask, initialDueDate) {
         mutableStateOf(
-            existingTask?.dueDate?.ifBlank { today.plusDays(2).format(fmt) }
-                ?: initialDueDate.ifBlank { today.plusDays(2).format(fmt) }
+            if (existingTask != null) existingTask.dueDate
+            else initialDueDate.ifBlank { today.plusDays(1).format(fmt) }
         )
     }
     var note by remember(existingTask, initialNote) {
@@ -428,8 +445,16 @@ fun QuickAddTaskDialog(
             }
         )
     }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var titleError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var coursesExpanded by remember { mutableStateOf(false) }
+    var courseFilter by remember { mutableStateOf("") }
+
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val titleBringIntoView = remember { BringIntoViewRequester() }
+    val dateBringIntoView = remember { BringIntoViewRequester() }
+    val timeBringIntoView = remember { BringIntoViewRequester() }
 
     val quickDates = remember(today) {
         listOf(
@@ -439,15 +464,41 @@ fun QuickAddTaskDialog(
             "下周" to today.plusDays(7).format(fmt)
         )
     }
-    val dueTimeFormatInvalid = dueTime.trim().isNotEmpty() && parseTaskDueTime(dueTime) == null
-    val reminderNeedsTimeFallback = reminderMinutesBefore >= 0 && parseTaskDueTime(dueTime) == null
+    // 保留全部已同步课程候选（不再 take(12) / take(10) 静默截断），用 FlowRow 自动换行承载；
+    // 课程很多时默认折叠为前几门，可「展开全部 + 关键词筛选」，任何一门都可到达。
+    val courseChoices = remember(availableCourses) {
+        availableCourses.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+    val selectedCourseName = courseName.trim()
+    val filteredCourseChoices = remember(courseChoices, courseFilter) {
+        val keyword = courseFilter.trim()
+        if (keyword.isEmpty()) courseChoices
+        else courseChoices.filter { it.contains(keyword, ignoreCase = true) }
+    }
+    val visibleCourseChoices = if (coursesExpanded || courseChoices.size <= COURSE_COLLAPSED_LIMIT) {
+        filteredCourseChoices
+    } else {
+        val base = courseChoices.take(COURSE_COLLAPSED_LIMIT)
+        if (selectedCourseName.isNotEmpty() && selectedCourseName in courseChoices && selectedCourseName !in base) {
+            base + selectedCourseName
+        } else {
+            base
+        }
+    }
+    val parsedDueDate = remember(dueDate) { parseTaskDueDate(dueDate) }
+    val parsedDueTime = remember(dueTime) { parseTaskDueTime(dueTime) }
+    val dateFormatInvalid = dueDate.trim().isNotEmpty() && parsedDueDate == null
+    val dueTimeFormatInvalid = dueTime.trim().isNotEmpty() && parsedDueTime == null
+    val reminderNeedsTimeFallback = reminderMinutesBefore >= 0 && parsedDueTime == null
+    val isPresetDate = quickDates.any { it.second == dueDate.trim() }
+    val isCustomDate = dueDate.trim().isNotEmpty() && !isPresetDate
     val priorityChoices = listOf(
         TodoTaskItem.PRIORITY_NORMAL to "普通",
         TodoTaskItem.PRIORITY_IMPORTANT to "重要",
         TodoTaskItem.PRIORITY_URGENT to "紧急"
     )
     val reminderChoices = buildList {
-        add("默认" to TodoTaskItem.REMINDER_LEGACY_DEFAULT)
+        add("默认提醒" to TodoTaskItem.REMINDER_LEGACY_DEFAULT)
         add("不提醒" to TodoTaskItem.REMINDER_NONE)
         add("提前1小时" to 60)
         add("提前1天" to 1440)
@@ -456,135 +507,198 @@ fun QuickAddTaskDialog(
             add(customLabel to reminderMinutesBefore)
         }
     }
+    val reminderHint: String? = when {
+        reminderMinutesBefore == TodoTaskItem.REMINDER_NONE -> null
+        parsedDueDate == null -> "未设有效截止日期，不会发送提醒；先设好截止日期。"
+        reminderNeedsTimeFallback -> "未设置有效截止时间，将按当天 09:00 计算提醒时间。"
+        reminderMinutesBefore == TodoTaskItem.REMINDER_LEGACY_DEFAULT ->
+            "默认提醒：截止前晚 20:00 与当天 09:00；已过时点不补发。"
+        else -> null
+    }
+    val titleSupportingText = titleError ?: "必填，写清作业 / 实验名称"
+    val dateSupportingText = when {
+        dateFormatInvalid -> "日期格式应为 YYYY-MM-DD，例如 2026-12-20"
+        parsedDueDate != null ->
+            "已选 ${parsedDueDate.year}年${parsedDueDate.monthValue}月${parsedDueDate.dayOfMonth}日（${weekdayLabel(parsedDueDate.dayOfWeek)}）"
+        else -> "留空 = 不设截止日期（保存后显示「无期限」）"
+    }
+    val timeSupportingText = when {
+        dueTimeFormatInvalid -> "时间格式应为 HH:mm，例如 23:59（24 小时制）"
+        parsedDueTime != null -> "当天 ${parsedDueTime.format(TASK_TIME_PREVIEW_FORMATTER)} 截止"
+        else -> "留空 = 不设具体时刻"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                dialogTitleOverride ?: if (existingTask == null) "记一条作业 / 实验 DDL" else "编辑作业 / 实验 DDL"
+                text = dialogTitleOverride ?: if (existingTask == null) "记一条作业 / 实验 DDL" else "编辑作业 / 实验 DDL",
+                style = MaterialTheme.typography.titleLarge
             )
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // 任务内容（必填）：短标签 + 短 placeholder + supporting text，避免长文案撑高输入框。
                 OutlinedTextField(
                     value = title,
-                    onValueChange = { title = it; errorMsg = null },
-                    label = { Text("任务内容（实验报告 / 习题）*") },
+                    onValueChange = {
+                        title = it
+                        if (titleError != null && it.isNotBlank()) titleError = null
+                    },
+                    label = { RequiredFieldLabel("任务内容") },
+                    placeholder = { Text("如：第3章实验报告") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    isError = titleError != null,
+                    supportingText = { Text(titleSupportingText) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(titleBringIntoView)
                 )
+
+                // 所属课程（可选）：可直接输入；已同步课程候选展示完整名称，多课时可展开全部 + 关键词筛选。
                 OutlinedTextField(
                     value = courseName,
                     onValueChange = { courseName = it },
                     label = { Text("所属课程（可选）") },
+                    placeholder = { Text("如：大学物理IIx2") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (availableCourses.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        availableCourses.take(12).forEach { cName ->
-                            val selected = courseName == cName
-                            FilterChip(
-                                selected = selected,
-                                onClick = { courseName = if (selected) "" else cName },
-                                leadingIcon = if (selected) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                if (courseChoices.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (coursesExpanded && courseFilter.isNotBlank()) {
+                                "已同步课程：匹配 ${filteredCourseChoices.size} / ${courseChoices.size} 门"
+                            } else {
+                                "点选已同步课程（${courseChoices.size} 门，再点取消）"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+                        if (coursesExpanded && courseChoices.size > COURSE_COLLAPSED_LIMIT) {
+                            OutlinedTextField(
+                                value = courseFilter,
+                                onValueChange = { courseFilter = it },
+                                label = { Text("筛选课程") },
+                                placeholder = { Text("输入关键词，如：英语") },
+                                singleLine = true,
+                                trailingIcon = if (courseFilter.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { courseFilter = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "清空课程筛选",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                label = {
-                                    Text(
-                                        cName.take(10),
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (visibleCourseChoices.isEmpty()) {
+                            Text(
+                                text = "没有匹配的已同步课程，可直接在上方课程框输入完整名称。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)
+                            )
+                        } else {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                visibleCourseChoices.forEach { cName ->
+                                    val selected = selectedCourseName == cName
+                                    TaskOptionChip(
+                                        label = cName,
+                                        selected = selected,
+                                        onClick = { courseName = if (selected) "" else cName },
+                                        maxLines = 3
                                     )
                                 }
-                            )
+                            }
+                        }
+                        if (courseChoices.size > COURSE_COLLAPSED_LIMIT) {
+                            TextButton(
+                                onClick = {
+                                    coursesExpanded = !coursesExpanded
+                                    if (!coursesExpanded) courseFilter = ""
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (coursesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = if (coursesExpanded) "收起课程" else "展开全部 ${courseChoices.size} 门课程",
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
                     }
                 }
-                Row(
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                // 截止日期：一组快捷 chips（「其他日期…」直接打开日历、「不设日期」= 无期限）+ 可手输字段（带格式校验与日期预览）。
+                TaskSectionLabel("截止日期")
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("截止日期", style = MaterialTheme.typography.labelMedium)
-                    TextButton(
-                        onClick = { showDatePicker = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("从日历选", fontSize = 12.sp)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     quickDates.forEach { (label, dateStr) ->
-                        val selected = dueDate == dateStr
-                        FilterChip(
-                            selected = selected,
-                            onClick = { dueDate = dateStr },
-                            leadingIcon = if (selected) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                            } else null,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            label = {
-                                Text(
-                                    label,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                        TaskOptionChip(
+                            label = label,
+                            selected = dueDate.trim() == dateStr,
+                            onClick = { dueDate = dateStr }
                         )
                     }
+                    TaskOptionChip(
+                        label = if (isCustomDate && parsedDueDate != null) {
+                            "${parsedDueDate.monthValue}月${parsedDueDate.dayOfMonth}日"
+                        } else {
+                            "其他日期…"
+                        },
+                        selected = isCustomDate,
+                        onClick = { showDatePicker = true }
+                    )
+                    TaskOptionChip(
+                        label = "不设日期",
+                        selected = dueDate.trim().isEmpty(),
+                        onClick = { dueDate = "" }
+                    )
                 }
                 OutlinedTextField(
                     value = dueDate,
-                    onValueChange = { dueDate = it; errorMsg = null },
-                    label = { Text("截止日期 (YYYY-MM-DD)") },
+                    onValueChange = { dueDate = it },
+                    label = { Text("截止日期") },
+                    placeholder = { Text("YYYY-MM-DD") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = dueTime,
-                    onValueChange = { dueTime = it; errorMsg = null },
-                    label = { Text("截止时间（可选 HH:mm，例如 23:59）") },
-                    singleLine = true,
-                    isError = dueTimeFormatInvalid,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
+                    isError = dateFormatInvalid,
+                    supportingText = { Text(dateSupportingText) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .bringIntoViewRequester(dateBringIntoView)
+                )
+
+                // 截止时间：快捷时刻 + 手动输入 HH:mm（可选）
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     listOf(
                         "不设时间" to "",
@@ -595,26 +709,30 @@ fun QuickAddTaskDialog(
                         TaskOptionChip(
                             label = label,
                             selected = dueTime.trim() == value,
-                            onClick = {
-                                dueTime = value
-                                errorMsg = null
-                            }
+                            onClick = { dueTime = value }
                         )
                     }
                 }
-                if (dueTimeFormatInvalid) {
-                    Text(
-                        text = "截止时间格式应为 HH:mm（24 小时制，例如 23:59）",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 11.sp
-                    )
-                }
-                Text("优先级", style = MaterialTheme.typography.labelMedium)
-                Row(
+                OutlinedTextField(
+                    value = dueTime,
+                    onValueChange = { dueTime = it },
+                    label = { Text("截止时间（可选）") },
+                    placeholder = { Text("HH:mm") },
+                    singleLine = true,
+                    isError = dueTimeFormatInvalid,
+                    supportingText = { Text(timeSupportingText) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .bringIntoViewRequester(timeBringIntoView)
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                TaskSectionLabel("优先级")
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     priorityChoices.forEach { (value, label) ->
                         TaskOptionChip(
@@ -624,12 +742,12 @@ fun QuickAddTaskDialog(
                         )
                     }
                 }
-                Text("提前提醒", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                TaskSectionLabel("提前提醒")
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     reminderChoices.forEach { (label, value) ->
                         TaskOptionChip(
@@ -639,23 +757,16 @@ fun QuickAddTaskDialog(
                         )
                     }
                 }
-                if (reminderNeedsTimeFallback) {
-                    Text(
-                        text = "提示：未设置有效截止时间，将按当天 09:00 计算提醒时间。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                reminderHint?.let { TaskInfoHint(it) }
+
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("备注（学习通 / 交学委，选填）") },
-                    maxLines = 2,
+                    label = { Text("备注（选填）") },
+                    placeholder = { Text("如：学习通提交 / 交给学委") },
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                }
             }
         },
         confirmButton = {
@@ -664,53 +775,62 @@ fun QuickAddTaskDialog(
                     val trimmed = title.trim()
                     val cleanDate = dueDate.trim()
                     val cleanTime = dueTime.trim()
-                    errorMsg = when {
-                        trimmed.isEmpty() -> "请先填写作业/任务内容"
-                        cleanDate.isNotEmpty() && parseTaskDueDate(cleanDate) == null ->
-                            "截止日期格式应为 YYYY-MM-DD，例如 2026-12-20"
-                        cleanTime.isNotEmpty() && parseTaskDueTime(cleanTime) == null ->
-                            "截止时间格式应为 HH:mm（24 小时制，例如 23:59）"
-                        else -> null
+                    val newTitleError = if (trimmed.isEmpty()) "请填写任务内容" else null
+                    titleError = newTitleError
+                    val invalidField = when {
+                        newTitleError != null -> 0
+                        cleanDate.isNotEmpty() && parseTaskDueDate(cleanDate) == null -> 1
+                        cleanTime.isNotEmpty() && parseTaskDueTime(cleanTime) == null -> 2
+                        else -> -1
                     }
-                    if (errorMsg == null) {
-                        val saved = if (existingTask != null) {
-                            existingTask.copy(
-                                title = trimmed,
-                                courseName = courseName.trim(),
-                                dueDate = cleanDate,
-                                note = note.trim(),
-                                isDemo = false,
-                                dueTime = cleanTime,
-                                priority = normalizeTaskPriority(priority),
-                                reminderMinutesBefore = reminderMinutesBefore
-                            )
-                        } else {
-                            TodoTaskItem(
-                                title = trimmed,
-                                courseName = courseName.trim(),
-                                dueDate = cleanDate,
-                                note = note.trim(),
-                                dueTime = cleanTime,
-                                priority = normalizeTaskPriority(priority),
-                                reminderMinutesBefore = reminderMinutesBefore
-                            )
+                    if (invalidField >= 0) {
+                        // 校验不通过时自动滚回第一个出错位置并显示错误提示，避免“点了保存没反应”。
+                        scope.launch {
+                            when (invalidField) {
+                                0 -> titleBringIntoView.bringIntoView()
+                                1 -> dateBringIntoView.bringIntoView()
+                                else -> timeBringIntoView.bringIntoView()
+                            }
                         }
-                        onSave(saved)
+                        return@Button
                     }
-                }
+                    val saved = if (existingTask != null) {
+                        existingTask.copy(
+                            title = trimmed,
+                            courseName = courseName.trim(),
+                            dueDate = cleanDate,
+                            note = note.trim(),
+                            isDemo = false,
+                            dueTime = cleanTime,
+                            priority = normalizeTaskPriority(priority),
+                            reminderMinutesBefore = reminderMinutesBefore
+                        )
+                    } else {
+                        TodoTaskItem(
+                            title = trimmed,
+                            courseName = courseName.trim(),
+                            dueDate = cleanDate,
+                            note = note.trim(),
+                            dueTime = cleanTime,
+                            priority = normalizeTaskPriority(priority),
+                            reminderMinutesBefore = reminderMinutesBefore
+                        )
+                    }
+                    onSave(saved)
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("保存 DDL") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("取消") }
         }
     )
 
     if (showDatePicker) {
-        val initDate = try {
-            LocalDate.parse(dueDate.trim())
-        } catch (_: Exception) {
-            today.plusDays(2)
-        }
+        val initDate = parseTaskDueDate(dueDate) ?: today.plusDays(1)
         val state = rememberDatePickerState(
             initialSelectedDateMillis = initDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         )
@@ -736,11 +856,81 @@ fun QuickAddTaskDialog(
     }
 }
 
+private val TASK_TIME_PREVIEW_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+/** 课程候选折叠时默认展示的课程数；超过该数量时提供「展开全部 + 关键词筛选」。 */
+private const val COURSE_COLLAPSED_LIMIT = 6
+
+private fun weekdayLabel(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+    DayOfWeek.MONDAY -> "周一"
+    DayOfWeek.TUESDAY -> "周二"
+    DayOfWeek.WEDNESDAY -> "周三"
+    DayOfWeek.THURSDAY -> "周四"
+    DayOfWeek.FRIDAY -> "周五"
+    DayOfWeek.SATURDAY -> "周六"
+    DayOfWeek.SUNDAY -> "周日"
+}
+
+/** 带红色星号的必填字段标签。 */
+@Composable
+private fun RequiredFieldLabel(text: String) {
+    Text(
+        buildAnnotatedString {
+            append(text)
+            append(" ")
+            withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("*") }
+        }
+    )
+}
+
+/** 表单分组标题（用于 chip 组，比输入框标签更轻）。 */
+@Composable
+private fun TaskSectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+    )
+}
+
+/** 轻量提示条：说明默认提醒 / 缺少截止时间时的兜底提醒规则。 */
+@Composable
+private fun TaskInfoHint(text: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
+
 @Composable
 private fun TaskOptionChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    maxLines: Int = 2
 ) {
     FilterChip(
         selected = selected,
@@ -755,11 +945,12 @@ private fun TaskOptionChip(
         ),
         label = {
             Text(
-                label,
-                fontSize = 11.sp,
+                text = label,
+                fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false
+                maxLines = maxLines,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis
             )
         }
     )
