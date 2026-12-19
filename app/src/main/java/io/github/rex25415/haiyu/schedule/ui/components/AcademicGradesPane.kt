@@ -1,9 +1,9 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,10 +23,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -63,6 +67,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -260,7 +267,7 @@ internal fun AcademicGradesPane(
                             text = scopeTitle,
                             color = heroFg.copy(alpha = 0.88f),
                             fontSize = 11.5.sp,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(end = 8.dp)
                         )
@@ -268,12 +275,15 @@ internal fun AcademicGradesPane(
                             color = heroFg.copy(alpha = if (isDark) 0.14f else 0.22f),
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { showAnalyticsSheet = true }
+                                .clickable(role = Role.Button, onClickLabel = "查看学业分析报告") {
+                                    showAnalyticsSheet = true
+                                }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Insights,
@@ -285,7 +295,7 @@ internal fun AcademicGradesPane(
                                 Text(
                                     text = "学业分析报告 ↗",
                                     color = heroFg,
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
@@ -329,10 +339,9 @@ internal fun AcademicGradesPane(
                                 GpaCalcMode.PASSED_ONLY -> "✓ 仅统计已及格通过课程（共通过 ${globalDedup.passedGrades.size} 门 · 获 ${String.format(Locale.US, "%.1f", globalDedup.earnedCredits)} 学分）"
                                 GpaCalcMode.RAW_ALL -> "提示：原始全计包含 ${globalDedup.duplicateCourseCount} 门初修与补考重复记录（多计 ${String.format(Locale.US, "%.2f", globalDedup.duplicateCreditsRemoved)} 学分）"
                             },
-                            color = heroFg.copy(alpha = 0.86f),
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = heroFg.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp
                         )
                     }
                 }
@@ -363,12 +372,15 @@ internal fun AcademicGradesPane(
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { showTermDropdown = true }
+                                .clickable(role = Role.Button, onClickLabel = "切换统计学期") {
+                                    showTermDropdown = true
+                                }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
                                 Text(
                                     text = selectedTerm,
@@ -381,7 +393,7 @@ internal fun AcademicGradesPane(
                                 Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "切换统计学期",
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -414,16 +426,19 @@ internal fun AcademicGradesPane(
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { showCalcModeDropdown = true }
+                                .clickable(role = Role.Button, onClickLabel = "切换绩点口径") {
+                                    showCalcModeDropdown = true
+                                }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
                                 Text(
                                     text = calcMode.label,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
@@ -432,7 +447,7 @@ internal fun AcademicGradesPane(
                                 Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "切换绩点口径",
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -473,12 +488,15 @@ internal fun AcademicGradesPane(
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { showAnalyticsSheet = true }
+                                .clickable(role = Role.Button, onClickLabel = "查看等级考成绩") {
+                                    showAnalyticsSheet = true
+                                }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.School,
@@ -489,7 +507,7 @@ internal fun AcademicGradesPane(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "等级考(${levelExams.size})",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 1,
@@ -504,12 +522,15 @@ internal fun AcademicGradesPane(
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { showPracticeSheet = true }
+                                .clickable(role = Role.Button, onClickLabel = "查看实践课程学分") {
+                                    showPracticeSheet = true
+                                }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.School,
@@ -520,7 +541,7 @@ internal fun AcademicGradesPane(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "实践(${practiceCourses.size})",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
@@ -535,12 +556,13 @@ internal fun AcademicGradesPane(
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { exportGradesCsv() }
+                                .clickable(role = Role.Button, onClickLabel = "导出成绩 CSV") { exportGradesCsv() }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.FileDownload,
@@ -551,7 +573,7 @@ internal fun AcademicGradesPane(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "导出成绩 CSV",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
@@ -565,8 +587,12 @@ internal fun AcademicGradesPane(
                         color = if (showSearchField || searchQuery.isNotBlank()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
+                            .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (showSearchField) "收起搜索框" else "打开搜索框"
+                            ) {
                                 if (showSearchField) {
                                     searchQuery = ""
                                     showSearchField = false
@@ -577,18 +603,18 @@ internal fun AcademicGradesPane(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp)
                         ) {
                             Icon(
                                 imageVector = if (showSearchField) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = "搜索课程成绩",
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = if (showSearchField) "收起" else "搜课",
-                                fontSize = 11.5.sp,
+                                text = if (showSearchField) "收起搜索" else "搜课",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
@@ -598,12 +624,13 @@ internal fun AcademicGradesPane(
                     }
                 }
 
-                // Horizontally scrollable filter pills so all labels breathe comfortably even on narrow screens / large fonts
-                Row(
+                // 性质筛选自适应换行：窄屏或放大字号时整枚 chip 换行，全部选项始终完整可见、不被横向裁切。
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     GradeNatureFilter.entries.forEach { nat ->
                         val sel = selectedNatureFilter == nat
@@ -615,19 +642,34 @@ internal fun AcademicGradesPane(
                         Surface(
                             color = if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
                             shape = RoundedCornerShape(10.dp),
+                            border = if (sel) null else BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                             modifier = Modifier
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedNatureFilter = nat }
+                                .selectable(selected = sel, role = Role.RadioButton) { selectedNatureFilter = nat }
                         ) {
-                            Text(
-                                text = chipLabel,
-                                fontSize = 11.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp)
+                            ) {
+                                if (sel) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                }
+                                Text(
+                                    text = chipLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -684,9 +726,10 @@ internal fun AcademicGradesPane(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             collapsedTerms = if (isCollapsed) collapsedTerms - termKey else collapsedTerms + termKey
                         }
+                        .semantics { stateDescription = if (isCollapsed) "已折叠" else "已展开" }
                 ) {
                     Row(
                         modifier = Modifier
@@ -748,7 +791,7 @@ internal fun AcademicGradesPane(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { selectedGradeDetail = grade }
+                            .clickable(role = Role.Button) { selectedGradeDetail = grade }
                     ) {
                         Row(
                             modifier = Modifier
@@ -864,7 +907,7 @@ internal fun AcademicGradesPane(
                             if (grade.isSimulated) {
                                 IconButton(
                                     onClick = { onDeleteGrade(grade.id) },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,

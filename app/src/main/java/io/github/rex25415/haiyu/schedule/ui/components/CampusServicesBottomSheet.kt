@@ -2,10 +2,11 @@ package io.github.rex25415.haiyu.schedule.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -61,6 +61,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +79,7 @@ import io.github.rex25415.haiyu.schedule.data.OfficialPortalLink
 
 private val NOTICE_CATEGORIES = listOf("全部", "考试/考核", "选课/重修", "成绩/学籍", "教学通知")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CampusServicesBottomSheet(
     currentWeek: Int,
@@ -273,7 +276,9 @@ fun CampusServicesBottomSheet(
                         ) {
                             if (isLoading) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .semantics { contentDescription = "正在刷新教务公告" },
                                     strokeWidth = 2.dp
                                 )
                             } else {
@@ -327,8 +332,9 @@ fun CampusServicesBottomSheet(
                                 color = MaterialTheme.colorScheme.primary,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
+                                    .heightIn(min = 40.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
+                                    .clickable(role = Role.Button, onClickLabel = "打开官方校历") {
                                         val targetUrl = cal?.sheetImageUrl?.takeIf { it.isNotBlank() }
                                             ?: cal?.articleUrl
                                             ?: CampusOfficialService.URL_JWC_CALENDAR
@@ -336,13 +342,19 @@ fun CampusServicesBottomSheet(
                                         onOpenUrl(label, targetUrl)
                                     }
                             ) {
-                                Text(
-                                    text = if (cal?.sheetImageUrl?.isNotBlank() == true) "看校历原表" else "官方校历页",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                ) {
+                                    Text(
+                                        text = if (cal?.sheetImageUrl?.isNotBlank() == true) "看校历原表" else "官方校历页",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
 
@@ -355,14 +367,15 @@ fun CampusServicesBottomSheet(
                                 shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 40.dp)
                                     .clip(RoundedCornerShape(9.dp))
-                                    .clickable {
+                                    .clickable(role = Role.Button, onClickLabel = "打开正方教务") {
                                         dismissAfterMarkingSeen()
                                         onOpenWebSyncPortal()
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -456,12 +469,12 @@ fun CampusServicesBottomSheet(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(12.dp)
+                                            modifier = Modifier.size(13.dp)
                                         )
                                         Spacer(modifier = Modifier.width(3.dp))
                                         Text(
                                             text = "全部标为已读",
-                                            fontSize = 10.5.sp,
+                                            fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onPrimary,
                                             maxLines = 1,
@@ -500,32 +513,39 @@ fun CampusServicesBottomSheet(
                         Text(
                             text = "教务部最新公告",
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
                         )
-                        Text(
-                            text = "查看官网全列表 ↗",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button, onClickLabel = "打开教务部通知公告官网列表") {
                                     onOpenUrl("教务部通知公告", CampusOfficialService.URL_JWC_NOTICES)
                                 }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "查看官网全列表 ↗",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                    Row(
+                    // 公告分类自适应换行：窄屏 / 放大字号时整枚 FilterChip 换行，所有分类始终完整可见。
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         NOTICE_CATEGORIES.forEach { cat ->
                             val sel = selectedCategory == cat
                             FilterChip(
                                 selected = sel,
                                 onClick = { selectedCategory = cat },
+                                modifier = Modifier.heightIn(min = 40.dp),
                                 leadingIcon = if (sel) {
                                     {
                                         Icon(
@@ -543,7 +563,7 @@ fun CampusServicesBottomSheet(
                                 label = {
                                     Text(
                                         text = cat,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         softWrap = false
@@ -562,6 +582,7 @@ fun CampusServicesBottomSheet(
                                 selected = showOnlyRelatedEffective,
                                 enabled = relatedTotalCount > 0,
                                 onClick = { showOnlyRelated = !showOnlyRelatedEffective },
+                                modifier = Modifier.heightIn(min = 40.dp),
                                 leadingIcon = if (showOnlyRelatedEffective) {
                                     {
                                         Icon(
@@ -579,7 +600,7 @@ fun CampusServicesBottomSheet(
                                 label = {
                                     Text(
                                         text = "只看与我相关",
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = if (showOnlyRelatedEffective) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         softWrap = false
@@ -713,7 +734,7 @@ private fun PortalQuickTile(
         shape = RoundedCornerShape(13.dp),
         modifier = modifier
             .clip(RoundedCornerShape(13.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "打开${portal.title}", onClick = onClick)
     ) {
         Column(
             modifier = Modifier
@@ -729,7 +750,7 @@ private fun PortalQuickTile(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
-                        contentDescription = portal.title,
+                        contentDescription = null,
                         tint = tint,
                         modifier = Modifier.size(18.dp)
                     )
@@ -748,8 +769,8 @@ private fun PortalQuickTile(
             )
             Text(
                 text = portal.subtitle,
-                fontSize = 9.5.sp,
-                lineHeight = 12.sp,
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -782,7 +803,7 @@ private fun NoticeStreamCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(13.dp))
-            .clickable(onClick = onOpenArticle)
+            .clickable(role = Role.Button, onClickLabel = "在浏览器打开公告原文", onClick = onOpenArticle)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -844,23 +865,28 @@ private fun NoticeStreamCard(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
+                        .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onAddAsTask)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "把这条公告记为作业或事务 DDL",
+                            onClick = onAddAsTask
+                        )
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddTask,
-                            contentDescription = "加入作业或事务 DDL",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = "记 DDL",
-                            fontSize = 10.5.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )

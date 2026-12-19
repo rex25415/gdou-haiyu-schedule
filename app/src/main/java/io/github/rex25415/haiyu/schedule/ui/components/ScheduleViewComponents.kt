@@ -3,16 +3,18 @@ package io.github.rex25415.haiyu.schedule.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +60,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,6 +119,7 @@ fun DetailInfoRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmptyScheduleOnboarding(
     selectedCampus: GdouCampus,
@@ -191,16 +201,20 @@ fun EmptyScheduleOnboarding(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                // 校区选择自适应换行：窄屏 / 放大字号时整枚 FilterChip 换行，三个校区始终完整可见。
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
                 ) {
                     GdouCampus.entries.forEach { campus ->
                         val selected = selectedCampus == campus
                         FilterChip(
                             selected = selected,
                             onClick = { onSelectCampus(campus) },
+                            modifier = Modifier.heightIn(min = 40.dp),
                             leadingIcon = if (selected) {
                                 { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                             } else null,
@@ -238,7 +252,7 @@ fun EmptyScheduleOnboarding(
                 Text(
                     text = onboardingNetHint,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                    color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -299,14 +313,14 @@ fun AttendanceCounterPill(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = label,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = if (isWarn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false
                 )
                 Text(
                     text = "${count} 次",
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (isWarn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -318,16 +332,21 @@ fun AttendanceCounterPill(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = count > 0, onClick = onDecrement)
+                        .clickable(enabled = count > 0, role = Role.Button, onClick = onDecrement)
+                        .semantics {
+                            contentDescription = "$label 减一"
+                            stateDescription = "当前 $count 次"
+                        }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = "−",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.clearAndSetSemantics { }
                         )
                     }
                 }
@@ -335,16 +354,21 @@ fun AttendanceCounterPill(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onIncrement)
+                        .clickable(role = Role.Button, onClick = onIncrement)
+                        .semantics {
+                            contentDescription = "$label 加一"
+                            stateDescription = "当前 $count 次"
+                        }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = "+",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.clearAndSetSemantics { }
                         )
                     }
                 }
@@ -400,6 +424,9 @@ fun NextClassHeroBanner(
     val startBg = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
     val endBg = if (isDark) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.tertiary
     val fgColor = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+    // 徽章改用主题的 surface/onSurface 对比对（而非半透明白叠在渐变上），小字对比度稳定 >= 4.5:1。
+    val badgeBg = MaterialTheme.colorScheme.surfaceContainerLowest
+    val badgeFg = MaterialTheme.colorScheme.onSurface
 
     Box(
         modifier = Modifier
@@ -407,7 +434,7 @@ fun NextClassHeroBanner(
             .padding(horizontal = 12.dp, vertical = if (isCompactHeight) 2.dp else 3.dp)
             .clip(RoundedCornerShape(if (isCompactHeight) 10.dp else 13.dp))
             .background(Brush.horizontalGradient(listOf(startBg, endBg)))
-            .clickable(enabled = active != null || tomorrowFirst != null) {
+            .clickable(enabled = active != null || tomorrowFirst != null, role = Role.Button, onClickLabel = "查看课程详情") {
                 when {
                     active != null && hasActiveConflict -> onConflictClick(todayDayOfWeek, activeGroup.map { it.course })
                     active != null -> onCourseClick(active.course)
@@ -437,11 +464,11 @@ fun NextClassHeroBanner(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Surface(color = fgColor.copy(alpha = 0.2f), shape = RoundedCornerShape(999.dp)) {
+                Surface(color = badgeBg, shape = RoundedCornerShape(999.dp)) {
                     Text(
                         text = badgeText,
-                        color = fgColor,
-                        fontSize = 10.sp,
+                        color = badgeFg,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
@@ -461,7 +488,7 @@ fun NextClassHeroBanner(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = timeLoc,
-                    color = fgColor.copy(alpha = 0.9f),
+                    color = fgColor,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -471,17 +498,25 @@ fun NextClassHeroBanner(
                     Spacer(modifier = Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(fgColor.copy(alpha = 0.18f))
-                            .clickable(onClick = onToggleBannerCollapse)
-                            .padding(2.dp)
+                            .clickable(role = Role.Button, onClick = onToggleBannerCollapse),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (isBannerCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                            contentDescription = if (isBannerCollapsed) "展开预告卡片" else "收起预告卡片",
-                            tint = fgColor,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(fgColor.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isBannerCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                                contentDescription = if (isBannerCollapsed) "展开预告卡片" else "收起预告卡片",
+                                tint = fgColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -531,13 +566,13 @@ fun NextClassHeroBanner(
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            color = fgColor.copy(alpha = 0.2f),
+                            color = badgeBg,
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
                                 text = tmrBadge,
-                                color = fgColor,
-                                fontSize = 10.sp,
+                                color = badgeFg,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                             )
@@ -545,13 +580,13 @@ fun NextClassHeroBanner(
                         if (hasTomorrowConflict) {
                             Spacer(modifier = Modifier.width(5.dp))
                             Surface(
-                                color = Color(0xFFD94A1E),
+                                color = Color(0xFFB83A12),
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
                                     text = "重×${tomorrowFirstGroup.size}",
                                     color = Color.White,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
@@ -596,7 +631,7 @@ fun NextClassHeroBanner(
                     )
                     Text(
                         text = if (hasTomorrowConflict) "点此切换查看" else tomorrowFirst.course.location.ifBlank { "地点待定" },
-                        color = fgColor.copy(alpha = 0.88f),
+                        color = fgColor,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -604,19 +639,28 @@ fun NextClassHeroBanner(
                 }
                 if (onToggleBannerCollapse != null) {
                     Spacer(modifier = Modifier.width(6.dp))
+                    // 收起键保留 24dp 圆形视觉，但命中区扩到 40dp，避免想收起却点到整张预告卡打开课程。
                     Box(
                         modifier = Modifier
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(fgColor.copy(alpha = 0.16f))
-                            .clickable(onClick = onToggleBannerCollapse)
-                            .padding(3.dp)
+                            .clickable(role = Role.Button, onClick = onToggleBannerCollapse),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ExpandLess,
-                            contentDescription = "收起为极简预告条",
-                            tint = fgColor,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(fgColor.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandLess,
+                                contentDescription = "收起为极简预告条",
+                                tint = fgColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -639,13 +683,13 @@ fun NextClassHeroBanner(
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            color = fgColor.copy(alpha = 0.2f),
+                            color = badgeBg,
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
                                 text = statusBadge,
-                                color = fgColor,
-                                fontSize = 10.sp,
+                                color = badgeFg,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                             )
@@ -653,13 +697,13 @@ fun NextClassHeroBanner(
                         if (hasActiveConflict) {
                             Spacer(modifier = Modifier.width(5.dp))
                             Surface(
-                                color = Color(0xFFD94A1E),
+                                color = Color(0xFFB83A12),
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
                                     text = "重×${activeGroup.size}",
                                     color = Color.White,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
@@ -704,7 +748,7 @@ fun NextClassHeroBanner(
                     )
                     Text(
                         text = if (hasActiveConflict) "点此切换查看" else activeNow.course.location.ifBlank { "地点待定" },
-                        color = fgColor.copy(alpha = 0.88f),
+                        color = fgColor,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -712,19 +756,28 @@ fun NextClassHeroBanner(
                 }
                 if (onToggleBannerCollapse != null) {
                     Spacer(modifier = Modifier.width(6.dp))
+                    // 收起键保留 24dp 圆形视觉，但命中区扩到 40dp，避免想收起却点到整张预告卡打开课程。
                     Box(
                         modifier = Modifier
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(fgColor.copy(alpha = 0.16f))
-                            .clickable(onClick = onToggleBannerCollapse)
-                            .padding(3.dp)
+                            .clickable(role = Role.Button, onClick = onToggleBannerCollapse),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ExpandLess,
-                            contentDescription = "收起为极简预告条",
-                            tint = fgColor,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(fgColor.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandLess,
+                                contentDescription = "收起为极简预告条",
+                                tint = fgColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -791,7 +844,8 @@ fun DayTimelineScheduleView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             for (d in 1..7) {
@@ -804,16 +858,24 @@ fun DayTimelineScheduleView(
                 val hasExam = remember(weekExams, d) {
                     weekExams.any { it.dayOfWeek == d }
                 }
+                // 暗色下选中日不再整块铺亮 primary（#5CDCC8），改用容器色 + onContainer 字，今日未选中时补主色描边，
+                // 既保留「选中 / 今日 / 普通」三态区分，又避免日视图日期条成为整屏最亮的大色块。
+                val selectedDayBg = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
+                val selectedDayFg = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
+                val todayDayBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.primaryContainer
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = when {
-                        isSelected -> MaterialTheme.colorScheme.primary
-                        isToday -> MaterialTheme.colorScheme.primaryContainer
+                        isSelected -> selectedDayBg
+                        isToday -> todayDayBg
                         else -> MaterialTheme.colorScheme.surfaceContainerLow
                     },
+                    border = if (isDark && isToday && !isSelected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                    } else null,
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onSelectDay(d) }
+                        .selectable(selected = isSelected, role = Role.Tab) { onSelectDay(d) }
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -823,13 +885,13 @@ fun DayTimelineScheduleView(
                             text = GdouTimeRules.dayOfWeekLabel(d).removePrefix("周"),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isSelected) selectedDayFg else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = "${date.dayOfMonth}",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            color = if (isSelected) selectedDayFg else MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Box(
@@ -841,7 +903,7 @@ fun DayTimelineScheduleView(
                                         hasExam && !isSelected -> Color(0xFFD97706)
                                         hasExam && isSelected -> Color(0xFFFFD580)
                                         count == 0 -> Color.Transparent
-                                        isSelected -> MaterialTheme.colorScheme.onPrimary
+                                        isSelected -> selectedDayFg
                                         else -> MaterialTheme.colorScheme.primary
                                     }
                                 )
@@ -947,7 +1009,7 @@ fun DayTimelineScheduleView(
                                 border = BorderStroke(1.dp, examAccent.copy(alpha = 0.7f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onExamClick(exBlock) }
+                                    .clickable(role = Role.Button, onClickLabel = "查看考试详情") { onExamClick(exBlock) }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1041,7 +1103,7 @@ fun DayTimelineScheduleView(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .alpha(if (livePhase == OccurrenceState.FINISHED) 0.62f else 1f)
-                                    .clickable { onCourseClick(course) }
+                                    .clickable(role = Role.Button, onClickLabel = "查看课程详情") { onCourseClick(course) }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1135,7 +1197,7 @@ fun DayTimelineScheduleView(
                                             if (course.id in conflictingIds) {
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Surface(
-                                                    color = Color(0xFFD94A1E),
+                                                    color = Color(0xFFB83A12),
                                                     shape = RoundedCornerShape(6.dp)
                                                 ) {
                                                     Text(
@@ -1230,8 +1292,11 @@ private fun DayViewTomorrowPreviewCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (onJumpToTomorrow != null) Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onJumpToTomorrow)
-                else Modifier
+                if (onJumpToTomorrow != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(role = Role.Button, onClickLabel = "查看明日课表", onClick = onJumpToTomorrow)
+                } else Modifier
             )
     ) {
         Column(
