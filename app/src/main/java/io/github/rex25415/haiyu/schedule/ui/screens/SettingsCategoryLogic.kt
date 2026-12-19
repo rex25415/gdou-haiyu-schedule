@@ -107,7 +107,9 @@ internal fun privacySecuritySummary(settings: AppSettings): String {
 internal fun campusTermSummary(settings: AppSettings): String {
     val startDate = settings.semesterStartDate
     val monthDay = if (startDate.length >= 10) startDate.substring(5, 10) else startDate
-    return "${settings.campus.label} · ${settings.academicYearLabel} · ${settings.totalWeeks}周 · $monthDay 开学"
+    // 目录行已位于「学期与校区」分组下，“海滨校区”简为“海滨”可避免 1.0× 393dp 下最后一个“学”字孤行。
+    val campusShort = settings.campus.label.removeSuffix("校区")
+    return "$campusShort · ${settings.academicYearLabel} · ${settings.totalWeeks}周 · $monthDay 开学"
 }
 
 /** 外观、备份与关于：主题色 + 深浅模式 + 自动快照份数 + 是否自定义壁纸。 */

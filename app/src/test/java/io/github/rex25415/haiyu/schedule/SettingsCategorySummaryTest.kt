@@ -263,7 +263,7 @@ class SettingsCategorySummaryTest {
             semesterStartDate = "2026-08-31"
         )
         assertEquals(
-            "海滨校区 · 2026-2027 第一学期 · 19周 · 08-31 开学",
+            "海滨 · 2026-2027 第一学期 · 19周 · 08-31 开学",
             summary(SettingsCategory.CAMPUS_TERM, haibin)
         )
 
@@ -274,7 +274,7 @@ class SettingsCategorySummaryTest {
             semesterStartDate = "2027-02-22"
         )
         assertEquals(
-            "阳江校区 · 2026-2027 第二学期 · 20周 · 02-22 开学",
+            "阳江 · 2026-2027 第二学期 · 20周 · 02-22 开学",
             summary(SettingsCategory.CAMPUS_TERM, yangjiang)
         )
 
