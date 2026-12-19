@@ -1,0 +1,114 @@
+package io.github.rex25415.haiyu.schedule.ui.screens
+
+import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
+
+/**
+ * v5 设置一屏目录的 5 个分组，顺序按「日常高频在前、低频在后」排列：
+ * 课表显示 → 提醒与简报 → 隐私与安全 → 学期与校区 → 外观、备份与关于。
+ *
+ * 首页默认全部折叠，点整行才展开该组原有全部控件；一次只展开一组（手风琴）。
+ * 本文件只放纯逻辑（枚举、展开键、折叠摘要），不引用 Android / Compose 运行时，
+ * 可在 JVM 单元测试中直接验证。
+ */
+enum class SettingsCategory(
+    val storageKey: String,
+    val title: String
+) {
+    SCHEDULE_DISPLAY("schedule_display", "课表显示"),
+    REMINDERS("reminders", "提醒与简报"),
+    PRIVACY_SECURITY("privacy_security", "隐私与安全"),
+    CAMPUS_TERM("campus_term", "学期与校区"),
+    APPEARANCE_BACKUP_ABOUT("appearance_backup_about", "外观、备份与关于");
+
+    companion object {
+        fun fromStorageKeyOrNull(key: String?): SettingsCategory? =
+            entries.firstOrNull { it.storageKey == key }
+    }
+}
+
+/** 首屏初始状态：不展开任何分组（全部 5 行目录都处于折叠态）。 */
+val DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY: String? = null
+
+/**
+ * 点某一组目录行后的展开键：点已展开的组 → 收起（null）；点其他组 → 只展开被点的那组。
+ * 用 String? 存储是为了让 [androidx.compose.runtime.saveable.rememberSaveable] 直接保存，
+ * 切 tab 回来 / 进程重建后仍能恢复展开状态。
+ */
+fun toggledSettingsCategoryKey(currentExpandedKey: String?, tapped: SettingsCategory): String? =
+    if (currentExpandedKey == tapped.storageKey) null else tapped.storageKey
+
+/** 当前展开的分组；null 或未知键（例如旧版本恢复的脏数据）一律视为全部折叠。 */
+fun expandedSettingsCategory(currentExpandedKey: String?): SettingsCategory? =
+    SettingsCategory.fromStorageKeyOrNull(currentExpandedKey)
+
+/** 某一组当前是否展开。 */
+fun isSettingsCategoryExpanded(currentExpandedKey: String?, category: SettingsCategory): Boolean =
+    expandedSettingsCategory(currentExpandedKey) == category
+
+/**
+ * 折叠态目录行摘要：只读现有 [AppSettings] 与已有派生值（[autoBackupCount]），不新增回调。
+ * 每次重组按最新 settings 重新计算，所以开关/滑块/预设一变摘要立刻更新。
+ * 关键数字（周数、提前分钟、简报时刻、快照份数、开学日期）都放进摘要，折叠时也能一眼看到。
+ */
+fun settingsCategorySummary(
+    category: SettingsCategory,
+    settings: AppSettings,
+    autoBackupCount: Int = 0
+): String = when (category) {
+    SettingsCategory.SCHEDULE_DISPLAY -> scheduleDisplaySummary(settings)
+    SettingsCategory.REMINDERS -> remindersSummary(settings)
+    SettingsCategory.PRIVACY_SECURITY -> privacySecuritySummary(settings)
+    SettingsCategory.CAMPUS_TERM -> campusTermSummary(settings)
+    SettingsCategory.APPEARANCE_BACKUP_ABOUT -> appearanceBackupAboutSummary(settings, autoBackupCount)
+}
+
+/** 课表显示：其他周次/周末/考试三项开关 + 行高密度。 */
+internal fun scheduleDisplaySummary(settings: AppSettings): String {
+    val otherWeeks = if (settings.showNonCurrentWeekCourses) "含其他周" else "仅本周"
+    val weekend = if (settings.showWeekend) "含周末" else "仅工作日"
+    val exams = if (settings.showExamsOnTimetable) "显示考试" else "隐藏考试"
+    return "$otherWeeks · ${settings.gridRowDensity.label} · $weekend · $exams"
+}
+
+/** 提醒与简报：课前提醒开关 + 提前分钟数；每日简报开关 + 预设时刻。 */
+internal fun remindersSummary(settings: AppSettings): String {
+    val reminder = if (settings.reminderEnabled) {
+        "课前提醒开 · 提前 ${settings.reminderMinutesBefore} 分钟"
+    } else {
+        "课前提醒关"
+    }
+    val briefingTime = formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)
+    val briefing = if (settings.dailyBriefingEnabled) {
+        "每日简报 $briefingTime"
+    } else {
+        "每日简报 $briefingTime（关）"
+    }
+    return "$reminder · $briefing"
+}
+
+/** 隐私与安全：应用锁（含宽限）/防截屏/锁屏通知隐私 + 成绩隐私遮罩。 */
+internal fun privacySecuritySummary(settings: AppSettings): String {
+    val appLock = if (settings.appLockEnabled) {
+        "应用锁开（宽限${settings.appLockGraceMinutes}分钟）"
+    } else {
+        "应用锁关"
+    }
+    val capture = if (settings.screenCaptureProtected) "防截屏开" else "防截屏关"
+    val lockScreen = if (settings.lockScreenPrivacy) "锁屏隐私开" else "锁屏隐私关"
+    val grades = if (settings.privacyShieldGrades) "成绩遮罩开" else "成绩遮罩关"
+    return "$appLock · $capture · $lockScreen · $grades"
+}
+
+/** 学期与校区：校区 + 学期名称 + 总周数 + 开学第一周星期一（mm-dd）。 */
+internal fun campusTermSummary(settings: AppSettings): String {
+    val startDate = settings.semesterStartDate
+    val monthDay = if (startDate.length >= 10) startDate.substring(5, 10) else startDate
+    return "${settings.campus.label} · ${settings.academicYearLabel} · ${settings.totalWeeks}周 · $monthDay 开学"
+}
+
+/** 外观、备份与关于：主题色 + 深浅模式 + 自动快照份数 + 是否自定义壁纸。 */
+internal fun appearanceBackupAboutSummary(settings: AppSettings, autoBackupCount: Int): String {
+    val wallpaper = if (settings.scheduleBgFileName.isNotBlank()) "自定义壁纸" else "默认背景"
+    return "${settings.themePalette.label} · ${settings.darkMode.label} · ${autoBackupCount.coerceAtLeast(0)} 份自动快照 · $wallpaper"
+}

@@ -1,0 +1,445 @@
+package io.github.rex25415.haiyu.schedule
+
+import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.model.AppThemePalette
+import io.github.rex25415.haiyu.schedule.model.DarkModeOption
+import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.model.GridRowDensity
+import io.github.rex25415.haiyu.schedule.ui.screens.DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY
+import io.github.rex25415.haiyu.schedule.ui.screens.SettingsCategory
+import io.github.rex25415.haiyu.schedule.ui.screens.expandedSettingsCategory
+import io.github.rex25415.haiyu.schedule.ui.screens.isSettingsCategoryExpanded
+import io.github.rex25415.haiyu.schedule.ui.screens.settingsCategorySummary
+import io.github.rex25415.haiyu.schedule.ui.screens.toggledSettingsCategoryKey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * v5 设置一屏目录的纯逻辑测试：
+ * - 5 组目录的顺序、默认全部折叠、手风琴（一次只展开一组）；
+ * - 各组折叠摘要随 settings 实时变化，关键数字（周数/提前分钟/简报时刻/快照份数/开学日期）不丢；
+ * - 摘要长度按 360dp × 1.3× 的两行预算估算，避免目录行把关键数字截掉。
+ */
+class SettingsCategorySummaryTest {
+
+    private fun summary(
+        category: SettingsCategory,
+        settings: AppSettings,
+        autoBackupCount: Int = 0
+    ): String = settingsCategorySummary(category, settings, autoBackupCount)
+
+    // ---------------------------------------------------------------------
+    // 分组顺序 / 默认折叠 / 手风琴
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun directory_hasFiveGroups_inDailyFirstOrder() {
+        assertEquals(
+            listOf("课表显示", "提醒与简报", "隐私与安全", "学期与校区", "外观、备份与关于"),
+            SettingsCategory.entries.map { it.title }
+        )
+        assertEquals(5, SettingsCategory.entries.size)
+        assertEquals(
+            "分组 storageKey 必须唯一，rememberSaveable 才能稳定恢复展开状态",
+            SettingsCategory.entries.size,
+            SettingsCategory.entries.map { it.storageKey }.toSet().size
+        )
+    }
+
+    @Test
+    fun defaultState_isAllGroupsCollapsed() {
+        assertNull(DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY)
+        assertNull(expandedSettingsCategory(DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY))
+        SettingsCategory.entries.forEach { category ->
+            assertFalse(isSettingsCategoryExpanded(DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY, category))
+        }
+    }
+
+    @Test
+    fun tappingGroup_expandsOnlyIt_tappingAgainCollapses() {
+        var key: String? = DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY
+
+        key = toggledSettingsCategoryKey(key, SettingsCategory.SCHEDULE_DISPLAY)
+        assertEquals(SettingsCategory.SCHEDULE_DISPLAY, expandedSettingsCategory(key))
+        assertTrue(isSettingsCategoryExpanded(key, SettingsCategory.SCHEDULE_DISPLAY))
+        SettingsCategory.entries
+            .filter { it != SettingsCategory.SCHEDULE_DISPLAY }
+            .forEach { assertFalse(isSettingsCategoryExpanded(key, it)) }
+
+        // 点另一组：旧的自动收起，只展开新组（一次最多展开一组）
+        key = toggledSettingsCategoryKey(key, SettingsCategory.REMINDERS)
+        assertEquals(SettingsCategory.REMINDERS, expandedSettingsCategory(key))
+        assertTrue(isSettingsCategoryExpanded(key, SettingsCategory.REMINDERS))
+        assertFalse(isSettingsCategoryExpanded(key, SettingsCategory.SCHEDULE_DISPLAY))
+
+        // 再点已展开的组：全部收起
+        key = toggledSettingsCategoryKey(key, SettingsCategory.REMINDERS)
+        assertNull(key)
+        assertNull(expandedSettingsCategory(key))
+        SettingsCategory.entries.forEach { assertFalse(isSettingsCategoryExpanded(key, it)) }
+
+        // 依次验证每一组都能被单独展开
+        SettingsCategory.entries.forEach { category ->
+            val onlyThis = toggledSettingsCategoryKey(DEFAULT_EXPANDED_SETTINGS_CATEGORY_KEY, category)
+            assertEquals(category.storageKey, onlyThis)
+            assertEquals(category, expandedSettingsCategory(onlyThis))
+        }
+    }
+
+    @Test
+    fun restoredState_roundTripsEveryGroup_andUnknownKeysFallBackToCollapsed() {
+        SettingsCategory.entries.forEach { category ->
+            val key = toggledSettingsCategoryKey(null, category)
+            assertEquals(category, expandedSettingsCategory(key))
+            assertEquals(category, SettingsCategory.fromStorageKeyOrNull(category.storageKey))
+        }
+        // 旧版本/脏数据里的未知 key、空串、null 一律视为全部折叠，不崩溃
+        listOf("legacy_unknown_group", "", "   ", "SCHEDULE_DISPLAY", null).forEach { raw ->
+            assertNull(expandedSettingsCategory(raw))
+            SettingsCategory.entries.forEach { category ->
+                assertFalse(isSettingsCategoryExpanded(raw, category))
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 摘要实时性：每一组的每个状态字段变化都要反映到摘要里
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun scheduleDisplaySummary_reflectsEveryToggleAndDensity() {
+        val defaults = AppSettings()
+        assertEquals(
+            "含其他周 · 标准舒适 · 含周末 · 显示考试",
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults)
+        )
+
+        val compactOnlyThisWeek = defaults.copy(
+            showNonCurrentWeekCourses = false,
+            showWeekend = false,
+            showExamsOnTimetable = false,
+            gridRowDensity = GridRowDensity.COMPACT
+        )
+        assertEquals(
+            "仅本周 · 紧凑一屏 · 仅工作日 · 隐藏考试",
+            summary(SettingsCategory.SCHEDULE_DISPLAY, compactOnlyThisWeek)
+        )
+
+        val comfortable = defaults.copy(
+            showNonCurrentWeekCourses = false,
+            gridRowDensity = GridRowDensity.COMFORTABLE
+        )
+        assertEquals(
+            "仅本周 · 宽松大字 · 含周末 · 显示考试",
+            summary(SettingsCategory.SCHEDULE_DISPLAY, comfortable)
+        )
+
+        // 每个开关单独改动都应改变摘要
+        assertNotEquals(
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults),
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults.copy(showNonCurrentWeekCourses = false))
+        )
+        assertNotEquals(
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults),
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults.copy(showWeekend = false))
+        )
+        assertNotEquals(
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults),
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults.copy(showExamsOnTimetable = false))
+        )
+        assertNotEquals(
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults),
+            summary(SettingsCategory.SCHEDULE_DISPLAY, defaults.copy(gridRowDensity = GridRowDensity.COMFORTABLE))
+        )
+    }
+
+    @Test
+    fun remindersSummary_reflectsToggles_minutesAndBriefingPresetTime() {
+        val defaults = AppSettings()
+        assertEquals(
+            "课前提醒关 · 每日简报 07:00（关）",
+            summary(SettingsCategory.REMINDERS, defaults)
+        )
+
+        val reminderOn20 = defaults.copy(reminderEnabled = true, reminderMinutesBefore = 20)
+        assertEquals(
+            "课前提醒开 · 提前 20 分钟 · 每日简报 07:00（关）",
+            summary(SettingsCategory.REMINDERS, reminderOn20)
+        )
+
+        val bothOn = reminderOn20.copy(dailyBriefingEnabled = true, dailyBriefingMinuteOfDay = 450)
+        assertEquals(
+            "课前提醒开 · 提前 20 分钟 · 每日简报 07:30",
+            summary(SettingsCategory.REMINDERS, bothOn)
+        )
+
+        val briefingOnly = defaults.copy(dailyBriefingEnabled = true, dailyBriefingMinuteOfDay = 390)
+        assertEquals(
+            "课前提醒关 · 每日简报 06:30",
+            summary(SettingsCategory.REMINDERS, briefingOnly)
+        )
+
+        // 关闭简报时改预设时刻，摘要也要跟着变（设置本身已保存，摘要必须实时）
+        assertNotEquals(
+            summary(SettingsCategory.REMINDERS, defaults),
+            summary(SettingsCategory.REMINDERS, defaults.copy(dailyBriefingMinuteOfDay = 510))
+        )
+        // 4 个提前分钟选项都如实显示
+        listOf(10, 15, 20, 30).forEach { mins ->
+            val s = summary(SettingsCategory.REMINDERS, defaults.copy(reminderEnabled = true, reminderMinutesBefore = mins))
+            assertTrue("提前 $mins 分钟应出现在摘要: $s", s.contains("提前 $mins 分钟"))
+        }
+    }
+
+    @Test
+    fun privacySecuritySummary_reflectsAppLockGrace_capture_lockScreen_andGradeShield() {
+        val defaults = AppSettings()
+        assertEquals(
+            "应用锁关 · 防截屏关 · 锁屏隐私关 · 成绩遮罩关",
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults)
+        )
+
+        val privacyShieldOn = defaults.copy(privacyShieldGrades = true)
+        assertEquals(
+            "应用锁关 · 防截屏关 · 锁屏隐私关 · 成绩遮罩开",
+            summary(SettingsCategory.PRIVACY_SECURITY, privacyShieldOn)
+        )
+
+        val allStrict = privacyShieldOn.copy(
+            appLockEnabled = true,
+            appLockGraceMinutes = 5,
+            screenCaptureProtected = true,
+            lockScreenPrivacy = true
+        )
+        assertEquals(
+            "应用锁开（宽限5分钟） · 防截屏开 · 锁屏隐私开 · 成绩遮罩开",
+            summary(SettingsCategory.PRIVACY_SECURITY, allStrict)
+        )
+
+        // 宽限时间 0/1/5 都要实时反映
+        listOf(0, 1, 5).forEach { grace ->
+            val s = summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(appLockEnabled = true, appLockGraceMinutes = grace))
+            assertTrue("宽限 $grace 分钟应出现在摘要: $s", s.contains("宽限${grace}分钟"))
+        }
+
+        // 每个隐私开关单独改动都应改变摘要
+        assertNotEquals(
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults),
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(screenCaptureProtected = true))
+        )
+        assertNotEquals(
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults),
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(lockScreenPrivacy = true))
+        )
+        assertNotEquals(
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(appLockEnabled = true)),
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(appLockEnabled = true, appLockGraceMinutes = 5))
+        )
+    }
+
+    @Test
+    fun campusTermSummary_reflectsCampus_semesterLabel_totalWeeks_andStartDate() {
+        val haibin = AppSettings(
+            campus = GdouCampus.HAIBIN,
+            academicYearLabel = "2026-2027 第一学期",
+            totalWeeks = 19,
+            semesterStartDate = "2026-08-31"
+        )
+        assertEquals(
+            "海滨校区 · 2026-2027 第一学期 · 19周 · 08-31 开学",
+            summary(SettingsCategory.CAMPUS_TERM, haibin)
+        )
+
+        val yangjiang = haibin.copy(
+            campus = GdouCampus.YANGJIANG,
+            academicYearLabel = "2026-2027 第二学期",
+            totalWeeks = 20,
+            semesterStartDate = "2027-02-22"
+        )
+        assertEquals(
+            "阳江校区 · 2026-2027 第二学期 · 20周 · 02-22 开学",
+            summary(SettingsCategory.CAMPUS_TERM, yangjiang)
+        )
+
+        // 只改开学日期，摘要也必须变（日期是学期组里可编辑的字段）
+        assertNotEquals(
+            summary(SettingsCategory.CAMPUS_TERM, haibin),
+            summary(SettingsCategory.CAMPUS_TERM, haibin.copy(semesterStartDate = "2026-09-07"))
+        )
+        assertNotEquals(
+            summary(SettingsCategory.CAMPUS_TERM, haibin),
+            summary(SettingsCategory.CAMPUS_TERM, haibin.copy(totalWeeks = 18))
+        )
+    }
+
+    @Test
+    fun appearanceSummary_reflectsTheme_darkMode_autoBackupCount_andWallpaper() {
+        val defaults = AppSettings()
+        assertEquals(
+            "海屿薄荷青 · 跟随系统 · 0 份自动快照 · 默认背景",
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, defaults)
+        )
+
+        val custom = defaults.copy(
+            themePalette = AppThemePalette.DEEP_OCEAN,
+            darkMode = DarkModeOption.DARK,
+            scheduleBgFileName = "my-wallpaper.jpg"
+        )
+        assertEquals(
+            "深海蔚蓝 · 深色模式 · 3 份自动快照 · 自定义壁纸",
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, autoBackupCount = 3)
+        )
+
+        // 主题 / 深浅模式 / 快照份数 / 壁纸任意一项变化，摘要都实时变化
+        assertNotEquals(
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, 3),
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom.copy(themePalette = AppThemePalette.SUNSET_AMBER), 3)
+        )
+        assertNotEquals(
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, 3),
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom.copy(darkMode = DarkModeOption.LIGHT), 3)
+        )
+        assertNotEquals(
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, 3),
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, 4)
+        )
+        assertNotEquals(
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, 3),
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom.copy(scheduleBgFileName = ""), 3)
+        )
+        // 异常负数快照数兜底为 0，不出现 “-1 份”
+        assertTrue(
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, -1).contains("0 份自动快照")
+        )
+    }
+
+    @Test
+    fun everyCategorySummary_isNonBlank_andSafeWhenAllFlagsFlip() {
+        val defaultSettings = AppSettings()
+        SettingsCategory.entries.forEach { category ->
+            assertTrue("默认摘要不能为空: $category", summary(category, defaultSettings).isNotBlank())
+        }
+        val flipped = AppSettings(
+            campus = GdouCampus.YANGJIANG,
+            themePalette = AppThemePalette.SUNSET_AMBER,
+            darkMode = DarkModeOption.LIGHT,
+            semesterStartDate = "2027-03-01",
+            totalWeeks = 18,
+            academicYearLabel = "2026-2027 第二学期",
+            showNonCurrentWeekCourses = false,
+            showWeekend = false,
+            showExamsOnTimetable = false,
+            gridRowDensity = GridRowDensity.COMFORTABLE,
+            reminderEnabled = true,
+            reminderMinutesBefore = 30,
+            dailyBriefingEnabled = true,
+            dailyBriefingMinuteOfDay = 510,
+            privacyShieldGrades = true,
+            appLockEnabled = true,
+            appLockGraceMinutes = 0,
+            screenCaptureProtected = true,
+            lockScreenPrivacy = true,
+            scheduleBgFileName = "bg.png"
+        )
+        SettingsCategory.entries.forEach { category ->
+            val text = summary(category, flipped, autoBackupCount = 12)
+            assertTrue("翻转后摘要不能为空: $category", text.isNotBlank())
+            assertTrue("摘要不应出现空段: $text", text.split(" · ").none { it.isBlank() })
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 1.3× 两行预算：估算宽度不超过 360dp 屏上 2 行摘要的容量
+    // ---------------------------------------------------------------------
+
+    /**
+     * 粗估摘要排版宽度（单位 em，1em = 当前字号）：
+     * 目录行文字列在 360dp 屏上约 228dp 宽；bodySmall 12sp × 1.3 = 15.6dp → 每行约 14.6 个全角字符，
+     * 两行约 29.2em。这里按 28.0em 做回归上限，超过即可能在 1.3× 下把末尾数字截掉。
+     */
+    private fun estimatedWidthEm(text: String): Float {
+        var total = 0f
+        text.forEach { ch ->
+            total += when {
+                ch == ' ' -> 0.28f
+                ch == '·' -> 0.40f
+                ch in '0'..'9' -> 0.56f
+                ch in 'a'..'z' || ch in 'A'..'Z' -> 0.56f
+                ch == ':' -> 0.30f
+                ch == '-' -> 0.36f
+                ch == '.' -> 0.28f
+                else -> 1.0f // 中文全角字符、全角括号等
+            }
+        }
+        return total
+    }
+
+    @Test
+    fun worstCaseSummaries_fitTwoLinesAtFontScale13_on360dpScreen() {
+        val worstPrivacy = AppSettings(
+            appLockEnabled = true,
+            appLockGraceMinutes = 5,
+            screenCaptureProtected = true,
+            lockScreenPrivacy = true,
+            privacyShieldGrades = true
+        )
+        val worstReminders = AppSettings(
+            reminderEnabled = true,
+            reminderMinutesBefore = 30
+        )
+        val worstCampus = AppSettings(
+            campus = GdouCampus.YANGJIANG,
+            academicYearLabel = "2026-2027 第一学期",
+            totalWeeks = 20,
+            semesterStartDate = "2026-08-31"
+        )
+        val worstAppearance = AppSettings(
+            themePalette = AppThemePalette.SUNSET_AMBER,
+            darkMode = DarkModeOption.LIGHT,
+            scheduleBgFileName = "bg.png"
+        )
+        val worstSchedule = AppSettings(
+            showNonCurrentWeekCourses = false,
+            showWeekend = false,
+            showExamsOnTimetable = false,
+            gridRowDensity = GridRowDensity.COMFORTABLE
+        )
+        val texts = listOf(
+            summary(SettingsCategory.SCHEDULE_DISPLAY, worstSchedule),
+            summary(SettingsCategory.REMINDERS, worstReminders),
+            summary(SettingsCategory.PRIVACY_SECURITY, worstPrivacy),
+            summary(SettingsCategory.CAMPUS_TERM, worstCampus),
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, worstAppearance, autoBackupCount = 12)
+        )
+        texts.forEach { text ->
+            val width = estimatedWidthEm(text)
+            assertTrue("1.3× 两行预算 28.0em 超限（${width}em）: $text", width <= 28.0f)
+        }
+    }
+
+    @Test
+    fun keyNumbersAlwaysSurvive_becauseTheyAreInTheSummaryBody() {
+        val s = AppSettings(
+            campus = GdouCampus.HAIBIN,
+            academicYearLabel = "2026-2027 第一学期",
+            totalWeeks = 19,
+            semesterStartDate = "2026-08-31",
+            reminderEnabled = true,
+            reminderMinutesBefore = 25,
+            dailyBriefingEnabled = true,
+            dailyBriefingMinuteOfDay = 450
+        )
+        val campus = summary(SettingsCategory.CAMPUS_TERM, s)
+        assertTrue(campus.contains("19周"))
+        assertTrue(campus.contains("08-31"))
+        val reminders = summary(SettingsCategory.REMINDERS, s)
+        assertTrue(reminders.contains("25 分钟"))
+        assertTrue(reminders.contains("07:30"))
+        val appearance = summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, s, autoBackupCount = 7)
+        assertTrue(appearance.contains("7 份自动快照"))
+    }
+}
