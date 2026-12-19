@@ -298,33 +298,39 @@ data class CourseCardPalette(
 )
 
 private val LightCourseColors = listOf(
-    CourseCardPalette(Color(0xFFD4F5EC), Color(0xFF0E8A7D), Color(0xFF0A433D)), // 薄荷青
-    CourseCardPalette(Color(0xFFD9ECFF), Color(0xFF1E78D6), Color(0xFF0E3866)), // 海浪蓝
-    CourseCardPalette(Color(0xFFFFE5D4), Color(0xFFD86826), Color(0xFF5E2B0C)), // 珊瑚橙
-    CourseCardPalette(Color(0xFFE8E2FF), Color(0xFF6B52D1), Color(0xFF2C1E63)), // 薰衣紫
-    CourseCardPalette(Color(0xFFDDF4D8), Color(0xFF378F3E), Color(0xFF16471A)), // 椰林绿
-    CourseCardPalette(Color(0xFFFFE1EA), Color(0xFFD44374), Color(0xFF5E1630)), // 晚霞粉
-    CourseCardPalette(Color(0xFFFFF1CE), Color(0xFFC2870E), Color(0xFF543903)), // 沙滩金
-    CourseCardPalette(Color(0xFFD6F1F8), Color(0xFF1485A3), Color(0xFF083C4A)), // 浅湾蓝
-    CourseCardPalette(Color(0xFFF3E2FA), Color(0xFF9C47BA), Color(0xFF471957)), // 丁香紫
-    CourseCardPalette(Color(0xFFE4F0D3), Color(0xFF638C28), Color(0xFF2B3F0E)), // 橄榄青
-    CourseCardPalette(Color(0xFFFFE3DF), Color(0xFFC94A3D), Color(0xFF5B1B15)), // 绯红
-    CourseCardPalette(Color(0xFFE0EBFA), Color(0xFF3E6BB5), Color(0xFF19325C))  // 晴空蓝
+    // v6 Coastal Editorial 课程色（light）：低饱和纸染 container + 深墨 onContainer + 强调 accent。
+    // accent 既做左侧细条/边框，也在日视图里做时间文字和 badge 底（压白字），因此三组对比
+    // 都按 WCAG 校验：onContainer/container ≥ 7、accent/container ≥ 4.5、accent/白 ≥ 4.5。
+    CourseCardPalette(Color(0xFFD3E8DC), Color(0xFF2C6B5A), Color(0xFF123B31)), // 01 海玻璃青
+    CourseCardPalette(Color(0xFFD5E1EF), Color(0xFF3A6586), Color(0xFF172F49)), // 02 港湾雾蓝
+    CourseCardPalette(Color(0xFFF2DCCE), Color(0xFF895632), Color(0xFF4B2615)), // 03 赭陶
+    CourseCardPalette(Color(0xFFE4DCEC), Color(0xFF6A5A82), Color(0xFF2C2545)), // 04 暮色石楠紫
+    CourseCardPalette(Color(0xFFD8E8D4), Color(0xFF4C6B4E), Color(0xFF213A22)), // 05 蕨叶绿
+    CourseCardPalette(Color(0xFFF3D9DC), Color(0xFF8D4F57), Color(0xFF4B1F27)), // 06 褪色玫瑰
+    CourseCardPalette(Color(0xFFF0E4C5), Color(0xFF78622B), Color(0xFF3F3210)), // 07 麦秆赭
+    CourseCardPalette(Color(0xFFCFE8E9), Color(0xFF376C70), Color(0xFF113B3F)), // 08 浅湾青
+    CourseCardPalette(Color(0xFFEAD9E6), Color(0xFF75576D), Color(0xFF3C2238)), // 09 暮色梅
+    CourseCardPalette(Color(0xFFE2E8CB), Color(0xFF626936), Color(0xFF34370F)), // 10 鼠尾草橄榄
+    CourseCardPalette(Color(0xFFF2D9D1), Color(0xFF8F4A47), Color(0xFF4C231B)), // 11 陶土红
+    CourseCardPalette(Color(0xFFD9E2EC), Color(0xFF4F5F7F), Color(0xFF1F2C47))  // 12 石板蓝灰
 )
 
 private val DarkCourseColors = listOf(
-    CourseCardPalette(Color(0xFF123B36), Color(0xFF56DEC9), Color(0xFFC8F7EF)),
-    CourseCardPalette(Color(0xFF143152), Color(0xFF74B9FF), Color(0xFFD4E9FF)),
-    CourseCardPalette(Color(0xFF4A2816), Color(0xFFFFA36C), Color(0xFFFFE3D1)),
-    CourseCardPalette(Color(0xFF2D2354), Color(0xFFB5A4FF), Color(0xFFE6E0FF)),
-    CourseCardPalette(Color(0xFF1B3C1F), Color(0xFF7CD982), Color(0xFFD8F5DA)),
-    CourseCardPalette(Color(0xFF4A1B2E), Color(0xFFFF88B0), Color(0xFFFFDCE8)),
-    CourseCardPalette(Color(0xFF45340E), Color(0xFFF7C95C), Color(0xFFFFEFC7)),
-    CourseCardPalette(Color(0xFF113945), Color(0xFF66D1EC), Color(0xFFD1F2FA)),
-    CourseCardPalette(Color(0xFF3C1C4A), Color(0xFFDA9AF2), Color(0xFFF2DEFA)),
-    CourseCardPalette(Color(0xFF2B3B16), Color(0xFFAED96A), Color(0xFFE4F2CE)),
-    CourseCardPalette(Color(0xFF4A1F1B), Color(0xFFFF9185), Color(0xFFFFDFDC)),
-    CourseCardPalette(Color(0xFF1C2E4D), Color(0xFF8EB5F5), Color(0xFFDDEAFF))
+    // v6 Coastal Editorial 课程色（dark）：深染夜色 container + 柔和亮 accent + 浅纸 onContainer。
+    // accent 上的 badge 文字在暗色用深墨 #0A1614，因此额外校验 accent/深墨 ≥ 4.5；亮 accent 亮度
+    // 控制在 0.35–0.60 区间，亮而不刺眼。
+    CourseCardPalette(Color(0xFF1C3A33), Color(0xFF7FC8B0), Color(0xFFD6F0E3)), // 01 海玻璃青
+    CourseCardPalette(Color(0xFF1B3144), Color(0xFF8CB8D9), Color(0xFFDCEAF5)), // 02 港湾雾蓝
+    CourseCardPalette(Color(0xFF3F2B1E), Color(0xFFD3A17F), Color(0xFFF7E5D5)), // 03 赭陶
+    CourseCardPalette(Color(0xFF2E2A3E), Color(0xFFB6A7D1), Color(0xFFECE6F4)), // 04 暮色石楠紫
+    CourseCardPalette(Color(0xFF233926), Color(0xFF9BC68F), Color(0xFFDCF0D4)), // 05 蕨叶绿
+    CourseCardPalette(Color(0xFF3D282C), Color(0xFFD9A6AE), Color(0xFFF8E4E8)), // 06 褪色玫瑰
+    CourseCardPalette(Color(0xFF3B301E), Color(0xFFDCC080), Color(0xFFF7EDD3)), // 07 麦秆赭
+    CourseCardPalette(Color(0xFF1A363B), Color(0xFF86C9D1), Color(0xFFDCF2F4)), // 08 浅湾青
+    CourseCardPalette(Color(0xFF38293A), Color(0xFFCFA7C7), Color(0xFFF3E6F1)), // 09 暮色梅
+    CourseCardPalette(Color(0xFF333820), Color(0xFFC3C477), Color(0xFFF2EFD2)), // 10 鼠尾草橄榄
+    CourseCardPalette(Color(0xFF3D2521), Color(0xFFDDA48F), Color(0xFFF8E5DE)), // 11 陶土红
+    CourseCardPalette(Color(0xFF252C43), Color(0xFFA6B1DC), Color(0xFFE2E7F7))  // 12 石板蓝灰
 )
 
 fun coursePaletteFor(index: Int, isDark: Boolean): CourseCardPalette {

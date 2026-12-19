@@ -15,6 +15,7 @@ import io.github.rex25415.haiyu.schedule.model.AppThemePalette
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuShapes
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTypography
+import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
 import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -213,5 +214,75 @@ class V6EditorialThemeTest {
                 assertTrue("$tag outline on background", contrast(scheme.outline, scheme.background) >= 3f)
             }
         }
+    }
+
+    @Test
+    fun twelveCoursePalettesStayEditorialAndMeetContrast() {
+        val lightContainers = mutableSetOf<Color>()
+        val lightAccents = mutableSetOf<Color>()
+        val lightInks = mutableSetOf<Color>()
+        val darkContainers = mutableSetOf<Color>()
+        val darkAccents = mutableSetOf<Color>()
+        val darkPapers = mutableSetOf<Color>()
+        val darkBadgeInk = rgb(0x0A1614)
+
+        for (index in 0 until 12) {
+            val light = coursePaletteFor(index, isDark = false)
+            val lightTag = "light course $index"
+            assertTrue(
+                "$lightTag onContainer on container = ${contrast(light.onContainer, light.container)}",
+                contrast(light.onContainer, light.container) >= 7f
+            )
+            // accent 同时用于左侧细条和日视图时间/标签文字，必须达到正文 4.5:1。
+            assertTrue(
+                "$lightTag accent on container = ${contrast(light.accent, light.container)}",
+                contrast(light.accent, light.container) >= 4.5f
+            )
+            // 浅色错峰/上课中 badge 用白字压 accent 底。
+            assertTrue(
+                "$lightTag white badge text on accent = ${contrast(Color.White, light.accent)}",
+                contrast(Color.White, light.accent) >= 4.5f
+            )
+            assertTrue("$lightTag container stays paper-light", light.container.luminance() >= 0.70f)
+            assertTrue("$lightTag accent stays deep", light.accent.luminance() <= 0.16f)
+            assertTrue("$lightTag onContainer is deep ink", light.onContainer.luminance() <= 0.05f)
+            assertTrue("$lightTag container is unique", lightContainers.add(light.container))
+            assertTrue("$lightTag accent is unique", lightAccents.add(light.accent))
+            assertTrue("$lightTag onContainer is unique", lightInks.add(light.onContainer))
+
+            val dark = coursePaletteFor(index, isDark = true)
+            val darkTag = "dark course $index"
+            assertTrue(
+                "$darkTag onContainer on container = ${contrast(dark.onContainer, dark.container)}",
+                contrast(dark.onContainer, dark.container) >= 7f
+            )
+            assertTrue(
+                "$darkTag accent on container = ${contrast(dark.accent, dark.container)}",
+                contrast(dark.accent, dark.container) >= 4.5f
+            )
+            // 暗色 badge 用深墨字压 accent 底（见 ScheduleWeekGrid / ScheduleViewComponents）。
+            assertTrue(
+                "$darkTag deep badge text on accent = ${contrast(dark.accent, darkBadgeInk)}",
+                contrast(dark.accent, darkBadgeInk) >= 4.5f
+            )
+            assertTrue("$darkTag container stays deep", dark.container.luminance() <= 0.05f)
+            assertTrue(
+                "$darkTag accent is bright but soft",
+                dark.accent.luminance() in 0.35f..0.60f
+            )
+            assertTrue("$darkTag onContainer is light paper", dark.onContainer.luminance() >= 0.75f)
+            assertTrue("$darkTag container is unique", darkContainers.add(dark.container))
+            assertTrue("$darkTag accent is unique", darkAccents.add(dark.accent))
+            assertTrue("$darkTag onContainer is unique", darkPapers.add(dark.onContainer))
+        }
+
+        assertEquals(12, lightContainers.size)
+        assertEquals(12, lightAccents.size)
+        assertEquals(12, lightInks.size)
+        assertEquals(12, darkContainers.size)
+        assertEquals(12, darkAccents.size)
+        assertEquals(12, darkPapers.size)
+        assertEquals("course palette wraps around for light", coursePaletteFor(0, false), coursePaletteFor(12, false))
+        assertEquals("course palette wraps around for dark", coursePaletteFor(0, true), coursePaletteFor(24, true))
     }
 }
