@@ -113,7 +113,9 @@ fun AcademicScreen(
     onDeleteExam: (String) -> Unit,
     onToggleExamPin: (String) -> Unit = {},
     onCopyExamsText: () -> Unit = {},
-    onJumpToExamWeek: (Int) -> Unit = {}
+    onJumpToExamWeek: (Int) -> Unit = {},
+    openAddTaskRequestNonce: Int = 0,
+    onOpenAddTaskRequestConsumed: () -> Unit = {}
 ) {
     val smartDefaultTab = remember(snapshot.tasks, snapshot.grades.size, snapshot.exams.size) {
         val pending = snapshot.tasks.count { !it.isDone }
@@ -178,6 +180,16 @@ fun AcademicScreen(
     var pendingDeleteTask by remember { mutableStateOf<TodoTaskItem?>(null) }
     var pendingDeleteExam by remember { mutableStateOf<ExamItem?>(null) }
     var showClearCompletedConfirm by remember { mutableStateOf(false) }
+
+    // 桌面「记 DDL」快捷方式 / 外部一次性请求：进入作业页时直接打开新建表单（消费后归零，避免重进重开）。
+    LaunchedEffect(openAddTaskRequestNonce) {
+        if (openAddTaskRequestNonce > 0) {
+            tabIndex = 0
+            editingTask = null
+            showAddTaskDialog = true
+            onOpenAddTaskRequestConsumed()
+        }
+    }
 
     val pendingTaskCount = remember(snapshot.tasks) { snapshot.tasks.count { !it.isDone } }
     val courseNames = remember(snapshot.courses) { snapshot.courses.map { it.name }.distinct() }

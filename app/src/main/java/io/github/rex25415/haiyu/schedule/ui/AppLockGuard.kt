@@ -271,7 +271,7 @@ private fun showSecurityToast(context: Context, message: String) {
 fun AppLockGuard(
     freshLaunch: Boolean = false,
     onExitApp: () -> Unit,
-    content: @Composable () -> Unit
+    content: @Composable (isLocked: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
@@ -443,7 +443,9 @@ fun AppLockGuard(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        content()
+        // 把当前锁定状态交给根入口：快捷方式等一次性动作必须等解锁后才允许执行，
+        // 避免在遮罩下发起同步写入/会话校验/认证 WebView。
+        content(isLocked)
         if (isLocked) {
             // 在 content 之后注册：锁定期间后注册的 BackHandler 优先消费返回键，
             // 避免底层页面的 BackHandler（关闭弹窗/返回上一页）抢先生效。

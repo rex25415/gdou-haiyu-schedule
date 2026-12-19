@@ -48,8 +48,9 @@ class MainActivity : ComponentActivity() {
             AppLockGuard(
                 freshLaunch = savedInstanceState == null,
                 onExitApp = { finish() }
-            ) {
+            ) { isLocked ->
                 HaiyuApp(
+                    isAppLocked = isLocked,
                     shortcutRequest = pendingShortcut,
                     onShortcutConsumed = { pendingShortcut = null },
                     onRequestNotificationPermission = { onResult ->

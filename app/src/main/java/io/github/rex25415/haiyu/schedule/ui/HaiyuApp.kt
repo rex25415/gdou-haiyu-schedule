@@ -76,6 +76,7 @@ import kotlinx.coroutines.withContext
 fun HaiyuApp(
     onRequestNotificationPermission: ((Boolean) -> Unit) -> Unit,
     onSystemBarThemeChanged: (Boolean) -> Unit = {},
+    isAppLocked: Boolean = false,
     shortcutRequest: AppShortcut? = null,
     onShortcutConsumed: () -> Unit = {}
 ) {
@@ -121,6 +122,8 @@ fun HaiyuApp(
     var externalAuthTrigger by remember { mutableStateOf(ExternalAuthTrigger()) }
     var academicRequestedSubTab by rememberSaveable { mutableIntStateOf(-1) }
     var academicSubTabNonce by rememberSaveable { mutableIntStateOf(0) }
+    // 桌面「记 DDL」快捷方式：切到作业页后额外请求一次「直接打开新建弹窗」，消费后归零避免重进页面时重开。
+    var academicOpenAddTaskNonce by rememberSaveable { mutableIntStateOf(0) }
     var scheduleRequestedWeek by rememberSaveable { mutableIntStateOf(-1) }
     var scheduleWeekNonce by rememberSaveable { mutableIntStateOf(0) }
     var syncRequestedMode by rememberSaveable { mutableIntStateOf(0) }
@@ -576,11 +579,15 @@ fun HaiyuApp(
 
     // 桌面长按快捷方式：只做导航 / 触发一次现有入口，不新增任何直接数据写入或网络逻辑。
     // 放到 HaiyuTheme 之前，确保主题/Content 重建不会重复消费；消费后立即通知 Activity 清空。
-    LaunchedEffect(shortcutRequest) {
+    // 锁定期间只保留待处理请求，不执行快捷动作的副作用（刷新写入/会话校验/自动查询/拉起认证）；
+    // 解锁后 isAppLocked 变 false，同一 effect 再运行并消费。
+    LaunchedEffect(shortcutRequest, isAppLocked) {
+        if (shortcutRequest == null || isAppLocked) return@LaunchedEffect
         when (shortcutRequest) {
             AppShortcut.ADD_DDL -> {
                 academicRequestedSubTab = 0
                 academicSubTabNonce++
+                academicOpenAddTaskNonce++
                 currentTab = 2
             }
             AppShortcut.EMPTY_CLASSROOM -> {
@@ -592,9 +599,8 @@ fun HaiyuApp(
                 currentTab = 0
                 triggerQuickRefreshSchedule()
             }
-            null -> Unit
         }
-        if (shortcutRequest != null) onShortcutConsumed()
+        onShortcutConsumed()
     }
 
     HaiyuTheme(
@@ -768,6 +774,8 @@ fun HaiyuApp(
                                     visitNonce = academicVisitNonce,
                                     requestedSubTab = academicRequestedSubTab,
                                     subTabRequestNonce = academicSubTabNonce,
+                                    openAddTaskRequestNonce = academicOpenAddTaskNonce,
+                                    onOpenAddTaskRequestConsumed = { academicOpenAddTaskNonce = 0 },
                                     lastGradeSkipReason = lastGradeSkipReason,
                                     onSubTabChanged = { sub -> academicRequestedSubTab = sub },
                                     onJumpToSync = {
