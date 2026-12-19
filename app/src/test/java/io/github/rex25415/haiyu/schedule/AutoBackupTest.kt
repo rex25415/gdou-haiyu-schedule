@@ -8,7 +8,9 @@ import io.github.rex25415.haiyu.schedule.data.AutoBackupEnvelope
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
 import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
 import io.github.rex25415.haiyu.schedule.data.SafetySnapshotEnvelope
+import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
 import io.github.rex25415.haiyu.schedule.data.buildAutoBackupDiff
+import io.github.rex25415.haiyu.schedule.data.createFreshSnapshot
 import io.github.rex25415.haiyu.schedule.data.shouldCreateDailyAutoBackup
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
@@ -486,5 +488,63 @@ class AutoBackupTest {
         val dateDiff = buildAutoBackupDiff(base, dateChanged)
         assertTrue(dateDiff.termChanged)
         assertTrue(dateDiff.summaryText().contains("学期设置"))
+    }
+
+    @Test
+    fun saveWithListScansDirectoryOnceAndReturnsFullPrunedList() {
+        val dir = tempDir()
+        try {
+            val seed = AutoBackupStore(File(dir, "auto_backups"), json)
+            assertNotNull(seed.save(snapshotWithCourse("旧A"), "旧1", nowMs = 1000L))
+            assertNotNull(seed.save(snapshotWithCourse("旧B"), "旧2", nowMs = 2000L))
+
+            val counting = AutoBackupStore(File(dir, "auto_backups"), json)
+            val result = counting.saveWithList(snapshotWithCourse("新C"), "第三次", nowMs = 3000L)
+            assertNotNull(result)
+            // 一次目录枚举、仅解码已有的 2 份；新写入的直接从内存构造摘要，不再回读。
+            assertEquals(1, counting.directoryScanCount)
+            assertEquals(2, counting.envelopeReadCount)
+            assertEquals(3, result!!.all.size)
+            assertEquals(listOf(3000L, 2000L, 1000L), result.all.map { it.savedAtMs })
+            assertEquals("第三次", result.all.first().reason)
+            assertEquals(result.saved.id, result.all.first().id)
+            assertEquals(3, counting.listInfo().size)
+
+            // 去重命中：同样只扫描一次，返回原列表且不新增文件/行。
+            val scanBeforeDedupe = counting.directoryScanCount
+            val readBeforeDedupe = counting.envelopeReadCount
+            val deduped = counting.saveWithList(snapshotWithCourse("新C"), "重复内容", nowMs = 4000L)
+            assertNotNull(deduped)
+            assertEquals(result.saved.id, deduped!!.saved.id)
+            assertEquals(3000L, deduped.saved.savedAtMs)
+            assertEquals(scanBeforeDedupe + 1, counting.directoryScanCount)
+            assertEquals(readBeforeDedupe + 3, counting.envelopeReadCount)
+            assertEquals(3, deduped.all.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun freshEmptySnapshotIsNeverAcceptedAsAutoBackup() {
+        val dir = tempDir()
+        try {
+            val store = AutoBackupStore(File(dir, "auto_backups"), json)
+            // createFreshSnapshot 仅 settingsVersion=4（以及随安装日期推导的默认学期），不是可恢复内容。
+            val fresh = createFreshSnapshot(LocalDate.of(2027, 3, 1))
+            assertNull(store.save(fresh, AUTO_BACKUP_REASON_DAILY, nowMs = 1000L))
+            assertNull(store.saveWithList(fresh, AUTO_BACKUP_REASON_DAILY, nowMs = 2000L))
+            assertNull(store.save(AppDataSnapshot(settings = AppSettings(settingsVersion = SNAPSHOT_SETTINGS_VERSION)), "仅版本号", 3000L))
+            assertFalse(store.saveWithList(AppDataSnapshot(), "空", nowMs = 4000L) != null)
+            assertTrue(store.listInfo().isEmpty())
+            // 版本号差异不掩盖真实个性化设置：settings-only 仍可保存（既有语义）。
+            val reminder = AppDataSnapshot(settings = AppSettings(reminderEnabled = true))
+            assertNotNull(store.save(reminder, AUTO_BACKUP_REASON_DAILY, nowMs = 5000L))
+            assertEquals(1, store.listInfo().size)
+            assertTrue(store.listInfo().single().summary.isSettingsOnly)
+            assertTrue(store.listInfo().single().summary.isRecoverable)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

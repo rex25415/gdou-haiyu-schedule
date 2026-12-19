@@ -1,13 +1,21 @@
 package io.github.rex25415.haiyu.schedule.data
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -101,7 +109,9 @@ object CampusOfficialService {
 
     private const val PREF_NAME = "haiyu_campus_official_cache"
     private const val KEY_FEED_JSON = "cached_feed_v2"
-    private const val CACHE_TTL_MS = 15 * 60 * 1000L
+    internal const val CACHE_TTL_MS = 15 * 60 * 1000L
+    internal const val MAX_FEED_BYTES = 2 * 1024 * 1024
+    internal const val MAX_REDIRECT_HOPS = 4
 
     private val feedJson = Json {
         ignoreUnknownKeys = true
@@ -110,6 +120,19 @@ object CampusOfficialService {
 
     @Volatile
     private var memoryFeed: CampusOfficialFeed? = null
+
+    /**
+     * 抓取器专用作用域：并发单飞的在途抓取挂在这里，不随某个 Compose/调用方协程取消而取消，
+     * 其它等待者可共享同一个结果；进程存活期间有效。
+     */
+    private val loaderScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val feedLoader = OfficialFeedLoader(
+        scope = loaderScope,
+        nowMs = { System.currentTimeMillis() },
+        ttlMs = CACHE_TTL_MS,
+        fetchFeed = { existing, saveCached -> fetchFeedFromNetwork(existing, saveCached) }
+    )
 
     private val ANCHOR_NOTICE_RE = Regex(
         """<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
@@ -136,6 +159,19 @@ object CampusOfficialService {
         }
     }
 
+    /** 只读内存里已预热的缓存，不读盘、不触发网络；可在 Compose 组合期安全调用。 */
+    fun peekMemoryFeed(): CampusOfficialFeed? = memoryFeed
+
+    /** 在 IO 线程读取磁盘缓存（不触发网络）；供面板在冷启动预热尚未完成时异步补齐。 */
+    suspend fun loadCachedFeedOffMain(context: Context): CampusOfficialFeed? =
+        withContext(Dispatchers.IO) {
+            try {
+                loadCachedFeed(context.applicationContext)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
     private fun saveCachedFeed(context: Context, feed: CampusOfficialFeed) {
         memoryFeed = feed
         try {
@@ -145,19 +181,37 @@ object CampusOfficialService {
         }
     }
 
+    /** 冷启动 IO 预取：把 SharedPreferences 里的缓存公告解码进内存，避免面板首次打开时在组合期读盘解码。 */
+    suspend fun prewarmCache(context: Context) {
+        loadCachedFeedOffMain(context)
+    }
+
+    /**
+     * 拉取教务部公告与校历：并发调用单飞（共享同一个在途请求），带 15 分钟内存/磁盘缓存。
+     * 网络抓取在独立作用域执行，调用方（如面板关闭）被取消不会取消共享请求，也不会让等待者拿不到结果。
+     */
     suspend fun fetchOfficialFeed(
         context: Context,
         forceRefresh: Boolean = false
     ): Result<CampusOfficialFeed> = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        val existing = loadCachedFeed(context)
-        if (!forceRefresh && existing != null && existing.notices.isNotEmpty() &&
-            now - existing.fetchedAtMillis < CACHE_TTL_MS
-        ) {
-            return@withContext Result.success(existing)
-        }
+        val appContext = context.applicationContext
+        val existing = loadCachedFeed(appContext)
+        feedLoader.load(
+            existing = existing,
+            forceRefresh = forceRefresh,
+            saveCached = { feed -> saveCachedFeed(appContext, feed) }
+        )
+    }
 
-        try {
+    /**
+     * 真正的网络抓取 + 解析 + 缓存写入；只由 [OfficialFeedLoader] 的单飞任务调用。
+     * 保留原有语义：通知列表与校历列表并发抓取；任一失败/为空时尽量回退到已有缓存。
+     */
+    private suspend fun fetchFeedFromNetwork(
+        existing: CampusOfficialFeed?,
+        saveCached: (CampusOfficialFeed) -> Unit
+    ): Result<CampusOfficialFeed> {
+        return try {
             val (notices, calEntry) = coroutineScope {
                 val noticesDeferred = async {
                     fetchHtml(URL_JWC_NOTICES)?.let { html ->
@@ -182,7 +236,7 @@ object CampusOfficialService {
             }
 
             if (notices.isEmpty() && enrichedCal == null) {
-                return@withContext if (existing != null && existing.notices.isNotEmpty()) {
+                return if (existing != null && existing.notices.isNotEmpty()) {
                     Result.success(existing.copy(fromCache = true))
                 } else {
                     Result.failure(IllegalStateException("暂未获取到教务部最新公告，请检查网络连接后重试"))
@@ -192,11 +246,13 @@ object CampusOfficialService {
             val freshFeed = CampusOfficialFeed(
                 notices = notices.ifEmpty { existing?.notices.orEmpty() },
                 latestCalendar = enrichedCal,
-                fetchedAtMillis = now,
+                fetchedAtMillis = System.currentTimeMillis(),
                 fromCache = false
             )
-            saveCachedFeed(context, freshFeed)
+            saveCached(freshFeed)
             Result.success(freshFeed)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (existing != null && existing.notices.isNotEmpty()) {
                 Result.success(existing.copy(fromCache = true))
@@ -206,24 +262,94 @@ object CampusOfficialService {
         }
     }
 
-    private fun fetchHtml(urlStr: String): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 6000
-                readTimeout = 7000
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) HaiyuSchedule")
-                setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            }
-            if (conn.responseCode !in 200..299) return null
-            val bytes = conn.inputStream.use { it.readBytes() }
-            bytes.toString(Charsets.UTF_8)
+    /**
+     * 手动逐跳跟随重定向：
+     * - `instanceFollowRedirects=false`，每一跳在发起连接前都用 [isTrustedFeedUrl]（默认）校验为
+     *   HTTPS 的 gdou.edu.cn 或其子域，避免被 302 引到站外；
+     * - 响应体超过 [MAX_FEED_BYTES]（或 Content-Length 已声明超限）视为失败，返回 null；
+     * - 重定向最多 [MAX_REDIRECT_HOPS] 跳，超过视为失败。
+     */
+    private fun fetchHtml(urlStr: String): String? = fetchHtmlWithPolicy(urlStr)
+
+    internal fun fetchHtmlWithPolicy(
+        urlStr: String,
+        maxBytes: Int = MAX_FEED_BYTES,
+        maxRedirectHops: Int = MAX_REDIRECT_HOPS,
+        isAllowedUrl: (String) -> Boolean = { url -> isTrustedFeedUrl(url) }
+    ): String? {
+        var currentUrl: URL = try {
+            URL(urlStr.trim())
         } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
+            return null
+        }
+        var hops = 0
+        while (true) {
+            if (!isAllowedUrl(currentUrl.toString())) return null
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (currentUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = 6000
+                    readTimeout = 7000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) HaiyuSchedule")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                }
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")
+                    if (location.isNullOrBlank()) return null
+                    if (hops >= maxRedirectHops) return null
+                    hops++
+                    currentUrl = try {
+                        URL(currentUrl, location.trim())
+                    } catch (_: Exception) {
+                        return null
+                    }
+                    continue
+                }
+                if (code !in 200..299) return null
+                val declaredLength = conn.contentLengthLong
+                if (declaredLength > maxBytes) return null
+                val body = readBodyCapped(conn.inputStream, maxBytes) ?: return null
+                return body.toString(Charsets.UTF_8)
+            } catch (_: Exception) {
+                return null
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun readBodyCapped(input: InputStream, maxBytes: Int): ByteArray? {
+        val limit = maxBytes.coerceAtLeast(0)
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        input.use { stream ->
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                if (out.size() + read > limit) return null
+                out.write(buffer, 0, read)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    /** 抓取/重定向默认白名单：仅 HTTPS 的 gdou.edu.cn 或其子域。 */
+    internal fun isTrustedFeedUrl(raw: String?): Boolean {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return false
+        return try {
+            val uri = URI(text)
+            val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
+            val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return false
+            scheme == "https" && (host == "gdou.edu.cn" || host.endsWith(".gdou.edu.cn"))
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -383,5 +509,46 @@ object CampusOfficialService {
         val m = parts[1].padStart(2, '0')
         val d = parts[2].padStart(2, '0')
         return "$y-$m-$d"
+    }
+}
+
+/**
+ * 官方资讯抓取的并发单飞加载器（可注入抓取实现，便于纯 JVM 单测）：
+ * - 缓存仍新鲜且非强制刷新时直接返回缓存，不发请求；
+ * - 同一时刻只允许一个在途抓取，并发调用共享同一个 Deferred 结果；
+ * - 在途任务挂在独立 [scope] 上，某个调用方（如面板被关闭）取消不会影响其它等待者；
+ * - 失败时由 [fetchFeed] 自己按既有语义回退已有缓存或返回失败。
+ */
+internal class OfficialFeedLoader(
+    private val scope: CoroutineScope,
+    private val nowMs: () -> Long,
+    private val ttlMs: Long,
+    private val fetchFeed: suspend (CampusOfficialFeed?, (CampusOfficialFeed) -> Unit) -> Result<CampusOfficialFeed>
+) {
+    private val mutex = Mutex()
+    private var inFlight: Deferred<Result<CampusOfficialFeed>>? = null
+
+    suspend fun load(
+        existing: CampusOfficialFeed?,
+        forceRefresh: Boolean,
+        saveCached: (CampusOfficialFeed) -> Unit
+    ): Result<CampusOfficialFeed> {
+        val now = nowMs()
+        val age = existing?.let { now - it.fetchedAtMillis } ?: -1L
+        // 与 SYNC-04 同口径：未来时间戳（时钟回拨）不算新鲜，必须重新抓取。
+        if (!forceRefresh && existing != null && existing.notices.isNotEmpty() &&
+            age >= 0L && age < ttlMs
+        ) {
+            return Result.success(existing)
+        }
+        val job = mutex.withLock {
+            val current = inFlight
+            if (current != null && current.isActive) {
+                current
+            } else {
+                scope.async { fetchFeed(existing, saveCached) }.also { inFlight = it }
+            }
+        }
+        return job.await()
     }
 }

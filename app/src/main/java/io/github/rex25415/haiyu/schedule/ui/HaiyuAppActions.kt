@@ -24,9 +24,11 @@ import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * root 传给四个子屏的「纯动作」回调实现：只做 repo/系统调用、提示与副作用编排，
@@ -50,6 +52,33 @@ internal class HaiyuAppActions(
 ) {
     // ---------- 课表 / 作业 / 成绩 / 考试 ----------
 
+    /**
+     * 把「加载示例 / 清空 / 导入分享码」这类会写安全快照 + 全量自动快照扫描的重活移出主线程：
+     * - 主线程只做防重复占位、取消在途同步与协程派发；
+     * - repo 调用在 IO 线程完成，回到主线程后再刷新小组件/提醒并提示；
+     * - 无论正常结束、异常还是作用域被取消，占位都会在 finally 释放。
+     * 注意：`UNDISPATCHED` 保证即使调用方作用域已在销毁中，协程体和 finally 也会立即建立，
+     * 不会留下永久占住防重入标记的悬挂状态。
+     */
+    private fun runBulkAcademicOperation(toastAfterSuccess: () -> String, block: () -> Unit) {
+        if (!bulkAcademicOpInFlight.compareAndSet(false, true)) return
+        cancelHostSync()
+        try {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    withContext(Dispatchers.IO) { block() }
+                    refreshEffects()
+                    showToast(toastAfterSuccess())
+                } finally {
+                    bulkAcademicOpInFlight.set(false)
+                }
+            }
+        } catch (t: Throwable) {
+            bulkAcademicOpInFlight.set(false)
+            throw t
+        }
+    }
+
     fun selectCampus(campus: GdouCampus) {
         repo.updateSettings { it.copy(campus = campus) }
         refreshEffects()
@@ -57,17 +86,17 @@ internal class HaiyuAppActions(
     }
 
     fun loadScheduleDemoData() {
-        cancelHostSync()
-        repo.loadDemoData()
-        refreshEffects()
-        showToast("已加载${snapshotProvider().settings.campus.label}示例课表、作业、成绩与考场")
+        runBulkAcademicOperation(
+            toastAfterSuccess = { "已加载${snapshotProvider().settings.campus.label}示例课表、作业、成绩与考场" }
+        ) {
+            repo.loadDemoData()
+        }
     }
 
     fun loadDemoData() {
-        cancelHostSync()
-        repo.loadDemoData()
-        refreshEffects()
-        showToast("已加载示例数据")
+        runBulkAcademicOperation(toastAfterSuccess = { "已加载示例数据" }) {
+            repo.loadDemoData()
+        }
     }
 
     fun toggleShowNonCurrentWeek() {
@@ -484,10 +513,9 @@ internal class HaiyuAppActions(
     }
 
     fun clearAllAcademicData() {
-        cancelHostSync()
-        repo.clearAllAcademicData()
-        refreshEffects()
-        showToast("已清空所有本地课表、作业、成绩与考场")
+        runBulkAcademicOperation(toastAfterSuccess = { "已清空所有本地课表、作业、成绩与考场" }) {
+            repo.clearAllAcademicData()
+        }
     }
 
     // ---------- 反馈上下文 ----------
@@ -501,4 +529,13 @@ internal class HaiyuAppActions(
             nativeEngine.formatLastPerfProfileBrief()
         ).joinToString("\n")
     )
+
+    companion object {
+        /**
+         * 批量学业数据操作（加载示例 / 清空 / 导入分享码）的单飞标记：
+         * 这些操作都会同步写安全快照并触发全量自动快照扫描，重入或并发执行既卡主线程又互相覆盖，
+         * 因此同一时刻只允许一个在途。进程内共享，跨 HaiyuAppActions 重组实例生效。
+         */
+        internal val bulkAcademicOpInFlight = AtomicBoolean(false)
+    }
 }

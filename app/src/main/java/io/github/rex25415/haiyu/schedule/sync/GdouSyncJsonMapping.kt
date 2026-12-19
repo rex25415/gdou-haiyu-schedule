@@ -38,7 +38,11 @@ internal data class PageMeta(
     val first: List<JsonObject>,
     val totalPage: Int,
     val totalResult: Int,
-    val hasTotalResult: Boolean
+    val hasTotalResult: Boolean,
+    /** 响应对象里是否显式给出了 totalPage（缺失时 totalPage 的默认 1 不能当作“只有一页”的证据）。 */
+    val hasTotalPage: Boolean = false,
+    /** 顶层直接是 JSON 数组：语义上就是完整列表，不受分页完整性规则约束。 */
+    val isBareArray: Boolean = false
 )
 
 private val NON_STUDY_BLD_RE = Regex("""线上教学|无楼号|体育课场地|田径运动场|体育场|体育馆|动物科学基地|动物医院|林学后山基地|林果楼|^工厂$""")
@@ -269,13 +273,19 @@ internal fun extractJsonPageMeta(element: JsonElement): PageMeta {
     return when (element) {
         is JsonArray -> {
             val list = element.mapNotNull { it as? JsonObject }
-            PageMeta(list, 1, list.size, false)
+            PageMeta(list, 1, list.size, false, hasTotalPage = false, isBareArray = true)
         }
         is JsonObject -> {
             val items = (element["items"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-            val totalPage = (element["totalPage"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1
+            val rawTotalPage = (element["totalPage"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
             val rawTotal = (element["totalResult"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
-            PageMeta(items, totalPage, rawTotal ?: items.size, rawTotal != null)
+            PageMeta(
+                first = items,
+                totalPage = rawTotalPage ?: 1,
+                totalResult = rawTotal ?: items.size,
+                hasTotalResult = rawTotal != null,
+                hasTotalPage = rawTotalPage != null
+            )
         }
         else -> PageMeta(emptyList(), 1, 0, false)
     }

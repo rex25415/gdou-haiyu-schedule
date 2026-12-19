@@ -36,12 +36,25 @@ internal fun AppSettings.termScope(): CourseTermScope = CourseTermScope(
 internal fun CourseWeekMove.hasTermScope(): Boolean =
     scopeYearCode.isNotBlank() || scopeSemesterCode.isNotBlank() || scopeSemesterStartDate.isNotBlank()
 
-internal fun CourseWeekMove.withTermScope(scope: CourseTermScope): CourseWeekMove =
-    if (hasTermScope()) this else copy(
-        scopeYearCode = scope.yearCode,
-        scopeSemesterCode = scope.semesterCode,
-        scopeSemesterStartDate = scope.startDate
-    )
+    /**
+     * 为覆盖记录补齐缺失的学期作用域字段（逐字段）。
+     *
+     * 分享码导入等场景可能只带日期锚点而没有学年/学期代码；旧实现见任一字段非空就完全不补，
+     * 导致之后开学日修正（或同步返回不同 startDate）时记录被误判为“其他学期”而失效（IR-09）。
+     * 已有字段始终保留，只补空白项。
+     */
+    internal fun CourseWeekMove.withTermScope(scope: CourseTermScope): CourseWeekMove {
+        if (!hasTermScope()) return copy(
+            scopeYearCode = scope.yearCode,
+            scopeSemesterCode = scope.semesterCode,
+            scopeSemesterStartDate = scope.startDate
+        )
+        return copy(
+            scopeYearCode = scopeYearCode.ifBlank { scope.yearCode },
+            scopeSemesterCode = scopeSemesterCode.ifBlank { scope.semesterCode },
+            scopeSemesterStartDate = scopeSemesterStartDate.ifBlank { scope.startDate }
+        )
+    }
 
 private fun normalizeSemesterAnchor(raw: String): String {
     val trimmed = raw.trim()

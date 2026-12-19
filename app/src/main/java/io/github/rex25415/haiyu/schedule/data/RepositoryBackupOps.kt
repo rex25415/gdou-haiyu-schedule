@@ -6,6 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 
 /**
  * 操作前自动快照（撤销）与「数据时光机」多版本自动备份的编排。
@@ -13,7 +16,11 @@ import java.io.File
  * 并发边界：文件读取/解码/旧版迁移在 [stateLock] 外完成；凡是读取当前快照并提交新状态的地方，
  * 都在 AppRepository 传入的同一把 [stateLock] 内通过 [currentState] 重读、再经 [persist] 写入，
  * 保证与设置/壁纸/同步等其它写者互斥；[persist] 内部仍走 AppRepository 的单线程持久化队列。
- * 本类不新增线程，也不直接写主数据文件。
+ *
+ * 启动性能：[autoBackupInfo] 的初始值不再在构造线程同步扫描 `auto_backups/`（最多 12 份完整快照）；
+ * 构造只调度一次后台加载（或注入的 [initialAutoBackupLoader]），扫描完成后在 [stateLock] 内用版本号
+ * （[autoBackupRevision]）校验再发布，避免把更早开始的扫描结果覆盖到期间已经更新过的列表上。
+ * 本类只新增一个 daemon 加载线程（可用 [loadExecutor] 替换），不直接写主数据文件。
  */
 internal class RepositoryBackupCoordinator(
     filesDir: File,
@@ -21,35 +28,86 @@ internal class RepositoryBackupCoordinator(
     private val currentState: () -> AppDataSnapshot,
     private val persist: (AppDataSnapshot) -> Unit,
     private val resetTermSwitchSuppression: () -> Unit,
-    private val log: RepositoryLogSink = AndroidRepositoryLogSink
-) {
-    private val safetySnapshotStore = SafetySnapshotStore(
+    private val log: RepositoryLogSink = AndroidRepositoryLogSink,
+    private val safetySnapshotStore: SafetySnapshotStore = SafetySnapshotStore(
         file = File(filesDir, "haiyu_safety_snapshot.json"),
         json = RepositoryJson.storage
-    )
+    ),
+    private val autoBackupStore: AutoBackupStore = AutoBackupStore(
+        directory = File(filesDir, "auto_backups"),
+        json = RepositoryJson.storage,
+        legacySafetySnapshotFile = File(filesDir, "haiyu_safety_snapshot.json")
+    ),
+    loadExecutor: Executor? = null,
+    /** 仅测试注入：替换初始自动快照加载器（默认：旧单槽迁移 + 全量列表）。 */
+    private val initialAutoBackupLoader: (() -> List<AutoBackupInfo>)? = null,
+    /** 仅测试注入：撤销快照在锁外读取/迁移之后、加锁提交之前调用，用于复现并发替换快照的竞态。 */
+    private val onAfterSafetySnapshotRead: (() -> Unit)? = null
+) {
     private val _safetySnapshotInfo = MutableStateFlow(safetySnapshotStore.readInfo())
 
     /** 最近一次批量覆盖前的自动快照信息；为 null 表示没有可撤销的快照。 */
     val safetySnapshotInfo: StateFlow<SafetySnapshotInfo?> = _safetySnapshotInfo.asStateFlow()
 
-    private val autoBackupStore = AutoBackupStore(
-        directory = File(filesDir, "auto_backups"),
-        json = RepositoryJson.storage,
-        legacySafetySnapshotFile = File(filesDir, "haiyu_safety_snapshot.json")
-    )
-    private val _autoBackupInfo = MutableStateFlow(loadInitialAutoBackupInfos())
+    private val _autoBackupInfo = MutableStateFlow<List<AutoBackupInfo>>(emptyList())
 
-    /** 「数据时光机」多版本自动快照列表（按 savedAtMs 倒序）；初始化时从目录读取，保存/删除/恢复后刷新。 */
+    /** 「数据时光机」多版本自动快照列表（按 savedAtMs 倒序）；构造后由后台加载填充，保存/删除/恢复后刷新。 */
     val autoBackupInfo: StateFlow<List<AutoBackupInfo>> = _autoBackupInfo.asStateFlow()
 
+    /** 串行化对自动快照目录的读/写（后台迁移与前台保存不得交错）；锁序：stateLock → autoStoreLock。 */
+    private val autoStoreLock = Any()
+
+    /** 仅在 [stateLock] 内读写：每次发布新列表就 +1，使更早开始的初始加载结果失效。 */
+    private var autoBackupRevision: Long = 0L
+
+    private val loaderExecutor: Executor = loadExecutor ?: Executors.newSingleThreadExecutor(
+        ThreadFactory { runnable ->
+            Thread(runnable, "haiyu-auto-backup-loader").apply { isDaemon = true }
+        }
+    )
+
+    init {
+        scheduleInitialAutoBackupLoad()
+    }
+
+    private fun <T> withAutoStore(block: () -> T): T = synchronized(autoStoreLock) { block() }
+
+    /** 仅在 [stateLock] 内调用：发布新的自动快照列表并推进版本号，使更早开始的加载结果失效。 */
+    private fun publishAutoBackupsLocked(infos: List<AutoBackupInfo>) {
+        _autoBackupInfo.value = infos
+        autoBackupRevision += 1L
+    }
+
+    private fun scheduleInitialAutoBackupLoad() {
+        val loader: () -> List<AutoBackupInfo> = initialAutoBackupLoader ?: { loadInitialAutoBackupInfos() }
+        try {
+            loaderExecutor.execute {
+                // 版本号在任务真正开始执行时读取：若这之后有保存/删除/刷新发布新列表，本次扫描结果作废。
+                val startRevision = synchronized(stateLock) { autoBackupRevision }
+                val infos = try {
+                    loader()
+                } catch (e: Exception) {
+                    log.warn("读取自动快照目录失败", e)
+                    null
+                }
+                if (infos != null) {
+                    synchronized(stateLock) {
+                        if (autoBackupRevision == startRevision) {
+                            _autoBackupInfo.value = infos
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            log.warn("调度自动快照后台加载失败", e)
+        }
+    }
+
     private fun loadInitialAutoBackupInfos(): List<AutoBackupInfo> {
-        return try {
-            // 旧单槽 hai yu_safety_snapshot.json 迁移：仅当新目录为空且旧快照有效时保存一份「旧版自动快照」（幂等）
+        return withAutoStore {
+            // 旧单槽 haiyu_safety_snapshot.json 迁移：仅当新目录为空且旧快照有效时保存一份「旧版自动快照」（幂等）
             autoBackupStore.migrateLegacySafetySnapshotIfNeeded(System.currentTimeMillis())
             autoBackupStore.listInfo()
-        } catch (e: Exception) {
-            log.warn("读取自动快照目录失败", e)
-            emptyList()
         }
     }
 
@@ -58,6 +116,8 @@ internal class RepositoryBackupCoordinator(
      * 确保读到的是同一临界区里的当前快照。
      * 同时写入旧单槽 SafetySnapshotStore（保留「撤销上次批量覆盖」按钮兼容）与多版本 AutoBackupStore（数据时光机）。
      * [forceAutoBackup] = true 时忽略「与最新快照内容相同」去重（用于需固定 reason 的「从数据时光机恢复前」备份）。
+     *
+     * 自动快照保存走一次目录扫描的 `saveWithList`，直接用返回的列表刷新 [autoBackupInfo]（不再额外 listInfo 再解码一轮）。
      */
     fun saveSafetySnapshot(reason: String, forceAutoBackup: Boolean = false) {
         synchronized(stateLock) {
@@ -65,8 +125,12 @@ internal class RepositoryBackupCoordinator(
                 val current = currentState()
                 val nowMs = System.currentTimeMillis()
                 safetySnapshotStore.save(current, reason, nowMs)?.let { _safetySnapshotInfo.value = it }
-                autoBackupStore.save(current, reason, nowMs, dedupeSameContent = !forceAutoBackup)
-                _autoBackupInfo.value = autoBackupStore.listInfo()
+                val result = withAutoStore {
+                    autoBackupStore.saveWithList(current, reason, nowMs, dedupeSameContent = !forceAutoBackup)
+                }
+                if (result != null) {
+                    publishAutoBackupsLocked(result.all)
+                }
             } catch (e: Exception) {
                 log.warn("写入操作前自动快照失败", e)
             }
@@ -76,6 +140,10 @@ internal class RepositoryBackupCoordinator(
     /**
      * 撤销上一次批量覆盖（加载示例 / 清空 / 导入分享码 / 恢复备份前自动保存的状态）。
      * 成功后消费这份快照，避免后续误重复覆盖；无快照时返回明确错误。
+     *
+     * 并发消费（F9）：锁外读取并迁移快照；锁内**重新读取**安全快照并比较版本令牌（[versionToken]），
+     * 若期间有更新的批量操作覆盖了单槽快照，则返回失败、不改状态也不清除新快照；确认未变后才 persist + clear + 复位。
+     * 恢复策略统一走 [RestorePolicy]：保留当前壁纸引用、抬升版本号、保留无档案旧快照场景的本机历史课表。
      */
     fun restoreSafetySnapshot(): Result<String> {
         return try {
@@ -84,24 +152,28 @@ internal class RepositoryBackupCoordinator(
                 ?: return Result.failure(
                     IllegalArgumentException("没有可撤销的自动快照（仅在加载示例、清空数据、导入分享码、恢复备份前自动保存）")
                 )
+            val expectedVersion = envelope.versionToken()
             val migrated = migrateAppSnapshot(envelope.snapshot)
-            val restored = migrated.copy(
-                courses = assignStableCourseColors(migrated.courses),
-                settings = migrated.settings.copy(
-                    settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
-                ),
-                schemaVersion = maxOf(SNAPSHOT_SCHEMA_VERSION, migrated.schemaVersion)
-            )
-            // 提交与快照消费必须在同一临界区，避免与其它写成交错
-            synchronized(stateLock) {
+            onAfterSafetySnapshotRead?.invoke()
+            val outcome: Result<String> = synchronized(stateLock) {
+                val latest = safetySnapshotStore.readEnvelope()
+                if (latest == null || latest.versionToken() != expectedVersion) {
+                    return@synchronized Result.failure(
+                        IllegalArgumentException("撤销快照已更新，请重新确认后再撤销")
+                    )
+                }
+                val current = currentState()
+                val restored = RestorePolicy.plan(current, migrated)
                 persist(restored)
                 safetySnapshotStore.clear()
                 _safetySnapshotInfo.value = null
+                resetTermSwitchSuppression()
+                Result.success(
+                    "已撤销「${envelope.reason.ifBlank { "上次批量操作" }}」，恢复到操作前的本地数据" +
+                        "（课表 ${restored.courses.size} 条 · 成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场）"
+                )
             }
-            Result.success(
-                "已撤销「${envelope.reason.ifBlank { "上次批量操作" }}」，恢复到操作前的本地数据" +
-                    "（课表 ${restored.courses.size} 条 · 成绩 ${restored.grades.size} 门 · 考试 ${restored.exams.size} 场）"
-            )
+            outcome
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("撤销失败：${e.message ?: "自动快照无法读取"}"))
         }
@@ -113,7 +185,7 @@ internal class RepositoryBackupCoordinator(
      */
     fun inspectAutoBackupDiff(id: String): Result<AutoBackupDiff> {
         return try {
-            val envelope = autoBackupStore.loadEnvelope(id)
+            val envelope = withAutoStore { autoBackupStore.loadEnvelope(id) }
                 ?: return Result.failure(IllegalArgumentException("自动快照不存在或已损坏，可能已被淘汰"))
             val migrated = migrateAppSnapshot(envelope.snapshot)
             Result.success(buildAutoBackupDiff(currentState(), migrated))
@@ -128,38 +200,21 @@ internal class RepositoryBackupCoordinator(
      * - 锁内重读当前状态，先调用 [saveSafetySnapshot] 把当前状态另存为固定 reason=「从数据时光机恢复前」
      *   （同时保留旧单槽撤销入口），再 persist 恢复后的快照；
      * - 保留当前 scheduleBgFileName（旧快照引用的背景图文件可能已被删除），settingsVersion/schemaVersion 抬到当前；
-     * - 不删除目标快照或其它快照；成功后刷新 autoBackupInfo。
+     *   （合并规则见 [RestorePolicy]，与撤销/全量备份导入一致）
+     * - 不删除目标快照或其它快照；保存安全快照时已刷新 autoBackupInfo，无需再全量扫描。
      */
     fun restoreAutoBackup(id: String): Result<String> {
         return try {
-            val envelope = autoBackupStore.loadEnvelope(id)
+            val envelope = withAutoStore { autoBackupStore.loadEnvelope(id) }
                 ?: return Result.failure(IllegalArgumentException("自动快照不存在或已损坏，可能已被淘汰"))
             val migrated = migrateAppSnapshot(envelope.snapshot)
-            val restoredCourses = assignStableCourseColors(migrated.courses)
             val restored = synchronized(stateLock) {
                 val current = currentState()
-                val next = migrated.copy(
-                    courses = restoredCourses,
-                    settings = migrated.settings.copy(
-                        scheduleBgFileName = current.settings.scheduleBgFileName,
-                        settingsVersion = maxOf(
-                            SNAPSHOT_SETTINGS_VERSION,
-                            migrated.settings.settingsVersion,
-                            current.settings.settingsVersion
-                        )
-                    ),
-                    // 旧版单槽迁移来的快照可能没有历史课表档案：保留本机已有档案；快照带档案时以快照时点为准
-                    archivedTimetables = resolveArchivedTimetablesForRestore(
-                        currentArchives = current.archivedTimetables,
-                        backupArchives = migrated.archivedTimetables
-                    ),
-                    schemaVersion = maxOf(SNAPSHOT_SCHEMA_VERSION, migrated.schemaVersion, current.schemaVersion)
-                )
+                val next = RestorePolicy.plan(current, migrated)
                 // 恢复前先把当前状态另存一份（固定 reason、强制新建，不因与最新内容相同而跳过）
                 saveSafetySnapshot(AUTO_BACKUP_REASON_BEFORE_RESTORE, forceAutoBackup = true)
                 resetTermSwitchSuppression()
                 persist(next)
-                _autoBackupInfo.value = autoBackupStore.listInfo()
                 next
             }
             Result.success(
@@ -172,13 +227,13 @@ internal class RepositoryBackupCoordinator(
         }
     }
 
-    /** 删除一份自动快照（文件删除；不触碰当前状态，也不影响旧单槽撤销）。 */
+    /** 删除一份自动快照（文件删除；不触碰当前状态，也不影响旧单槽撤销）；一次扫描完成删除与列表刷新。 */
     fun deleteAutoBackup(id: String): Boolean {
         return try {
             synchronized(stateLock) {
-                val deleted = autoBackupStore.delete(id)
-                _autoBackupInfo.value = autoBackupStore.listInfo()
-                deleted
+                val result = withAutoStore { autoBackupStore.deleteWithList(id) }
+                publishAutoBackupsLocked(result.all)
+                result.deleted
             }
         } catch (e: Exception) {
             log.warn("删除自动快照失败", e)
@@ -190,7 +245,8 @@ internal class RepositoryBackupCoordinator(
     fun refreshAutoBackups() {
         synchronized(stateLock) {
             try {
-                _autoBackupInfo.value = autoBackupStore.listInfo()
+                val infos = withAutoStore { autoBackupStore.listInfo() }
+                publishAutoBackupsLocked(infos)
             } catch (e: Exception) {
                 log.warn("刷新自动快照列表失败", e)
             }
@@ -203,8 +259,10 @@ internal class RepositoryBackupCoordinator(
             val saved = synchronized(stateLock) {
                 val current = currentState()
                 if (!current.hasRecoverableBackupContent()) return@synchronized null
-                autoBackupStore.save(current, AUTO_BACKUP_REASON_MANUAL, System.currentTimeMillis())
-                    ?.also { _autoBackupInfo.value = autoBackupStore.listInfo() }
+                val result = withAutoStore {
+                    autoBackupStore.saveWithList(current, AUTO_BACKUP_REASON_MANUAL, System.currentTimeMillis())
+                }
+                result?.also { publishAutoBackupsLocked(it.all) }?.saved
             }
             if (saved == null) {
                 Result.failure(IllegalArgumentException("当前没有可备份的课表/成绩等数据"))
@@ -220,20 +278,29 @@ internal class RepositoryBackupCoordinator(
      * 每日首次打开 App 的自动备份（root 在 IO 协程调用，不阻塞首帧）：
      * 当前快照可恢复、今天尚无「每日自动备份」且最新一份内容与当前不同 → 保存一份「每日自动备份」。
      * 同日不重复；空数据不写；不新增通知/网络/权限。任何失败只记日志返回 null。
+     *
+     * 整个流程只扫描一次目录：`scan()` 的结果同时用于判断是否已存在今日每日备份/最新哈希，
+     * 以及 `saveOnScan` 的去重/裁剪/新列表，避免旧实现 3 遍全量解码。
      */
     fun ensureDailyAutoBackupIfNeeded(nowMs: Long = System.currentTimeMillis()): AutoBackupInfo? {
         return try {
             synchronized(stateLock) {
                 val current = currentState()
                 if (!current.hasRecoverableBackupContent()) return@synchronized null
-                val infos = autoBackupStore.listInfo()
-                val currentHash = autoBackupStore.contentHashOf(current)
-                if (!shouldCreateDailyAutoBackup(infos, nowMs, currentHash)) return@synchronized null
-                val saved = autoBackupStore.save(current, AUTO_BACKUP_REASON_DAILY, nowMs)
-                if (saved != null) {
-                    _autoBackupInfo.value = autoBackupStore.listInfo()
-                }
-                saved
+                val scan = withAutoStore { autoBackupStore.scan() }
+                val currentHash = withAutoStore { autoBackupStore.contentHashOf(current) }
+                if (!shouldCreateDailyAutoBackup(scan.infos, nowMs, currentHash)) return@synchronized null
+                val result = withAutoStore {
+                    autoBackupStore.saveOnScan(
+                        scan = scan,
+                        snapshot = current,
+                        reason = AUTO_BACKUP_REASON_DAILY,
+                        nowMs = nowMs,
+                        contentHash = currentHash
+                    )
+                } ?: return@synchronized null
+                publishAutoBackupsLocked(result.all)
+                result.saved
             }
         } catch (e: Exception) {
             log.warn("每日自动备份失败", e)

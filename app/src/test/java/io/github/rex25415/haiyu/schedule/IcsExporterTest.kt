@@ -135,6 +135,66 @@ class IcsExporterTest {
         assertTrue(unfolded.contains("备注：第一行\\n第二行\\n第三行\\n第四行"))
     }
 
+    @Test
+    fun buildIcsCalendarSkipsOutOfRangeWeeksAndInvalidDaysWithoutCrashing() {
+        val snapshot = AppDataSnapshot(
+            courses = listOf(
+                CourseItem(
+                    id = "dirty",
+                    name = "越界周次",
+                    dayOfWeek = 1,
+                    startSection = 1,
+                    endSection = 2,
+                    weeks = listOf(0, -3, 1, 20, 21, 99, Int.MAX_VALUE, Int.MIN_VALUE)
+                ),
+                CourseItem(
+                    id = "bad-day",
+                    name = "非法星期",
+                    dayOfWeek = 8,
+                    startSection = 1,
+                    endSection = 2,
+                    weeks = listOf(1, 2)
+                )
+            ),
+            settings = AppSettings(semesterStartDate = "2026-08-31", totalWeeks = 20)
+        )
+        val ics = IcsExporter.buildIcsCalendarContent(snapshot, now = Instant.parse("2026-11-24T12:00:00Z"))
+        val unfolded = ics.replace("\r\n ", "")
+        assertEquals(2, ics.split("BEGIN:VEVENT").size - 1)
+        assertTrue(unfolded.contains("UID:dirty-w1@haiyu-schedule.local\r\n"))
+        assertTrue(unfolded.contains("UID:dirty-w20@haiyu-schedule.local\r\n"))
+        assertFalse(unfolded.contains("bad-day"))
+        assertFalse(unfolded.contains("UID:dirty-w21@"))
+        assertFalse(unfolded.contains("UID:dirty-w99@"))
+        assertFalse(unfolded.contains("UID:dirty-w0@"))
+        assertFalse(unfolded.contains("UID:dirty-w-3@"))
+        assertFalse(unfolded.contains("UID:dirty-w2147483647@"))
+        assertPhysicalLinesAreFolded(ics)
+
+        // totalWeeks 本身越界（Int.MAX_VALUE）时导出层按 30 周兜底，不触发 plusWeeks 溢出
+        val hugeTotal = AppDataSnapshot(
+            courses = listOf(
+                CourseItem(
+                    id = "huge",
+                    name = "总周数越界",
+                    dayOfWeek = 1,
+                    startSection = 1,
+                    endSection = 2,
+                    weeks = listOf(1, 30, 31, 100, Int.MAX_VALUE)
+                )
+            ),
+            settings = AppSettings(semesterStartDate = "2026-08-31", totalWeeks = Int.MAX_VALUE)
+        )
+        val hugeIcs = IcsExporter.buildIcsCalendarContent(hugeTotal, now = Instant.parse("2026-11-24T12:00:00Z"))
+        val hugeUnfolded = hugeIcs.replace("\r\n ", "")
+        assertEquals(2, hugeIcs.split("BEGIN:VEVENT").size - 1)
+        assertTrue(hugeUnfolded.contains("UID:huge-w1@haiyu-schedule.local\r\n"))
+        assertTrue(hugeUnfolded.contains("UID:huge-w30@haiyu-schedule.local\r\n"))
+        assertFalse(hugeUnfolded.contains("UID:huge-w31@"))
+        assertFalse(hugeUnfolded.contains("UID:huge-w100@"))
+        assertPhysicalLinesAreFolded(hugeIcs)
+    }
+
     private fun assertPhysicalLinesAreFolded(ics: String) {
         ics.split("\r\n").forEach { line ->
             assertTrue(

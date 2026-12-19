@@ -7,6 +7,7 @@ import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.UUID
 
 /**
  * 破坏性批量操作（加载示例、清空、导入分享码、恢复备份）前的自动本地快照。
@@ -16,8 +17,17 @@ import java.io.File
 internal data class SafetySnapshotEnvelope(
     val savedAtMs: Long = 0L,
     val reason: String = "",
-    val snapshot: AppDataSnapshot = AppDataSnapshot()
+    val snapshot: AppDataSnapshot = AppDataSnapshot(),
+    /**
+     * 每次写入重新生成的版本令牌；旧版本写出的快照没有该字段（解码为 ""），
+     * 此时用 savedAtMs + reason 兜底作为版本标识。
+     */
+    val version: String = ""
 )
+
+/** 撤销快照的版本标识：用于「读锁外读取 → 锁内消费」之间检测快照是否已被更新的操作替换。 */
+internal fun SafetySnapshotEnvelope.versionToken(): String =
+    version.ifBlank { "legacy:$savedAtMs:$reason" }
 
 data class SafetySnapshotInfo(
     val savedAtMs: Long,
@@ -64,7 +74,12 @@ internal class SafetySnapshotStore(
 
     fun save(snapshot: AppDataSnapshot, reason: String, nowMs: Long = System.currentTimeMillis()): SafetySnapshotInfo? {
         if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
-        val envelope = SafetySnapshotEnvelope(savedAtMs = nowMs, reason = reason, snapshot = snapshot)
+        val envelope = SafetySnapshotEnvelope(
+            savedAtMs = nowMs,
+            reason = reason,
+            snapshot = snapshot,
+            version = UUID.randomUUID().toString()
+        )
         val tmp = tmpFile()
         return try {
             tmp.writeText(json.encodeToString(SafetySnapshotEnvelope.serializer(), envelope), Charsets.UTF_8)

@@ -223,8 +223,9 @@ internal object GdouSyncCourseParsing {
                 xq.contains("阳江") -> yangjiang += 3
             }
             when {
-                CAMPUS_HG_RE.containsMatchIn(loc) -> huguang += 1
+                // 先匹配“海科楼一”（阳江），否则会被 CAMPUS_HG_RE 中的“海科楼”子串抢先命中。
                 CAMPUS_YJ_RE.containsMatchIn(loc) -> yangjiang += 1
+                CAMPUS_HG_RE.containsMatchIn(loc) -> huguang += 1
                 CAMPUS_HB_RE.containsMatchIn(loc) -> haibin += 1
             }
         }

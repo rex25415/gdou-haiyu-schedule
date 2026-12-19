@@ -60,6 +60,11 @@ object IcsExporter {
         val campus = snapshot.settings.campus
         val alarmMins = snapshot.settings.reminderMinutesBefore.coerceIn(5, 60)
         val nowStamp = UTC_FORMAT.format(now)
+        // 导出层兜底：即使快照来自旧数据/直接构造，也只展开学期范围内的周次，避免 plusWeeks 溢出。
+        val safeTotalWeeks = snapshot.settings.totalWeeks.coerceIn(
+            IMPORT_MIN_TOTAL_WEEKS,
+            IMPORT_MAX_TOTAL_WEEKS
+        )
 
         val sb = StringBuilder()
         sb.append("BEGIN:VCALENDAR\r\n")
@@ -70,47 +75,56 @@ object IcsExporter {
         sb.append("X-WR-TIMEZONE:Asia/Shanghai\r\n")
 
         snapshot.courses.forEach { course ->
+            // 星期越界（非 1..7）的脏课程不生成事件，避免把日期推到本周之外。
+            if (course.dayOfWeek !in IMPORT_MIN_DAY_OF_WEEK..IMPORT_MAX_DAY_OF_WEEK) return@forEach
             val resolved = GdouTimeRules.resolveCourseTime(course, campus)
             val startTime = GdouTimeRules.parseLocalTime(resolved.startTime)
             val endTime = GdouTimeRules.parseLocalTime(resolved.endTime)
 
-            course.weeks.distinct().sorted().forEach { week ->
-                val date = startMonday
-                    .plusWeeks((week - 1).toLong())
-                    .plusDays((course.dayOfWeek - 1).toLong())
-                val dtStart = LocalDateTime.of(date, startTime)
-                    .atZone(SHANGHAI_ZONE)
-                    .withZoneSameInstant(ZoneOffset.UTC)
-                    .format(UTC_FORMAT)
-                val dtEnd = LocalDateTime.of(date, endTime)
-                    .atZone(SHANGHAI_ZONE)
-                    .withZoneSameInstant(ZoneOffset.UTC)
-                    .format(UTC_FORMAT)
-                val descParts = buildList {
-                    if (course.teacher.isNotBlank()) add("教师：${course.teacher}")
-                    add("节次：第${course.startSection}-${course.endSection}节")
-                    if (resolved.isSpecialStaggered && resolved.reason != null) {
-                        add("作息：${resolved.reason} (${resolved.startTime}-${resolved.endTime})")
+            // 仅展开 1..totalWeeks（规范化后 1..30）内的周次：0、负数、超学期/超大周次一律跳过，
+            // 不再让 LocalDate.plusWeeks 抛 DateTimeException。
+            course.weeks
+                .asSequence()
+                .filter { it in 1..safeTotalWeeks }
+                .distinct()
+                .sorted()
+                .forEach { week ->
+                    val date = startMonday
+                        .plusWeeks((week - 1).toLong())
+                        .plusDays((course.dayOfWeek - 1).toLong())
+                    val dtStart = LocalDateTime.of(date, startTime)
+                        .atZone(SHANGHAI_ZONE)
+                        .withZoneSameInstant(ZoneOffset.UTC)
+                        .format(UTC_FORMAT)
+                    val dtEnd = LocalDateTime.of(date, endTime)
+                        .atZone(SHANGHAI_ZONE)
+                        .withZoneSameInstant(ZoneOffset.UTC)
+                        .format(UTC_FORMAT)
+                    val descParts = buildList {
+                        if (course.teacher.isNotBlank()) add("教师：${course.teacher}")
+                        add("节次：第${course.startSection}-${course.endSection}节")
+                        if (resolved.isSpecialStaggered && resolved.reason != null) {
+                            add("作息：${resolved.reason} (${resolved.startTime}-${resolved.endTime})")
+                        }
+                        if (course.note.isNotBlank()) add("备注：${course.note}")
                     }
-                    if (course.note.isNotBlank()) add("备注：${course.note}")
+                    sb.append("BEGIN:VEVENT\r\n")
+                    sb.append("UID:${escapeIcs("${course.id}-w${week}@haiyu-schedule.local")}\r\n")
+                    sb.append("DTSTAMP:${nowStamp}\r\n")
+                    sb.append("DTSTART:${dtStart}\r\n")
+                    sb.append("DTEND:${dtEnd}\r\n")
+                    sb.append("SUMMARY:${escapeIcs(course.name)}\r\n")
+                    if (course.location.isNotBlank()) {
+                        sb.append("LOCATION:${escapeIcs(course.location)}\r\n")
+                    }
+                    sb.append("DESCRIPTION:${escapeIcs(descParts.joinToString("\n"))}\r\n")
+                    sb.append("BEGIN:VALARM\r\n")
+                    sb.append("TRIGGER:-PT${alarmMins}M\r\n")
+                    sb.append("ACTION:DISPLAY\r\n")
+                    sb.append("DESCRIPTION:${escapeIcs("即将上课：${course.name} @${course.location.ifBlank { "地点待定" }}")}\r\n")
+                    sb.append("END:VALARM\r\n")
+                    sb.append("END:VEVENT\r\n")
                 }
-                sb.append("BEGIN:VEVENT\r\n")
-                sb.append("UID:${escapeIcs("${course.id}-w${week}@haiyu-schedule.local")}\r\n")
-                sb.append("DTSTAMP:${nowStamp}\r\n")
-                sb.append("DTSTART:${dtStart}\r\n")
-                sb.append("DTEND:${dtEnd}\r\n")
-                sb.append("SUMMARY:${escapeIcs(course.name)}\r\n")
-                if (course.location.isNotBlank()) {
-                    sb.append("LOCATION:${escapeIcs(course.location)}\r\n")
-                }
-                sb.append("DESCRIPTION:${escapeIcs(descParts.joinToString("\n"))}\r\n")
-                sb.append("BEGIN:VALARM\r\n")
-                sb.append("TRIGGER:-PT${alarmMins}M\r\n")
-                sb.append("ACTION:DISPLAY\r\n")
-                sb.append("DESCRIPTION:${escapeIcs("即将上课：${course.name} @${course.location.ifBlank { "地点待定" }}")}\r\n")
-                sb.append("END:VALARM\r\n")
-                sb.append("END:VEVENT\r\n")
-            }
         }
         sb.append("END:VCALENDAR\r\n")
         return foldIcsContent(sb.toString())

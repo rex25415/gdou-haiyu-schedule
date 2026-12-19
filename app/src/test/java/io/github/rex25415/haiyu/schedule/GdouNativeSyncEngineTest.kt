@@ -1197,7 +1197,11 @@ class GdouNativeSyncEngineTest {
                 req.path == "/cdjy/cdjy_cxKxcdlb.html" && !req.query.contains("doType=query") ->
                     MockHttpResp(
                         200,
-                        body = """<html><body><select id="xqh_id"><option value="1" selected>湖光校区</option></select></body></html>"""
+                        body = """<html><body>
+                            <select id="xnm"><option value="2026" selected>2026-2027</option></select>
+                            <select id="xqm"><option value="3" selected>1</option></select>
+                            <select id="xqh_id"><option value="1" selected>湖光校区</option></select>
+                            </body></html>"""
                     )
                 req.path == "/cdjy/cdjy_cxKxcdlb.html" -> {
                     val n = queryPosts.incrementAndGet()

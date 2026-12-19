@@ -100,13 +100,13 @@ internal class RepositoryTransferCoordinator(
 
     /**
      * 只读解析备份内容摘要：不修改状态、不落盘，供 UI 在让用户确认覆盖前展示“备份里有什么”。
+     * 与 [importFullBackupJson] 共用同一解码 + 校验/规范化入口（[decodeAndNormalizeFullBackupJson]），
+     * 校验失败的备份在 inspect 阶段就返回 `Result.failure`，摘要与最终落盘内容保持一致。
      */
     fun inspectFullBackupJson(rawJson: String): Result<BackupContentSummary> {
         return try {
-            val cleaned = rawJson.trim()
-            if (cleaned.isEmpty()) return Result.failure(IllegalArgumentException("备份文件为空"))
-            val decoded = RepositoryJson.storage.decodeFromString(AppDataSnapshot.serializer(), cleaned)
-            Result.success(decoded.backupContentSummary())
+            val normalized = decodeAndNormalizeFullBackupJson(rawJson).getOrElse { return Result.failure(it) }
+            Result.success(normalized.backupContentSummary())
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("备份文件格式无效：${e.message ?: "解析失败"}"))
         }
@@ -122,14 +122,12 @@ internal class RepositoryTransferCoordinator(
     ): Result<String> {
         return try {
             // 重活（JSON 解码、摘要校验、迁移）都在锁外完成
-            val cleaned = rawJson.trim()
-            if (cleaned.isEmpty()) return Result.failure(IllegalArgumentException("备份文件为空"))
-            val decoded = RepositoryJson.storage.decodeFromString(AppDataSnapshot.serializer(), cleaned)
-            val summary = decoded.backupContentSummary()
+            val normalized = decodeAndNormalizeFullBackupJson(rawJson).getOrElse { return Result.failure(it) }
+            val summary = normalized.backupContentSummary()
             if (!summary.isRecoverable) {
                 return Result.failure(IllegalArgumentException("备份文件中没有可恢复的数据"))
             }
-            val migrated = migrateAppSnapshot(decoded)
+            val migrated = migrateAppSnapshot(normalized)
             // 当前摘要校验、安全快照、persist 必须在同一临界区，避免与设置/壁纸等写入互相覆盖
             return synchronized(stateLock) {
                 val current = currentState()
@@ -141,19 +139,9 @@ internal class RepositoryTransferCoordinator(
                         )
                     )
                 }
-                val restored = migrated.copy(
-                    courses = assignStableCourseColors(migrated.courses),
-                    settings = migrated.settings.copy(
-                        scheduleBgFileName = current.settings.scheduleBgFileName,
-                        settingsVersion = maxOf(SNAPSHOT_SETTINGS_VERSION, migrated.settings.settingsVersion)
-                    ),
-                    // 旧版本全量备份没有 archivedTimetables 字段（解码为空）：不要清空本机已有历史学期档案；
-                    // 备份里带档案时跟随备份恢复。
-                    archivedTimetables = resolveArchivedTimetablesForRestore(
-                        currentArchives = current.archivedTimetables,
-                        backupArchives = migrated.archivedTimetables
-                    )
-                )
+                // 与撤销/数据时光机共用同一恢复策略：保留当前壁纸引用、抬升版本号、
+                // 旧备份缺历史档案时保留本机档案、备份带档案时跟随备份恢复。
+                val restored = RestorePolicy.plan(current, migrated)
                 saveSafetySnapshot("恢复全量备份")
                 resetTermSwitchSuppression()
                 persist(restored)
@@ -175,6 +163,13 @@ internal class RepositoryTransferCoordinator(
 
     fun parseScheduleShareCode(raw: String): Result<ScheduleShareBundle> {
         return try {
+            if (raw.length > IMPORT_MAX_SHARE_CODE_CHARS) {
+                return Result.failure(
+                    IllegalArgumentException(
+                        "分享码过长（超过 ${IMPORT_MAX_SHARE_CODE_CHARS / (1024 * 1024)} MB 上限），已拒绝读取"
+                    )
+                )
+            }
             val cleaned = raw.trim()
             val startIdx = cleaned.indexOf('{')
             val endIdx = cleaned.lastIndexOf('}')
@@ -188,7 +183,12 @@ internal class RepositoryTransferCoordinator(
             if (bundle.courses.isEmpty()) {
                 return Result.failure(IllegalArgumentException("分享码中不包含课程数据"))
             }
-            Result.success(bundle)
+            // 统一校验/规范化：format 白名单、开学日、totalWeeks、周次/节次/星期、move、长度与数量上限。
+            val normalized = normalizeScheduleShareBundle(bundle).getOrElse { return Result.failure(it) }
+            if (normalized.courses.isEmpty()) {
+                return Result.failure(IllegalArgumentException("分享码中的课程均无有效周次，已拒绝导入"))
+            }
+            Result.success(normalized)
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("分享码格式有误：${e.message}"))
         }

@@ -190,9 +190,39 @@ object CsvExporter {
     private fun appendCsvRow(sb: StringBuilder, fields: List<String>) {
         fields.forEachIndexed { index, field ->
             if (index > 0) sb.append(',')
-            sb.append(escapeCsvField(field))
+            // 单元格输出层统一做公式中和 + RFC 4180 转义；固定标题/表头不含危险前缀，输出不变。
+            sb.append(escapeCsvCell(field))
         }
         sb.append(CRLF)
+    }
+}
+
+/**
+ * CSV 单元格输出：先中和公式注入引导字符，再按 RFC 4180 转义。
+ * 表头与固定标题是静态文案，经同一函数后输出不变。
+ */
+internal fun escapeCsvCell(raw: String): String = escapeCsvField(neutralizeCsvFormula(raw))
+
+/**
+ * CSV 公式注入防护（OWASP）：字段以 `\t` / `\r` 开头，或首个非空白字符是 `=` `+` `-` `@` 时，
+ * 在字段最前面加一个单引号 `'`，让 Excel/WPS 按纯文本而不是公式解析。
+ * 已以 `'` 开头的文本不会被再次前缀（不会双重转义）；空串保持空串。
+ */
+internal fun neutralizeCsvFormula(raw: String): String {
+    if (raw.isEmpty()) return raw
+    if (needsCsvFormulaNeutralization(raw)) return "'$raw"
+    return raw
+}
+
+private fun needsCsvFormulaNeutralization(raw: String): Boolean {
+    val first = raw[0]
+    if (first == '\t' || first == '\r') return true
+    var index = 0
+    while (index < raw.length && raw[index].isWhitespace()) index++
+    if (index >= raw.length) return false
+    return when (raw[index]) {
+        '=', '+', '-', '@' -> true
+        else -> false
     }
 }
 

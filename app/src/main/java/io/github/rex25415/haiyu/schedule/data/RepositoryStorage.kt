@@ -6,6 +6,9 @@ import io.github.rex25415.haiyu.schedule.model.AppSettings
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -68,16 +71,56 @@ internal object AndroidRepositoryLogSink : RepositoryLogSink {
 }
 
 /**
+ * 落盘同步边界（F4）：生产走 [RealStorageFsync]（FileOutputStream + `fd.sync()` 同步暂存文件内容，
+ * `FileChannel.force(true)` 尽力同步父目录项），JVM 单测可注入记录/故障实现验证调用顺序与失败路径。
+ *
+ * 文件同步失败会抛异常（由 [RepositoryStorage.persistSnapshot] 当作本次写盘失败处理并保留旧文件）；
+ * 目录同步在部分文件系统（如 Windows JVM）不受支持，可能抛异常，由调用方降级为“只记日志、不影响成功返回值”。
+ */
+internal interface StorageFsync {
+    /** 把 [bytes] 完整写入 [file] 并同步到存储（等价于 FileOutputStream 写完 + `fd.sync()`）。失败抛异常。 */
+    fun writeAndSync(file: File, bytes: ByteArray)
+
+    /** 对已存在的 [file] 做一次同步（copy 回退路径写完目标文件后调用）。失败抛异常。 */
+    fun syncFile(file: File)
+
+    /** 同步目录项（rename/copy 替换主文件后调用），使新目录项在掉电后仍可见。失败抛异常。 */
+    fun syncDirectory(directory: File)
+}
+
+internal object RealStorageFsync : StorageFsync {
+    override fun writeAndSync(file: File, bytes: ByteArray) {
+        FileOutputStream(file).use { out ->
+            out.write(bytes)
+            out.flush()
+            out.fd.sync()
+        }
+    }
+
+    override fun syncFile(file: File) {
+        FileOutputStream(file, true).use { out -> out.fd.sync() }
+    }
+
+    override fun syncDirectory(directory: File) {
+        FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { channel ->
+            channel.force(true)
+        }
+    }
+}
+
+/**
  * 本地快照的磁盘边界（不做并发控制、不持有状态）：
  * - 文件固定为 `filesDir/haiyu_schedule_v1.json`，暂存 `*.json.tmp` / `*.json.tmp.new`；
  * - 初始加载优先恢复完整且更新的 `.tmp`，无法解析的文件隔离为 `.corrupt`，旧 schema 读入后幂等迁移写回；
- * - 落盘先完整写 `.tmp.new` 再替换 `.tmp`，最后原子替换主文件，失败时保留旧主文件与完整 `.tmp`。
+ * - 落盘先完整写并 fsync `.tmp.new` 再替换 `.tmp`，最后原子替换主文件，成功后尽力 fsync 父目录，
+ *   失败时保留旧主文件与完整 `.tmp`。
  * 单写者 `stateLock` 与单线程异步落盘队列仍由 AppRepository 持有，本类只负责单次调用内的文件操作。
  */
 internal class RepositoryStorage(
     filesDir: File,
     private val json: Json = RepositoryJson.storage,
-    private val log: RepositoryLogSink = AndroidRepositoryLogSink
+    private val log: RepositoryLogSink = AndroidRepositoryLogSink,
+    private val fsync: StorageFsync = RealStorageFsync
 ) {
     private val dataFile = File(filesDir, "haiyu_schedule_v1.json")
     private val tmpFile = File(filesDir, "haiyu_schedule_v1.json.tmp")
@@ -164,18 +207,20 @@ internal class RepositoryStorage(
 
     /**
      * 把一份快照完整写入 .tmp 后原子替换主文件。
-     * - 先写独立的 .tmp.new 暂存文件，完整写完后才替换 .tmp：写失败（如磁盘满）只删除半截暂存文件，
+     * - 先写独立的 .tmp.new 暂存文件并 `fd.sync()`，完整写完后才替换 .tmp：写失败（如磁盘满）只删除半截暂存文件，
      *   既不破坏主文件，也不破坏之前可能留存的完整 .tmp，返回 false；
-     * - rename 失败（个别文件系统不能覆盖既有文件）：退化为覆盖复制；复制也失败时保留完整 .tmp 供下次启动恢复，
-     *   绝不先删除主文件。
+     * - rename 失败（个别文件系统不能覆盖既有文件）：退化为覆盖复制（复制后补一次文件 fsync）；复制也失败时保留完整 .tmp
+     *   供下次启动恢复，绝不先删除主文件；
+     * - 主文件替换成功后，尽力对父目录做 fsync 以持久化目录项（Windows JVM 等不支持的环境失败只记日志，不影响成功返回值）。
      */
     fun persistSnapshot(snapshot: AppDataSnapshot): Boolean {
         try {
             val encoded = json.encodeToString(snapshot)
-            stagedFile.writeText(encoded, Charsets.UTF_8)
+            fsync.writeAndSync(stagedFile, encoded.toByteArray(Charsets.UTF_8))
             if (!stagedFile.renameTo(tmpFile)) {
                 // 个别文件系统 rename 不能覆盖既有 tmp：退化为复制后再删除暂存文件
                 stagedFile.copyTo(tmpFile, overwrite = true)
+                fsync.syncFile(tmpFile)
                 stagedFile.delete()
             }
         } catch (e: Exception) {
@@ -184,15 +229,30 @@ internal class RepositoryStorage(
             runCatching { stagedFile.delete() }
             return false
         }
-        if (tmpFile.renameTo(dataFile)) return true
-        return try {
-            tmpFile.copyTo(dataFile, overwrite = true)
-            tmpFile.delete()
-            true
+        val replaced = try {
+            if (tmpFile.renameTo(dataFile)) {
+                true
+            } else {
+                // rename 失败：退化为覆盖复制；复制完成后同步主文件内容，再删除完整 .tmp
+                tmpFile.copyTo(dataFile, overwrite = true)
+                fsync.syncFile(dataFile)
+                tmpFile.delete()
+                true
+            }
         } catch (e: Exception) {
             log.error("落盘 rename/复制失败，保留完整 .tmp 待下次启动恢复", e)
             false
         }
+        if (!replaced) return false
+        syncParentDirectoryBestEffort()
+        return true
+    }
+
+    /** 尽力 fsync 主文件所在目录；目录 fsync 在 Windows JVM 等环境不支持，失败只记日志、不改变成功返回值。 */
+    private fun syncParentDirectoryBestEffort() {
+        val parent = dataFile.parentFile ?: return
+        runCatching { fsync.syncDirectory(parent) }
+            .onFailure { log.warn("同步数据目录失败（已忽略）: ${parent.name}", it) }
     }
 }
 

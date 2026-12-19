@@ -1,6 +1,8 @@
 package io.github.rex25415.haiyu.schedule.model
 
 import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.util.UUID
 
 @Serializable
@@ -379,15 +381,107 @@ data class SyncHistoryEvent(
     val truncated: Boolean = false
 )
 
+private val INFERRED_FIRST_TERM_LABEL = Regex("""^(\d{4})-(\d{4}) 第一学期$""")
+private val INFERRED_SECOND_TERM_LABEL = Regex("""^(\d{4})-(\d{4}) 第二学期$""")
+
+/**
+ * 判断学期设置是否正好等于 `createFreshSnapshot(today)` 对某个 today 推导出的默认值。
+ *
+ * 新装默认的开学日/学年标签随安装日期变化（8 月后取当年 9 月 1 日所在周一、1 月取上一年 9 月 1 日、
+ * 其余取当年 2 月 24 日所在周一），而 `AppSettings()` 里的默认值是硬编码的 2026-08-31 / 2026-2027 第一学期。
+ * 因此不能直接拿整份 settings 与 `AppSettings()` 比较，否则“今天”安装的空快照会被误判为“自定义设置”。
+ * 这里按推导规则反查 (开学周一, 学年标签) 是否自洽；自洽即视为默认派生值，不当作个性化设置。
+ */
+private fun AppSettings.isInferredDefaultTerm(): Boolean {
+    val startDate = try {
+        LocalDate.parse(semesterStartDate.trim())
+    } catch (_: Exception) {
+        return false
+    }
+    if (startDate.dayOfWeek != DayOfWeek.MONDAY) return false
+    val label = academicYearLabel.trim()
+    INFERRED_FIRST_TERM_LABEL.matchEntire(label)?.let { match ->
+        val startYear = match.groupValues[1].toIntOrNull() ?: return false
+        val endYear = match.groupValues[2].toIntOrNull() ?: return false
+        if (endYear != startYear + 1) return false
+        return startDate == LocalDate.of(startYear, 9, 1).with(DayOfWeek.MONDAY)
+    }
+    INFERRED_SECOND_TERM_LABEL.matchEntire(label)?.let { match ->
+        val startYear = match.groupValues[1].toIntOrNull() ?: return false
+        val endYear = match.groupValues[2].toIntOrNull() ?: return false
+        if (endYear != startYear + 1) return false
+        return startDate == LocalDate.of(endYear, 2, 24).with(DayOfWeek.MONDAY)
+    }
+    return false
+}
+
+/**
+ * 剔除非“用户实质设置”的运行态/设备本地字段后再做默认值比较：
+ * - `settingsVersion`：每次快照都会写入，不代表用户改过设置；
+ * - `lastSync*`、`lastUpdateCheckEpochMs`、`ignoredUpdateVersion`、`lastSeenNoticeKeys`：
+ *   同步/检查更新/已读公告自动写入的状态（新装即使没有任何学业数据，首帧自动检查更新也会写 lastUpdateCheckEpochMs）；
+ * - `preferOffCampusChannel/preferLegacyWfw/preferDesktopUa`：同步通道探测/登录流程会自动调整的运行态偏好；
+ * - `scheduleBgFileName`：设备本地壁纸引用，恢复时一律保留当前值，备份里的文件名不产生恢复效果；
+ * - `legacyCleanupDismissed`、`dismissedScheduleTips`：一次性引导/提示的关闭标记，不是用户实质设置。
+ */
+private fun AppSettings.withoutNonSubstantiveBackupFields(): AppSettings {
+    val baseline = AppSettings()
+    return copy(
+        settingsVersion = baseline.settingsVersion,
+        lastSyncYearCode = baseline.lastSyncYearCode,
+        lastSyncSemesterCode = baseline.lastSyncSemesterCode,
+        lastSyncTime = baseline.lastSyncTime,
+        lastSyncEpochMs = baseline.lastSyncEpochMs,
+        lastUpdateCheckEpochMs = baseline.lastUpdateCheckEpochMs,
+        ignoredUpdateVersion = baseline.ignoredUpdateVersion,
+        preferOffCampusChannel = baseline.preferOffCampusChannel,
+        preferLegacyWfw = baseline.preferLegacyWfw,
+        preferDesktopUa = baseline.preferDesktopUa,
+        scheduleBgFileName = baseline.scheduleBgFileName,
+        legacyCleanupDismissed = baseline.legacyCleanupDismissed,
+        dismissedScheduleTips = baseline.dismissedScheduleTips,
+        lastSeenNoticeKeys = baseline.lastSeenNoticeKeys
+    )
+}
+
+/**
+ * “用户实质设置”判定：刻意忽略每次快照都会写入的 settingsVersion、自动写入的运行态字段，
+ * 以及可推导的默认学期字段，只比较其余用户可感知的设置（主题、提醒、收藏、应用锁、courseWeekMoves 等）。
+ *
+ * - 新装空快照（仅 settingsVersion=4、默认推导学期）→ false；
+ * - 空快照只因自动检查更新/已读公告/同步通道自动调整而不同 → false（避免空数据再次被写“每日自动备份”）；
+ * - `AppSettings(reminderEnabled = true)` → true（保持既有 settings-only 可恢复语义）；
+ * - 用户确实改过开学日/学年标签且不属于任何默认推导结果 → true。
+ *
+ * 备份可恢复性与 BackupContentSummary 必须共用本函数，避免两处口径漂移。
+ */
+internal fun AppSettings.hasSignificantBackupSettings(): Boolean {
+    val baseline = AppSettings()
+    val normalized = withoutNonSubstantiveBackupFields()
+    if (isInferredDefaultTerm()) {
+        return normalized.copy(
+            semesterStartDate = baseline.semesterStartDate,
+            academicYearLabel = baseline.academicYearLabel
+        ) != baseline
+    }
+    return normalized != baseline
+}
+
+/** 学业数据（含历史课表档案）是否存在；不计入仅存在于 settings 的个性化设置。 */
+private fun AppDataSnapshot.hasBackupAcademicData(): Boolean =
+    courses.isNotEmpty() || practiceCourses.isNotEmpty() || grades.isNotEmpty() ||
+        levelExams.isNotEmpty() || exams.isNotEmpty() || tasks.isNotEmpty() ||
+        archivedTimetables.isNotEmpty()
+
 /**
  * 全量备份是否包含可恢复内容：除常规四类数据外，也认可实践课/等级考以及用户个性化设置，
  * 避免仅同步到等级考、实践环节或只调整过设置的有效备份被误判为空文件。
+ *
+ * 注意：仅 `settingsVersion`/schema 版本号不同、或只是默认推导出的学期日期/学年标签，不算用户实质设置，
+ * 所以全新安装的空快照不是可恢复备份（不会写“每日自动备份”、也不会占用 12 份保留名额）。
  */
 fun AppDataSnapshot.hasRecoverableBackupContent(): Boolean =
-    courses.isNotEmpty() || practiceCourses.isNotEmpty() || grades.isNotEmpty() ||
-        levelExams.isNotEmpty() || exams.isNotEmpty() || tasks.isNotEmpty() ||
-        archivedTimetables.isNotEmpty() ||
-        settings != AppSettings()
+    hasBackupAcademicData() || settings.hasSignificantBackupSettings()
 
 /**
  * 只读的备份内容摘要：供 UI 在覆盖本机数据前展示“备份里到底有什么”。
@@ -405,7 +499,7 @@ data class BackupContentSummary(
     val archivedTimetableCount: Int = 0,
     /** 备份不含任何课表/实践/成绩/等级考/考试/作业/历史课表档案 */
     val hasNoAcademicData: Boolean = false,
-    /** 备份只剩个性化设置（无学业数据且设置非默认）；恢复它会清空本机全部学业数据 */
+    /** 备份只剩个性化设置（无学业数据且存在用户实质设置）；恢复它会清空本机全部学业数据 */
     val isSettingsOnly: Boolean = false,
     /** 与 hasRecoverableBackupContent 一致的“可恢复”判断 */
     val isRecoverable: Boolean = false
@@ -426,8 +520,8 @@ data class BackupContentSummary(
 }
 
 fun AppDataSnapshot.backupContentSummary(): BackupContentSummary {
-    val hasNoAcademic = courses.isEmpty() && practiceCourses.isEmpty() && grades.isEmpty() &&
-        levelExams.isEmpty() && exams.isEmpty() && tasks.isEmpty() && archivedTimetables.isEmpty()
+    val hasAcademic = hasBackupAcademicData()
+    val hasSignificantSettings = settings.hasSignificantBackupSettings()
     return BackupContentSummary(
         courseCount = courses.size,
         practiceCourseCount = practiceCourses.size,
@@ -437,9 +531,9 @@ fun AppDataSnapshot.backupContentSummary(): BackupContentSummary {
         taskCount = tasks.size,
         courseWeekMoveCount = settings.courseWeekMoves.size,
         archivedTimetableCount = archivedTimetables.size,
-        hasNoAcademicData = hasNoAcademic,
-        isSettingsOnly = hasNoAcademic && settings != AppSettings(),
-        isRecoverable = hasRecoverableBackupContent()
+        hasNoAcademicData = !hasAcademic,
+        isSettingsOnly = !hasAcademic && hasSignificantSettings,
+        isRecoverable = hasAcademic || hasSignificantSettings
     )
 }
 

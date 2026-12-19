@@ -1,9 +1,12 @@
 package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.CourseTermScope
+import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SCHEMA_VERSION
+import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
 import io.github.rex25415.haiyu.schedule.data.applyCourseWeekMoves
 import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.buildShareableScheduleBundle
+import io.github.rex25415.haiyu.schedule.data.createFreshSnapshot
 import io.github.rex25415.haiyu.schedule.data.mergeSyncedCourseMetadata
 import io.github.rex25415.haiyu.schedule.data.partitionCourseWeekMovesForTerm
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
@@ -23,6 +26,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class RepositoryAndMigrationTest {
 
@@ -151,6 +155,22 @@ class RepositoryAndMigrationTest {
     @Test
     fun backupRecoverabilityAcceptsPracticeLevelExamsAndCustomSettings() {
         assertFalse(AppDataSnapshot().hasRecoverableBackupContent())
+        // 实时快照必然带 settingsVersion=4/schemaVersion=1；只差版本号的空快照不是“个性化设置”。
+        assertFalse(
+            AppDataSnapshot(
+                settings = AppSettings(settingsVersion = SNAPSHOT_SETTINGS_VERSION),
+                schemaVersion = SNAPSHOT_SCHEMA_VERSION
+            ).hasRecoverableBackupContent()
+        )
+        // 新装/迁移后的空快照（仅 settingsVersion=4 + 随安装日期推导的默认学期）同样不可恢复。
+        listOf(LocalDate.of(2026, 12, 20), LocalDate.of(2027, 3, 1), LocalDate.of(2027, 8, 30)).forEach { today ->
+            val fresh = createFreshSnapshot(today)
+            assertFalse("fresh snapshot for $today", fresh.hasRecoverableBackupContent())
+            val freshSummary = fresh.backupContentSummary()
+            assertTrue(freshSummary.hasNoAcademicData)
+            assertFalse(freshSummary.isSettingsOnly)
+            assertFalse(freshSummary.isRecoverable)
+        }
         assertTrue(
             AppDataSnapshot(
                 practiceCourses = listOf(PracticeCourseItem(name = "海洋认识实习"))
@@ -166,6 +186,10 @@ class RepositoryAndMigrationTest {
                 settings = AppSettings(reminderEnabled = true)
             ).hasRecoverableBackupContent()
         )
+        // 既有 settings-only 语义（reminderEnabled）保持。
+        val reminderSummary = AppDataSnapshot(settings = AppSettings(reminderEnabled = true)).backupContentSummary()
+        assertTrue(reminderSummary.isSettingsOnly)
+        assertTrue(reminderSummary.isRecoverable)
     }
 
     private fun sampleMove(id: String = "m1") = CourseWeekMove(

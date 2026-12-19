@@ -24,16 +24,18 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 class AppRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val storage = RepositoryStorage(appContext.filesDir)
-    private val ioExecutor = Executors.newSingleThreadExecutor()
-    private val pendingPersistSnapshot = AtomicReference<AppDataSnapshot?>(null)
-    private val persistDrainScheduled = AtomicBoolean(false)
+
+    /** 单线程持久化 executor 的线程引用：供 [PersistQueue] 识别“调用方自己就是持久化线程”，避免 flushBlocking 自等。 */
+    @Volatile
+    private var persistIoThread: Thread? = null
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "haiyu-persist-io").also { persistIoThread = it }
+    }
 
     /**
      * 单写者锁：所有会修改 `_state` 的公共方法都在 `synchronized(stateLock)` 内完成
@@ -56,6 +58,18 @@ class AppRepository(context: Context) {
      * 只读暴露，不改变原有状态流。
      */
     val persistError: StateFlow<String?> = _persistError.asStateFlow()
+
+    /**
+     * 本地快照持久化队列（F3/O1）：合并高频写、失败保留待写快照 + 有界退避重试、成功后清错。
+     * 磁盘写入仍在单线程 [ioExecutor] 上执行；[PersistQueue] 内部锁只在入队/状态切换时短暂持有，
+     * 锁顺序保持 `stateLock → PersistQueue.lock`，且队列从不在持锁时回调本类，不存在锁嵌套/反转。
+     */
+    private val persistQueue = PersistQueue(
+        executor = ioExecutor,
+        persist = { snapshot -> storage.persistSnapshot(snapshot) },
+        onErrorChanged = { message -> _persistError.value = message },
+        isExecutorThread = { Thread.currentThread() === persistIoThread }
+    )
 
     /** 操作前自动快照 / 数据时光机的编排；文件读取在锁外，提交仍走同一 stateLock + persist。 */
     private val backupCoordinator = RepositoryBackupCoordinator(
@@ -95,14 +109,28 @@ class AppRepository(context: Context) {
     private fun persist(snapshot: AppDataSnapshot) {
         // 所有调用方都应已持有 stateLock（可重入）；这里再同步一次作为防御，保证状态更新与异步落盘入队原子。
         synchronized(stateLock) {
-            // Immediate 0ms state update on main thread; coalesce rapid bursts on dedicated ordered IO thread
+            // Immediate 0ms state update on main thread; PersistQueue coalesces rapid bursts on the dedicated ordered IO thread.
             _state.value = snapshot
-            pendingPersistSnapshot.set(snapshot)
-            if (persistDrainScheduled.compareAndSet(false, true)) {
-                ioExecutor.execute { drainPendingPersists() }
-            }
+            persistQueue.enqueue(snapshot)
         }
     }
+
+    /**
+     * 手动重试尚未落盘的本地快照（如用户在清理存储空间后、回到前台时）：立即为当前待写快照再试一轮并重置退避预算。
+     * 无待写内容时为空操作；待写快照会一直保留到真正写盘成功，写盘成功后 [persistError] 自动清空。
+     */
+    fun retryPersistNow() {
+        persistQueue.retryPersistNow()
+    }
+
+    /**
+     * 阻塞等待当前排队/待重试的快照落盘完成，最多等待 [timeoutMs] 毫秒（默认 2000ms，覆盖一轮 120/400/1000ms 退避）。
+     * 适用于 MainActivity.onStop 等生命周期收尾；调用返回 true 表示调用时已无待写快照，false 表示超时或仍写失败
+     * （快照不会丢：保留待写 + persistError，之后 [retryPersistNow] 或任何新的状态修改都会再次触发落盘）。
+     *
+     * 不会在持久化 IO 线程上自等死锁：[PersistQueue.flushBlocking] 检测当前线程，drain 内直接返回，executor 线程上就地执行。
+     */
+    fun flushBlocking(timeoutMs: Long = 2000L): Boolean = persistQueue.flushBlocking(timeoutMs)
 
     /** 在批量覆盖前留一份当前状态（撤销/数据时光机入口）；实现见 RepositoryBackupCoordinator。 */
     private fun saveSafetySnapshot(reason: String, forceAutoBackup: Boolean = false) {
@@ -145,25 +173,6 @@ class AppRepository(context: Context) {
      */
     fun ensureDailyAutoBackupIfNeeded(nowMs: Long = System.currentTimeMillis()): AutoBackupInfo? =
         backupCoordinator.ensureDailyAutoBackupIfNeeded(nowMs)
-
-    private fun drainPendingPersists() {
-        try {
-            while (true) {
-                val next = pendingPersistSnapshot.getAndSet(null) ?: break
-                val ok = storage.persistSnapshot(next)
-                if (ok) {
-                    if (_persistError.value != null) _persistError.value = null
-                } else {
-                    _persistError.value = "本地保存失败：最近的修改可能尚未写入存储，请检查存储空间后重试"
-                }
-            }
-        } finally {
-            persistDrainScheduled.set(false)
-            if (pendingPersistSnapshot.get() != null && persistDrainScheduled.compareAndSet(false, true)) {
-                ioExecutor.execute { drainPendingPersists() }
-            }
-        }
-    }
 
     /**
      * 在重课冲突簇中置顶某门课程（优先展示于课表卡片、顶部提醒与课前通知；再次点击取消置顶）
@@ -421,31 +430,21 @@ class AppRepository(context: Context) {
 
     fun deleteCourse(courseId: String) {
         synchronized(stateLock) {
-        val current = _state.value
-        val target = current.courses.firstOrNull { it.id == courseId }
-        val scope = current.settings.termScope()
-        val remainingMoves = when {
-            target == null -> current.settings.courseWeekMoves
-            target.rescheduleMoveId.isNotBlank() ->
-                current.settings.courseWeekMoves.filterNot { it.id == target.rescheduleMoveId }
-            !target.isManual ->
-                current.settings.courseWeekMoves.filterNot { it.matchesSource(target) && it.belongsToTerm(scope) }
-            else -> current.settings.courseWeekMoves
-        }
-        val remainingMoveIds = remainingMoves.map { it.id }.toSet()
-        val removedMoveIds = current.settings.courseWeekMoves
-            .map { it.id }
-            .filterNot { it in remainingMoveIds }
-            .toSet()
-        persist(
-            current.copy(
-                // 删除基线课时，一并清掉由被删 move 生成的孤儿副本（之前会残留到下次同步）
-                courses = current.courses.filterNot { c ->
-                    c.id == courseId || (c.rescheduleMoveId.isNotBlank() && c.rescheduleMoveId in removedMoveIds)
-                },
-                settings = current.settings.copy(courseWeekMoves = remainingMoves)
+            val current = _state.value
+            // 状态变换抽到纯函数 planDeleteCourse（F7）：删除单周调课副本 = 撤销调课并把源周次还给基线课；
+            // 删除基线课仍清掉当前学期匹配的 move 与孤儿副本；悬空 moveId 副本只删自身。
+            val plan = planDeleteCourse(
+                courses = current.courses,
+                moves = current.settings.courseWeekMoves,
+                courseId = courseId,
+                scope = current.settings.termScope()
             )
-        )
+            persist(
+                current.copy(
+                    courses = plan.courses,
+                    settings = current.settings.copy(courseWeekMoves = plan.moves)
+                )
+            )
         }
     }
 
@@ -658,7 +657,25 @@ class AppRepository(context: Context) {
 
     // ==================== 成绩与考试 ====================
 
+    /**
+     * 替换教务同步的成绩与等级考（保持旧调用语义）：[levelExams] 非空才覆盖本地等级考；空列表视为“本次未拉取/未知”，
+     * 保留本地旧等级考（兼容原生/网页抓取中等级考查询失败或只抓到成绩表的情况）。
+     * 已确认本次等级考拉取完成的调用请使用三参重载并传 `levelExamsAuthoritative = true`（O1）。
+     */
     fun replaceSyncedGrades(grades: List<GradeItem>, levelExams: List<LevelExamItem> = emptyList()) {
+        replaceSyncedGrades(grades, levelExams, levelExamsAuthoritative = false)
+    }
+
+    /**
+     * 替换教务同步的成绩与等级考（O1）。
+     * @param levelExamsAuthoritative true 表示本次 [levelExams] 是“已确认拉取完成”的完整结果：直接采用，
+     *   空列表表示教务侧确实没有等级考 → 清空本地过期等级考；false 保持旧行为（空列表保留本地）。
+     */
+    fun replaceSyncedGrades(
+        grades: List<GradeItem>,
+        levelExams: List<LevelExamItem>,
+        levelExamsAuthoritative: Boolean
+    ) {
         synchronized(stateLock) {
         val current = _state.value
         val simulated = current.grades.filter { it.isSimulated }
@@ -669,7 +686,7 @@ class AppRepository(context: Context) {
         persist(
             current.copy(
                 grades = merged + simulated,
-                levelExams = if (levelExams.isNotEmpty()) levelExams else current.levelExams,
+                levelExams = resolveSyncedLevelExams(current.levelExams, levelExams, levelExamsAuthoritative),
                 settings = current.settings.copy(lastSyncTime = nowLabel, lastSyncEpochMs = syncEpochMs)
             )
         )

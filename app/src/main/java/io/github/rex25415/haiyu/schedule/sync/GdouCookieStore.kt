@@ -2,6 +2,8 @@ package io.github.rex25415.haiyu.schedule.sync
 
 import android.webkit.CookieManager
 import java.net.URI
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -19,6 +21,24 @@ interface GdouCookieStore {
     fun clearCookieByPrefix(url: String, namePrefix: String)
     fun clearAll()
     fun flushAsync(minIntervalMs: Long = 5_000L)
+}
+
+/** 解析 Set-Cookie 的 Expires（RFC 1123 以及常见 `EEE, dd-MMM-yyyy HH:mm:ss z` 变体）。 */
+internal fun parseCookieExpiresAtMs(raw: String): Long? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    return try {
+        ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        try {
+            ZonedDateTime.parse(
+                text,
+                DateTimeFormatter.ofPattern("EEE, dd-MMM-yyyy HH:mm:ss z", Locale.US)
+            ).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            null
+        }
+    }
 }
 
 class AndroidWebViewCookieStore : GdouCookieStore {
@@ -108,7 +128,9 @@ class InMemoryGdouCookieStore : GdouCookieStore {
         val value: String,
         val domain: String,
         val path: String,
-        val hostOnly: Boolean
+        val hostOnly: Boolean,
+        val secure: Boolean = false,
+        val expiresAtMs: Long? = null
     )
 
     // key = "$domain|$path|$name"
@@ -117,9 +139,16 @@ class InMemoryGdouCookieStore : GdouCookieStore {
     override fun getCookieHeader(url: String): String? {
         val uri = try { URI(url) } catch (_: Exception) { return null }
         val reqHost = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return null
+        val reqScheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        // 测试/本地 loopback 以 http 运行（等价于浏览器 trustworthy origin），否则只允许 https 发送 Secure cookie。
+        val loopbackHost = reqHost == "127.0.0.1" || reqHost == "localhost"
         val reqPath = uri.path?.takeIf { it.isNotBlank() } ?: "/"
+        val now = System.currentTimeMillis()
         val matched = store.values
             .filter { c ->
+                if (c.secure && reqScheme != "https" && !loopbackHost) return@filter false
+                val expiresAt = c.expiresAtMs
+                if (expiresAt != null && expiresAt <= now) return@filter false
                 val domainOk = if (c.hostOnly) {
                     reqHost == c.domain
                 } else {
@@ -137,6 +166,19 @@ class InMemoryGdouCookieStore : GdouCookieStore {
             dedup.putIfAbsent(c.name, c.value)
         }
         return dedup.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    /**
+     * 删除同名、同路径且 domain-match 的旧 cookie（包括带 Domain 的旧条目）。
+     * 服务端常见的 `name=; Max-Age=0; Path=/` 不一定重复带 Domain；如果这里按“新 cookie 的 domain 精确等于旧 key”
+     * 删除，带 Domain 的旧条目会残留并继续被发送。
+     */
+    private fun removeMatching(name: String, domain: String, path: String) {
+        val keys = store.entries.filter { (_, c) ->
+            c.name == name && c.path == path &&
+                (c.domain == domain || domain.endsWith(".${c.domain}") || c.domain.endsWith(".$domain"))
+        }.map { it.key }
+        keys.forEach { store.remove(it) }
     }
 
     override fun saveResponseCookies(url: String, setCookieHeaders: List<String>) {
@@ -158,7 +200,9 @@ class InMemoryGdouCookieStore : GdouCookieStore {
             var domain = reqHost
             var hostOnly = true
             var path = defaultPath
-            var expired = false
+            var secure = false
+            var maxAgeSecs: Long? = null
+            var expiresAtMs: Long? = null
             for (i in 1 until parts.size) {
                 val attr = parts[i]
                 val aEq = attr.indexOf('=')
@@ -174,16 +218,28 @@ class InMemoryGdouCookieStore : GdouCookieStore {
                     }
                     "path" -> if (v.startsWith("/")) path = v
                     "max-age" -> {
-                        val secs = v.toLongOrNull()
-                        if (secs != null && secs <= 0L) expired = true
+                        v.toLongOrNull()?.let { maxAgeSecs = it }
                     }
+                    "expires" -> {
+                        parseCookieExpiresAtMs(v)?.let { expiresAtMs = it }
+                    }
+                    "secure" -> secure = true
                 }
             }
-            val key = "$domain|$path|$name"
+            val now = System.currentTimeMillis()
+            // RFC 6265：Max-Age 优先于 Expires；两者都没有则视为会话 cookie。
+            val effectiveExpiresAt = when {
+                maxAgeSecs != null -> now + (maxAgeSecs ?: 0L) * 1000L
+                else -> expiresAtMs
+            }
+            val expired = effectiveExpiresAt != null && effectiveExpiresAt <= now
             if (expired) {
-                store.remove(key)
+                removeMatching(name, domain, path)
             } else {
-                store[key] = StoredCookie(name, value, domain, path, hostOnly)
+                val key = "$domain|$path|$name"
+                // 同一 name/path 的旧条目（可能是 host-only 或带 Domain）先清掉，避免同一个 name 同时命中多条旧 cookie。
+                removeMatching(name, domain, path)
+                store[key] = StoredCookie(name, value, domain, path, hostOnly, secure, effectiveExpiresAt)
             }
         }
     }

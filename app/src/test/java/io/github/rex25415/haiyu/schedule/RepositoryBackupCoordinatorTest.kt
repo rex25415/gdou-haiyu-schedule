@@ -1,0 +1,423 @@
+package io.github.rex25415.haiyu.schedule
+
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_BEFORE_RESTORE
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_DAILY
+import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
+import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
+import io.github.rex25415.haiyu.schedule.data.RepositoryBackupCoordinator
+import io.github.rex25415.haiyu.schedule.data.RepositoryLogSink
+import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SCHEMA_VERSION
+import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
+import io.github.rex25415.haiyu.schedule.data.SafetySnapshotStore
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.model.ArchivedTimetable
+import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.backupContentSummary
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * RepositoryBackupCoordinator 级回归：
+ * - F6：撤销快照保留当前壁纸引用、复位学期切换抑制、版本抬升与 RestorePolicy 一致；
+ * - F9：锁外读取→锁内消费之间若有更新快照，撤销失败且不消费新快照；
+ * - 启动懒加载：构造期不扫描 auto_backups；后台结果不覆盖期间发布的更新列表；
+ * - 自动快照操作走单次扫描，不重复全量解码。
+ */
+class RepositoryBackupCoordinatorTest {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private class ManualExecutor : Executor {
+        val tasks = mutableListOf<Runnable>()
+        override fun execute(command: Runnable) {
+            tasks.add(command)
+        }
+
+        fun runAll() {
+            val pending = tasks.toList()
+            tasks.clear()
+            pending.forEach { it.run() }
+        }
+    }
+
+    private object SilentLog : RepositoryLogSink {
+        override fun warn(message: String, error: Throwable?) = Unit
+        override fun error(message: String, error: Throwable) = Unit
+    }
+
+    private fun tempDir(): File = Files.createTempDirectory("haiyu-backup-coordinator-test").toFile()
+
+    private fun safetyStore(dir: File): SafetySnapshotStore =
+        SafetySnapshotStore(File(dir, "haiyu_safety_snapshot.json"), json)
+
+    private fun backupStore(dir: File): AutoBackupStore = AutoBackupStore(
+        directory = File(dir, "auto_backups"),
+        json = json,
+        legacySafetySnapshotFile = File(dir, "haiyu_safety_snapshot.json")
+    )
+
+    private fun course(id: String, name: String) = CourseItem(
+        id = id,
+        name = name,
+        dayOfWeek = 1,
+        startSection = 1,
+        endSection = 2,
+        weeks = listOf(1)
+    )
+
+    private fun snapshotWithCourse(
+        name: String,
+        bg: String = "",
+        settingsVersion: Int = SNAPSHOT_SETTINGS_VERSION,
+        schemaVersion: Int = SNAPSHOT_SCHEMA_VERSION,
+        archived: List<ArchivedTimetable> = emptyList()
+    ): AppDataSnapshot = AppDataSnapshot(
+        courses = listOf(course("c-$name", name)),
+        settings = AppSettings(scheduleBgFileName = bg, settingsVersion = settingsVersion),
+        schemaVersion = schemaVersion,
+        archivedTimetables = archived
+    )
+
+    @Test
+    fun restoreSafetySnapshotPreservesCurrentWallpaperResetsSuppressionAndLiftsVersions() {
+        val dir = tempDir()
+        try {
+            val safety = safetyStore(dir)
+            val backups = backupStore(dir)
+            val executor = ManualExecutor()
+            var current = AppDataSnapshot(
+                courses = listOf(course("old", "旧课")),
+                settings = AppSettings(scheduleBgFileName = "bg-old.jpg", settingsVersion = 3),
+                schemaVersion = 0
+            )
+            var persisted: AppDataSnapshot? = null
+            var resetCount = 0
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = { persisted = it },
+                resetTermSwitchSuppression = { resetCount += 1 },
+                log = SilentLog,
+                safetySnapshotStore = safety,
+                autoBackupStore = backups,
+                loadExecutor = executor
+            )
+
+            coordinator.saveSafetySnapshot("清空本地学术数据")
+            assertNotNull(safety.readInfo())
+            // 之后用户换了壁纸并抬高了当前版本（例如升级/恢复），撤销必须保留“当前”的壁纸与版本号。
+            current = snapshotWithCourse(
+                "新状态",
+                bg = "bg-new.jpg",
+                settingsVersion = 7,
+                schemaVersion = 5
+            )
+
+            val result = coordinator.restoreSafetySnapshot()
+            assertTrue(result.isSuccess)
+            val restored = persisted!!
+            assertEquals("旧课", restored.courses.single().name)
+            assertEquals("bg-new.jpg", restored.settings.scheduleBgFileName)
+            assertEquals(7, restored.settings.settingsVersion)
+            assertEquals(5, restored.schemaVersion)
+            assertEquals(1, resetCount)
+            assertNull(safety.readInfo())
+            assertNull(coordinator.safetySnapshotInfo.value)
+
+            // 撤销快照已消费：再次撤销返回明确失败，不会重复覆盖。
+            assertTrue(coordinator.restoreSafetySnapshot().isFailure)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun restoreSafetySnapshotFailsWhenNewerSnapshotReplacedItBeforeCommit() {
+        val dir = tempDir()
+        try {
+            val safety = safetyStore(dir)
+            val backups = backupStore(dir)
+            val executor = ManualExecutor()
+            var current = snapshotWithCourse("旧状态")
+            var persisted: AppDataSnapshot? = null
+            var resetCount = 0
+            lateinit var coordinator: RepositoryBackupCoordinator
+            coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = { persisted = it },
+                resetTermSwitchSuppression = { resetCount += 1 },
+                log = SilentLog,
+                safetySnapshotStore = safety,
+                autoBackupStore = backups,
+                loadExecutor = executor,
+                onAfterSafetySnapshotRead = {
+                    // 模拟：撤销已读到旧快照、尚未加锁提交时，另一个批量操作写入更新的安全快照。
+                    current = snapshotWithCourse("更新后的状态")
+                    coordinator.saveSafetySnapshot("更新的快照")
+                }
+            )
+
+            coordinator.saveSafetySnapshot("清空本地学术数据")
+            current = snapshotWithCourse("恢复前状态")
+
+            val result = coordinator.restoreSafetySnapshot()
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull()?.message?.contains("已更新") == true)
+            // 未提交、未清空、未复位；更新的快照仍可撤销。
+            assertNull(persisted)
+            assertEquals(0, resetCount)
+            val latest = safety.readInfo()
+            assertNotNull(latest)
+            assertEquals("更新的快照", latest!!.reason)
+            assertEquals("更新的快照", coordinator.safetySnapshotInfo.value?.reason)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun restoreAutoBackupUsesSharedPolicyForWallpaperVersionsAndSuppression() {
+        val dir = tempDir()
+        try {
+            val safety = safetyStore(dir)
+            val backups = backupStore(dir)
+            val executor = ManualExecutor()
+            val backupSnapshot = AppDataSnapshot(
+                courses = listOf(course("b", "旧备份课")),
+                settings = AppSettings(scheduleBgFileName = "bg-snapshot.jpg", settingsVersion = 3),
+                schemaVersion = 0
+            )
+            val saved = backups.saveWithList(backupSnapshot, "手动立即备份", nowMs = 1000L)!!.saved
+            var current = AppDataSnapshot(
+                courses = listOf(course("cur", "当前课")),
+                settings = AppSettings(
+                    scheduleBgFileName = "bg-current.jpg",
+                    settingsVersion = SNAPSHOT_SETTINGS_VERSION
+                ),
+                schemaVersion = SNAPSHOT_SCHEMA_VERSION,
+                archivedTimetables = listOf(
+                    ArchivedTimetable(id = "cur-a", academicYearLabel = "2025-2026 第二学期")
+                )
+            )
+            var persisted: AppDataSnapshot? = null
+            var resetCount = 0
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = { persisted = it },
+                resetTermSwitchSuppression = { resetCount += 1 },
+                log = SilentLog,
+                safetySnapshotStore = safety,
+                autoBackupStore = backups,
+                loadExecutor = executor
+            )
+
+            val result = coordinator.restoreAutoBackup(saved.id)
+            assertTrue(result.isSuccess)
+            val restored = persisted!!
+            assertEquals("旧备份课", restored.courses.single().name)
+            assertEquals("bg-current.jpg", restored.settings.scheduleBgFileName)
+            assertEquals(SNAPSHOT_SETTINGS_VERSION, restored.settings.settingsVersion)
+            assertEquals(SNAPSHOT_SCHEMA_VERSION, restored.schemaVersion)
+            // 旧备份没有历史档案字段：保留本机已有档案。
+            assertEquals(listOf("cur-a"), restored.archivedTimetables.map { it.id })
+            assertEquals(1, resetCount)
+            val preRestore = safety.readInfo()
+            assertNotNull(preRestore)
+            assertEquals(AUTO_BACKUP_REASON_BEFORE_RESTORE, preRestore!!.reason)
+            // 恢复前快照与目标快照都由 saveSafetySnapshot 的单次扫描结果发布，无需额外 listInfo。
+            val infos = coordinator.autoBackupInfo.value
+            assertTrue(infos.any { it.reason == AUTO_BACKUP_REASON_BEFORE_RESTORE })
+            assertTrue(infos.any { it.id == saved.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun constructorDoesNotScanAutoBackupsAndBackgroundLoadPublishesList() {
+        val dir = tempDir()
+        try {
+            val seed = backupStore(dir)
+            assertNotNull(seed.save(snapshotWithCourse("旧A"), "旧1", 1000L))
+            assertNotNull(seed.save(snapshotWithCourse("旧B"), "旧2", 2000L))
+
+            val counting = backupStore(dir)
+            val executor = ManualExecutor()
+            val current = snapshotWithCourse("当前")
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = counting,
+                loadExecutor = executor
+            )
+
+            // 构造返回时不得读目录/解码任何自动快照，流初值为空列表；只调度了一个后台加载任务。
+            assertTrue(coordinator.autoBackupInfo.value.isEmpty())
+            assertEquals(0, counting.directoryScanCount)
+            assertEquals(0, counting.envelopeReadCount)
+            assertEquals(1, executor.tasks.size)
+
+            executor.runAll()
+
+            val list = coordinator.autoBackupInfo.value
+            assertEquals(2, list.size)
+            assertEquals("旧2", list[0].reason)
+            assertEquals(2000L, list[0].savedAtMs)
+            assertTrue(counting.directoryScanCount >= 1)
+            assertTrue(counting.envelopeReadCount >= 2)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backgroundLoadResultDoesNotOverwriteListPublishedDuringLoad() {
+        val dir = tempDir()
+        val executor = Executors.newSingleThreadExecutor()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val staleInfos = listOf(
+                AutoBackupInfo(
+                    id = "stale",
+                    savedAtMs = 1L,
+                    reason = "加载开始时的旧列表",
+                    summary = AppDataSnapshot().backupContentSummary()
+                )
+            )
+            var loaderCalls = 0
+            var current = snapshotWithCourse("加载期间保存")
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = backupStore(dir),
+                loadExecutor = executor,
+                initialAutoBackupLoader = {
+                    loaderCalls += 1
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    staleInfos
+                }
+            )
+
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            // 后台加载已开始（startRevision=0）但尚未提交；此时保存一份新的操作前快照并发布列表。
+            coordinator.saveSafetySnapshot("清空本地学术数据")
+            val published = coordinator.autoBackupInfo.value
+            assertEquals(1, published.size)
+            assertEquals("清空本地学术数据", published.single().reason)
+
+            release.countDown()
+            executor.shutdown()
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS))
+
+            // 更早开始的加载结果必须被丢弃，不能覆盖期间发布的更新列表。
+            val after = coordinator.autoBackupInfo.value
+            assertEquals(1, after.size)
+            assertEquals("清空本地学术数据", after.single().reason)
+            assertFalse(after.any { it.id == "stale" })
+            assertEquals(1, loaderCalls)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun autoBackupMutationsUseSingleDirectoryScanAndPublishReturnedList() {
+        val dir = tempDir()
+        try {
+            val seed = backupStore(dir)
+            assertNotNull(seed.save(snapshotWithCourse("旧A"), "旧1", 1000L))
+            assertNotNull(seed.save(snapshotWithCourse("旧B"), "旧2", 2000L))
+
+            val counting = backupStore(dir)
+            val executor = ManualExecutor()
+            var current = snapshotWithCourse("当前状态")
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = counting,
+                loadExecutor = executor
+            )
+
+            // 保存安全快照：saveWithList 一次扫描（2 次已有信封解码），直接发布 3 份列表；不再 prune/listInfo 各扫一遍。
+            coordinator.saveSafetySnapshot("清空本地学术数据")
+            assertEquals(1, counting.directoryScanCount)
+            assertEquals(2, counting.envelopeReadCount)
+            assertEquals(3, coordinator.autoBackupInfo.value.size)
+            assertEquals("清空本地学术数据", coordinator.autoBackupInfo.value.first().reason)
+            val savedId = coordinator.autoBackupInfo.value.first().id
+
+            // 删除：一次扫描完成删除 + 列表刷新。
+            val beforeDeleteScan = counting.directoryScanCount
+            assertTrue(coordinator.deleteAutoBackup(savedId))
+            assertEquals(beforeDeleteScan + 1, counting.directoryScanCount)
+            assertEquals(2, coordinator.autoBackupInfo.value.size)
+
+            // 手动备份：一次扫描完成去重/写入/裁剪/列表。
+            current = snapshotWithCourse("手动备份状态")
+            val beforeManualScan = counting.directoryScanCount
+            val manual = coordinator.createManualAutoBackup()
+            assertTrue(manual.isSuccess)
+            assertEquals(beforeManualScan + 1, counting.directoryScanCount)
+            assertEquals(3, coordinator.autoBackupInfo.value.size)
+            assertTrue(coordinator.autoBackupInfo.value.any { it.reason == "手动立即备份" })
+
+            // 每日备份：内容与最新一致 → 一次扫描后直接跳过，不写新文件。
+            val dailyNow = System.currentTimeMillis() + 5_000L
+            val beforeDailySkipScan = counting.directoryScanCount
+            assertNull(coordinator.ensureDailyAutoBackupIfNeeded(dailyNow))
+            assertEquals(beforeDailySkipScan + 1, counting.directoryScanCount)
+            assertEquals(3, coordinator.autoBackupInfo.value.size)
+
+            // 每日备份：内容变化 → 同一次扫描既做判断又做保存/裁剪/列表（旧实现为 3 遍）。
+            current = snapshotWithCourse("每日备份状态")
+            val beforeDailySaveScan = counting.directoryScanCount
+            val daily = coordinator.ensureDailyAutoBackupIfNeeded(dailyNow)
+            assertNotNull(daily)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, daily!!.reason)
+            assertEquals(beforeDailySaveScan + 1, counting.directoryScanCount)
+            assertEquals(4, coordinator.autoBackupInfo.value.size)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, coordinator.autoBackupInfo.value.first().reason)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

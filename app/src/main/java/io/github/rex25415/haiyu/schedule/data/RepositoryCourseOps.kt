@@ -93,25 +93,36 @@ internal fun CourseItem.toShareableCourse(shareableMoveIds: Set<String>): Course
 
 /**
  * 导入分享码的纯状态计算：
+ * - 先经 [normalizeScheduleShareBundle] 再校验/规范化一次（[parseScheduleShareCode] 已校验过时是幂等的），
+ *   直接以脏 bundle 调用也不会把越界周次/节次/非法日期写进状态：校验失败时原样返回 [current]（不修改任何数据）；
  * - 新分享码带 courseWeekMoves：副本的 rescheduleMoveId 保留，接收方下次同步自己的教务后仍能重建调课；
  * - 旧分享码（v3.7.1 及更早）只有已应用的课程、没有 moves：悬空的 rescheduleMoveId 清空，
  *   副本按普通手工单周课保留（向后兼容，不会再被同步丢掉）；
+ * - 分享码里的课程 id 一律重新生成 UUID（不信任外部 id）；move 作用域按导入学期补齐；
  * - 导入整体替换课程与当前学期的覆盖记录（由 UI 在调用前确认覆盖）。
  */
 internal fun applyScheduleShareBundle(
     current: AppDataSnapshot,
     bundle: ScheduleShareBundle
 ): AppDataSnapshot {
-    val effectiveStartDate = bundle.semesterStartDate.ifBlank { current.settings.semesterStartDate }
-    val importedMoves = bundle.courseWeekMoves
+    // 校验失败的脏 bundle 不写入任何数据（生产入口 parseScheduleShareCode 已先行返回带原因的 Result.failure）。
+    val normalized = normalizeScheduleShareBundle(bundle).getOrElse { return current }
+    val effectiveStartDate = normalized.semesterStartDate.ifBlank { current.settings.semesterStartDate }
+    // 分享码里的学期作用域字段不可信（规范化已清空）；导入后用「接收方当前学年学期代码 + 本次导入的开学日」
+    // 重建作用域，这样之后同步修正开学日仍按代码归属同一学期，不会把调课误归到其他学期（IR-09）。
+    val currentScope = current.settings.termScope()
+    val importedMoves = normalized.courseWeekMoves
         .distinctBy { it.id }
         .map { move ->
-            if (move.hasTermScope()) move
-            else move.copy(scopeSemesterStartDate = effectiveStartDate.trim())
+            move.copy(
+                scopeYearCode = currentScope.yearCode,
+                scopeSemesterCode = currentScope.semesterCode,
+                scopeSemesterStartDate = effectiveStartDate.trim()
+            )
         }
     val validMoveIds = importedMoves.map { it.id }.toSet()
     val importedCourses = assignStableCourseColors(
-        bundle.courses.map { course ->
+        normalized.courses.map { course ->
             val validMoveId = course.rescheduleMoveId.takeIf { it.isNotBlank() && it in validMoveIds }.orEmpty()
             course.copy(id = UUID.randomUUID().toString(), rescheduleMoveId = validMoveId)
         }
@@ -119,10 +130,10 @@ internal fun applyScheduleShareBundle(
     return current.copy(
         courses = importedCourses,
         settings = current.settings.copy(
-            campus = bundle.campus,
+            campus = normalized.campus,
             semesterStartDate = effectiveStartDate,
-            totalWeeks = bundle.totalWeeks.coerceIn(1, 30),
-            academicYearLabel = bundle.academicYearLabel.ifBlank { current.settings.academicYearLabel },
+            totalWeeks = normalized.totalWeeks.coerceIn(IMPORT_MIN_TOTAL_WEEKS, IMPORT_MAX_TOTAL_WEEKS),
+            academicYearLabel = normalized.academicYearLabel.ifBlank { current.settings.academicYearLabel },
             courseWeekMoves = importedMoves
         ),
         // 导入的是别人的课表，不是本机同步历史；清空旧的“调课动态”，避免把两段无关课表的差异混进历史

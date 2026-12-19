@@ -52,6 +52,10 @@ internal class HaiyuSyncController(
 ) {
     // Root-owned sync lease: survives tab switches, is single-flight and generation-safe.
     fun beginHostSync(): Int? {
+        // 批量学业数据操作（加载示例/清空/导入分享码）在 IO 线程执行期间，禁止任何同步开始：
+        // 否则导入提交后，在途同步的旧结果可能反手覆盖刚导入的数据（IR-01）。
+        // 这些操作开始前已 cancelHostSync()，结束时（finally 释放标记）才允许新的同步。
+        if (HaiyuAppActions.bulkAcademicOpInFlight.get()) return null
         if (isSyncingProvider()) return null
         onSyncingChange(true)
         return syncRequestGate.next()

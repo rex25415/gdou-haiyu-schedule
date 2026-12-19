@@ -40,6 +40,8 @@ import io.github.rex25415.haiyu.schedule.BuildConfig
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.AutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
+import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
+import io.github.rex25415.haiyu.schedule.data.ExportRetention
 import io.github.rex25415.haiyu.schedule.data.decryptBackup
 import io.github.rex25415.haiyu.schedule.data.isEncryptedBackup
 import io.github.rex25415.haiyu.schedule.model.backupContentSummary
@@ -62,6 +64,7 @@ import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
 import io.github.rex25415.haiyu.schedule.update.UpdateCheckResult
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,6 +74,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun HaiyuApp(
@@ -197,7 +201,13 @@ fun HaiyuApp(
     // 本地落盘失败时不再完全静默：存储空间不足等情况下及时告知用户“刚才的修改可能未保存”。
     LaunchedEffect(repo) {
         repo.persistError.collect { message ->
-            if (!message.isNullOrBlank()) showToast(message)
+            if (!message.isNullOrBlank()) {
+                showToast(message)
+                // 有界退避重试耗尽后仍保留着待写快照：给用户几秒清理存储空间的时间，再自动补写一次。
+                //（PersistQueue 同一错误文案不会重复回调，因此不会形成无限重试循环；成功后会清空 persistError。）
+                delay(5_000L)
+                repo.retryPersistNow()
+            }
         }
     }
 
@@ -243,6 +253,11 @@ fun HaiyuApp(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             AppUpdateManager.cleanupCachedApks(context, BuildConfig.VERSION_NAME)
+            // 保守清理 cache/exports 里本应用生成的旧导出（保留最近 12 份 / 24 小时内），
+            // 避免明文全量备份等敏感导出长期滞留。
+            ExportRetention.cleanupDirectory(File(context.cacheDir, "exports"))
+            // 预热教务公告缓存，后续面板首次打开时 loadCachedFeed 直接命中内存，不再主线程读盘解码。
+            CampusOfficialService.prewarmCache(context)
             // 强停/OEM 清理会清掉已排闹钟；每次冷启动幂等补排，避免提醒就这样永久失效
             ClassReminderScheduler.rescheduleNextReminder(context)
         }
@@ -310,15 +325,26 @@ fun HaiyuApp(
     )
 
     fun importShareCode(raw: String, jumpToSchedule: Boolean = false) {
-        val result = repo.importScheduleShareCode(raw)
-        result.onSuccess { count ->
-            // 新导入的课表不应被后台仍在跑的同步结果覆盖。
-            cancelHostSync()
-            syncWidgetsAndReminders()
-            if (jumpToSchedule) currentTab = 0
-            showToast("导入成功：已导入 $count 条课程并同步校历")
-        }.onFailure { err ->
-            showToast(err.message ?: "分享码导入失败")
+        // 解析分享码 + 写安全快照 + 全量自动快照扫描原先都在点击回调（主线程）里做；
+        // 这里把重活放到 IO。关键并发约束（IR-01）：
+        // 1) 进入 IO 之前就取消在途同步，并一直持有 bulkAcademicOpInFlight 直到收尾；
+        // 2) beginHostSync() 在该标记持有期间拒绝启动任何新同步；
+        // 这样导入提交后不会有旧的同步结果反手覆盖刚导入的课表（包括 scope 被取消、主线程收尾未执行的情况）。
+        if (!HaiyuAppActions.bulkAcademicOpInFlight.compareAndSet(false, true)) return
+        cancelHostSync()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val result = withContext(Dispatchers.IO) { repo.importScheduleShareCode(raw) }
+                result.onSuccess { count ->
+                    syncWidgetsAndReminders()
+                    if (jumpToSchedule) currentTab = 0
+                    showToast("导入成功：已导入 $count 条课程并同步校历")
+                }.onFailure { err ->
+                    showToast(err.message ?: "分享码导入失败")
+                }
+            } finally {
+                HaiyuAppActions.bulkAcademicOpInFlight.set(false)
+            }
         }
     }
 

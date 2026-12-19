@@ -7,16 +7,79 @@ import android.content.Intent
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.widget.CountdownWidgetProvider
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDateTime
 
+/**
+ * 课程 / 考试 / DDL 提醒与小组件刷新广播接收器。
+ *
+ * 系统在进程被杀后会于 `onReceive` 主线程直接拉起本接收器；原实现会在主线程同步做
+ * `AppRepository` 冷初始化（读盘 + 解码自动快照）、重排 4 组闹钟、刷新 4 个小组件。
+ * 现在统一 `goAsync()` 后把动作交给 IO 协程执行，主线程只读出 action 与展示载荷，
+ * 并在 `finally` 中保证 `PendingResult.finish()`，异常也不会让接收器崩溃。
+ * 多个广播按到达顺序用 [workMutex] 串行处理，避免并发排闹钟互相覆盖。
+ */
 class ClassReminderReceiver : BroadcastReceiver() {
+
+    /** 广播携带的展示载荷：在主线程 onReceive 里一次性读出，IO 协程里不再触碰 Intent。 */
+    private data class ReminderPayload(
+        val courseName: String = "课程提醒",
+        val location: String = "",
+        val timeText: String = "",
+        val teacher: String = "",
+        val staggered: Boolean = false,
+        val ddlTitle: String = "待办作业",
+        val ddlCourse: String = "",
+        val ddlDueDate: String = "",
+        val examCourse: String = "考试提醒",
+        val examTime: String = "",
+        val examLocSeat: String = ""
+    )
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        val appContext = context.applicationContext
+        val payload = extractPayload(intent)
+        // goAsync 必须在 onReceive 返回前调用；之后主线程立刻归还给系统。
+        val pendingResult = goAsync()
+        receiverScope.launch {
+            try {
+                workMutex.withLock { handleAction(appContext, action, payload) }
+            } catch (_: Throwable) {
+                // 广播接收器不能因为单个动作失败而崩溃；无论成功/异常都在 finally 里 finish。
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun extractPayload(intent: Intent?): ReminderPayload {
+        if (intent == null) return ReminderPayload()
+        return ReminderPayload(
+            courseName = intent.getStringExtra(ClassReminderScheduler.EXTRA_COURSE_NAME) ?: "课程提醒",
+            location = intent.getStringExtra(ClassReminderScheduler.EXTRA_LOCATION) ?: "",
+            timeText = intent.getStringExtra(ClassReminderScheduler.EXTRA_TIME_TEXT) ?: "",
+            teacher = intent.getStringExtra(ClassReminderScheduler.EXTRA_TEACHER) ?: "",
+            staggered = intent.getBooleanExtra(ClassReminderScheduler.EXTRA_STAGGERED, false),
+            ddlTitle = intent.getStringExtra(ClassReminderScheduler.EXTRA_DDL_TITLE) ?: "待办作业",
+            ddlCourse = intent.getStringExtra(ClassReminderScheduler.EXTRA_DDL_COURSE) ?: "",
+            ddlDueDate = intent.getStringExtra(ClassReminderScheduler.EXTRA_DDL_DUE_DATE) ?: "",
+            examCourse = intent.getStringExtra(ClassReminderScheduler.EXTRA_EXAM_COURSE) ?: "考试提醒",
+            examTime = intent.getStringExtra(ClassReminderScheduler.EXTRA_EXAM_TIME) ?: "",
+            examLocSeat = intent.getStringExtra(ClassReminderScheduler.EXTRA_EXAM_LOC_SEAT) ?: ""
+        )
+    }
 
     private fun refreshAllDesktopWidgets(context: Context) {
         WidgetScheduleHelper.refreshAllWidgets(context)
     }
 
-    override fun onReceive(context: Context, intent: Intent?) {
-        val action = intent?.action ?: return
+    private fun handleAction(context: Context, action: String, payload: ReminderPayload) {
         if (
             action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
@@ -53,52 +116,46 @@ class ClassReminderReceiver : BroadcastReceiver() {
             return
         }
         if (action == ClassReminderScheduler.ACTION_CLASS_REMINDER) {
-            val name = intent.getStringExtra(ClassReminderScheduler.EXTRA_COURSE_NAME) ?: "课程提醒"
-            val location = intent.getStringExtra(ClassReminderScheduler.EXTRA_LOCATION) ?: ""
-            val timeText = intent.getStringExtra(ClassReminderScheduler.EXTRA_TIME_TEXT) ?: ""
-            val teacher = intent.getStringExtra(ClassReminderScheduler.EXTRA_TEACHER) ?: ""
-            val staggered = intent.getBooleanExtra(ClassReminderScheduler.EXTRA_STAGGERED, false)
-
             ClassReminderScheduler.showClassNotification(
                 context = context,
-                courseName = name,
-                location = location,
-                timeText = timeText,
-                teacher = teacher,
-                isStaggered = staggered
+                courseName = payload.courseName,
+                location = payload.location,
+                timeText = payload.timeText,
+                teacher = payload.teacher,
+                isStaggered = payload.staggered
             )
             ClassReminderScheduler.rescheduleNextReminder(context)
             refreshAllDesktopWidgets(context)
             return
         }
         if (action == ClassReminderScheduler.ACTION_DDL_REMINDER) {
-            val title = intent.getStringExtra(ClassReminderScheduler.EXTRA_DDL_TITLE) ?: "待办作业"
-            val course = intent.getStringExtra(ClassReminderScheduler.EXTRA_DDL_COURSE) ?: ""
-            val dueDate = intent.getStringExtra(ClassReminderScheduler.EXTRA_DDL_DUE_DATE) ?: ""
-
             ClassReminderScheduler.showDdlNotification(
                 context = context,
-                title = title,
-                courseName = course,
-                dueDate = dueDate
+                title = payload.ddlTitle,
+                courseName = payload.ddlCourse,
+                dueDate = payload.ddlDueDate
             )
             ClassReminderScheduler.rescheduleNextReminder(context)
             CountdownWidgetProvider.refreshAllWidgets(context)
             return
         }
         if (action == ClassReminderScheduler.ACTION_EXAM_REMINDER) {
-            val course = intent.getStringExtra(ClassReminderScheduler.EXTRA_EXAM_COURSE) ?: "考试提醒"
-            val examTime = intent.getStringExtra(ClassReminderScheduler.EXTRA_EXAM_TIME) ?: ""
-            val locSeat = intent.getStringExtra(ClassReminderScheduler.EXTRA_EXAM_LOC_SEAT) ?: ""
-
             ClassReminderScheduler.showExamNotification(
                 context = context,
-                courseName = course,
-                examTime = examTime,
-                locSeat = locSeat
+                courseName = payload.examCourse,
+                examTime = payload.examTime,
+                locSeat = payload.examLocSeat
             )
             ClassReminderScheduler.rescheduleNextReminder(context)
             CountdownWidgetProvider.refreshAllWidgets(context)
         }
+    }
+
+    companion object {
+        /** 接收器进程级作用域：SupervisorJob 保证单次失败不会取消后续广播处理。 */
+        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /** 串行处理重排/刷新，避免短时间内多个广播并发改 AlarmManager 造成互相覆盖。 */
+        private val workMutex = Mutex()
     }
 }

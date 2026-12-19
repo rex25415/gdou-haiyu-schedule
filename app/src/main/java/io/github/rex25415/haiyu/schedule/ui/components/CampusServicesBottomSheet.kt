@@ -94,7 +94,8 @@ fun CampusServicesBottomSheet(
     val context = LocalContext.current
     val repo = remember(context) { AppRepository.getInstance(context) }
     val snapshot by repo.state.collectAsState()
-    val initialFeed = remember(context) { CampusOfficialService.loadCachedFeed(context) }
+    // 组合期只读内存预热结果，绝不同步读盘/解码；磁盘缓存由冷启动 IO 预热或 fetchOfficialFeed 的 IO 路径加载。
+    val initialFeed = remember(context) { CampusOfficialService.peekMemoryFeed() }
     var feed by remember { mutableStateOf<CampusOfficialFeed?>(initialFeed) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }

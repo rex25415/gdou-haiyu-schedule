@@ -32,9 +32,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,7 +115,13 @@ fun ScheduleToolboxBottomSheet(
     val context = LocalContext.current
     val repo = remember(context) { AppRepository.getInstance(context) }
     val currentSnapshot by repo.state.collectAsState()
-    val cachedFeed = remember(context) { CampusOfficialService.loadCachedFeed(context) }
+    // 组合期不读盘：先取内存预热结果；若冷启动预热未完成，再在 IO 线程异步补齐磁盘缓存。
+    var cachedFeed by remember(context) { mutableStateOf(CampusOfficialService.peekMemoryFeed()) }
+    LaunchedEffect(context) {
+        if (cachedFeed == null) {
+            cachedFeed = CampusOfficialService.loadCachedFeedOffMain(context)
+        }
+    }
     val unseenNoticeCount = remember(cachedFeed, currentSnapshot.settings.lastSeenNoticeKeys) {
         NoticeSeen.newNoticeCount(cachedFeed, currentSnapshot.settings.lastSeenNoticeKeys)
     }

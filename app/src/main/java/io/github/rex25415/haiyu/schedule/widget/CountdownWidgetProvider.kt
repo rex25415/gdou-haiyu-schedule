@@ -35,11 +35,17 @@ class CountdownWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) {
-            refreshAllWidgets(context)
-            ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
+        if (intent.action == ACTION_REFRESH || intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
+            // 自定义刷新与系统 APPWIDGET_UPDATE（加桌/重启/launcher 刷新）都走 goAsync + IO，
+            // 避免主线程 AppRepository 冷初始化与全部小组件渲染；其余系统动作仍交回父类。
+            val appContext = context.applicationContext
+            WidgetAsyncRunner.launch(goAsync()) {
+                refreshAllWidgets(appContext)
+                ClassReminderScheduler.scheduleMidnightWidgetRefresh(appContext)
+            }
+            return
         }
+        super.onReceive(context, intent)
     }
 
     private data class CountdownRow(

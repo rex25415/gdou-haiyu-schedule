@@ -123,9 +123,11 @@ import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ExternalAuthTrigger(
     val nonce: Int = 0,
@@ -621,6 +623,19 @@ fun SyncPortalScreen(
                         }
                     }
                     is SessionCheckResult.NeedsAuth -> {
+                        // CookieManager 读取属于系统/磁盘查询，不能放在主线程；
+                        // 仅当后续分支确实需要判断票 Cookie 时才切到 IO 读取。
+                        val hasWebVpnTicketWithoutTgc = if (
+                            autoTriggerAction &&
+                            result.channel == SyncChannel.WEBVPN
+                        ) {
+                            withContext(Dispatchers.IO) {
+                                nativeEngine.hasWebVpnTicketCookie() && !nativeEngine.hasDirectCasTgc()
+                            }
+                        } else {
+                            false
+                        }
+                        if (!verifyGate.isCurrent(verifyToken)) return@launch
                         activeChannel = result.channel
                         sessionState = PortalSessionUiState.NEEDS_AUTH
                         lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(result.isWebVpnDenied, result.resumeUrl)
@@ -632,9 +647,7 @@ fun SyncPortalScreen(
                         val shouldContinueAuthFlow = (openAuthIfNeeded && !result.isWebVpnDenied) || (
                             autoTriggerAction && (
                                 result.isMfa ||
-                                    (result.channel == SyncChannel.WEBVPN &&
-                                        nativeEngine.hasWebVpnTicketCookie() &&
-                                        !nativeEngine.hasDirectCasTgc())
+                                    (result.channel == SyncChannel.WEBVPN && hasWebVpnTicketWithoutTgc)
                                 )
                             )
                         if (shouldContinueAuthFlow) {

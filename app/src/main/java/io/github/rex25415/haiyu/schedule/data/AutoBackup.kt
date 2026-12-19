@@ -58,6 +58,30 @@ internal fun AutoBackupEnvelope.toInfo(): AutoBackupInfo = AutoBackupInfo(
     schemaVersion = schemaVersion
 )
 
+/**
+ * 一次目录扫描的结果：有效信封（按 savedAtMs 倒序）与对应的展示摘要。
+ * `saveOnScan` / `listInfo` / `deleteWithList` 复用同一次扫描结果，避免重复全量解码。
+ */
+internal data class AutoBackupScan(
+    val entries: List<Pair<File, AutoBackupEnvelope>>,
+    val infos: List<AutoBackupInfo>
+)
+
+/** `saveWithList` 的返回值：本次保存/复用的摘要 + 保存（并裁剪）后的完整最新列表。 */
+internal data class AutoBackupSaveResult(
+    val saved: AutoBackupInfo,
+    val all: List<AutoBackupInfo>
+)
+
+/** `deleteWithList` 的返回值：是否删除成功 + 删除后的完整最新列表。 */
+internal data class AutoBackupDeleteResult(
+    val deleted: Boolean,
+    val all: List<AutoBackupInfo>
+)
+
+private val ENVELOPE_ORDER = compareByDescending<Pair<File, AutoBackupEnvelope>> { it.second.savedAtMs }
+    .thenByDescending { it.second.id }
+
 /** 对 snapshot 的规范化 JSON 做 SHA-256，用于「与最新快照内容相同则去重」。 */
 internal fun autoBackupContentHash(snapshot: AppDataSnapshot, json: Json): String {
     val raw = json.encodeToString(AppDataSnapshot.serializer(), snapshot)
@@ -78,13 +102,24 @@ internal class AutoBackupStore(
     private val json: Json,
     private val legacySafetySnapshotFile: File? = null
 ) {
-    private fun backupFiles(): List<File> =
-        directory.listFiles()
+    /** 仅供测试/诊断：目录枚举次数；用于防止 save 退化成多遍全目录扫描。 */
+    internal var directoryScanCount: Int = 0
+        private set
+
+    /** 仅供测试/诊断：读取并尝试解码的单份信封次数。 */
+    internal var envelopeReadCount: Int = 0
+        private set
+
+    private fun backupFiles(): List<File> {
+        directoryScanCount += 1
+        return directory.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".json") }
             ?.sortedBy { it.name }
             .orEmpty()
+    }
 
     private fun readEnvelope(file: File): AutoBackupEnvelope? {
+        envelopeReadCount += 1
         return try {
             if (!file.isFile || file.length() <= 0L) return null
             val envelope = json.decodeFromString(
@@ -106,12 +141,20 @@ internal class AutoBackupStore(
         backupFiles().mapNotNull { file -> readEnvelope(file)?.let { file to it } }
 
     private fun sortedEnvelopes(): List<Pair<File, AutoBackupEnvelope>> = envelopes().sortedWith(
-        compareByDescending<Pair<File, AutoBackupEnvelope>> { it.second.savedAtMs }
-            .thenByDescending { it.second.id }
+        ENVELOPE_ORDER
     )
 
     /** 按 savedAtMs 倒序列出所有可读快照；损坏/临时/空文件自动跳过。 */
-    fun listInfo(): List<AutoBackupInfo> = sortedEnvelopes().map { it.second.toInfo() }
+    fun listInfo(): List<AutoBackupInfo> = scan().infos
+
+    /**
+     * 只扫描一次目录，返回按 savedAtMs 倒序的有效信封及对应展示摘要。
+     * 调用方在同一把锁内可把该结果同时用于去重/裁剪（`saveOnScan`）与列表刷新，避免重复解码整份快照。
+     */
+    fun scan(): AutoBackupScan {
+        val sorted = sortedEnvelopes()
+        return AutoBackupScan(entries = sorted, infos = sorted.map { it.second.toInfo() })
+    }
 
     /**
      * 保存一份自动快照。
@@ -123,15 +166,55 @@ internal class AutoBackupStore(
         reason: String,
         nowMs: Long = System.currentTimeMillis(),
         dedupeSameContent: Boolean = true
-    ): AutoBackupInfo? {
+    ): AutoBackupInfo? = saveWithList(snapshot, reason, nowMs, dedupeSameContent)?.saved
+
+    /**
+     * 保存并返回保存后的完整列表：一次目录扫描即可完成「找最新去重 → 写入 → 裁剪 → 生成列表」，
+     * 调用方无需再调用 `listInfo()` 触发第二轮全量解码。去重命中时不会新建文件。
+     */
+    fun saveWithList(
+        snapshot: AppDataSnapshot,
+        reason: String,
+        nowMs: Long = System.currentTimeMillis(),
+        dedupeSameContent: Boolean = true
+    ): AutoBackupSaveResult? {
+        // 空/非法输入在扫描目录之前就拒绝（与旧版 save 的检查顺序一致，避免空快照也触发全目录解码）。
+        if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
+        return saveOnScan(
+            scan = scan(),
+            snapshot = snapshot,
+            reason = reason,
+            nowMs = nowMs,
+            dedupeSameContent = dedupeSameContent
+        )
+    }
+
+    /**
+     * 基于已有 [scan] 保存：去重、写入、按 [AUTO_BACKUP_MAX_COUNT] 裁剪与生成最新列表全部复用该次扫描，
+     * 不会再次枚举/解码目录。调用方须保证 [scan] 与本次写入在同一把锁内（本类不自行加锁）。
+     *
+     * @param contentHash 调用方已算好的 snapshot 内容哈希（如每日备份路径），为空时现算。
+     */
+    fun saveOnScan(
+        scan: AutoBackupScan,
+        snapshot: AppDataSnapshot,
+        reason: String,
+        nowMs: Long = System.currentTimeMillis(),
+        dedupeSameContent: Boolean = true,
+        contentHash: String? = null
+    ): AutoBackupSaveResult? {
         if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
         var tmp: File? = null
         return try {
-            val hash = autoBackupContentHash(snapshot, json)
+            val hash = contentHash ?: autoBackupContentHash(snapshot, json)
             if (dedupeSameContent) {
-                val latest = envelopes().maxByOrNull { it.second.savedAtMs }
+                // scan.entries 已按 savedAtMs 倒序（同时间按 id 倒序），首项即最新一份。
+                val latest = scan.entries.firstOrNull()
                 if (latest != null && latest.second.contentHash == hash) {
-                    return latest.second.toInfo()
+                    return AutoBackupSaveResult(
+                        saved = latest.second.toInfo(),
+                        all = scan.infos
+                    )
                 }
             }
             directory.mkdirs()
@@ -154,8 +237,15 @@ internal class AutoBackupStore(
                 tmpFile.delete()
             }
             tmp = null
-            prune(AUTO_BACKUP_MAX_COUNT)
-            envelope.toInfo()
+            // 复用本次扫描结果完成裁剪与列表生成：无需 prune()/listInfo() 再各做一轮全量解码。
+            val combined = (scan.entries + (target to envelope)).sortedWith(ENVELOPE_ORDER)
+            val kept = combined.take(AUTO_BACKUP_MAX_COUNT)
+            val keptInfos = kept.map { it.second.toInfo() }
+            combined.drop(AUTO_BACKUP_MAX_COUNT).forEach { (file, _) -> file.delete() }
+            AutoBackupSaveResult(
+                saved = envelope.toInfo(),
+                all = keptInfos
+            )
         } catch (_: Throwable) {
             runCatching { tmp?.delete() }
             null
@@ -176,9 +266,20 @@ internal class AutoBackupStore(
     fun loadEnvelope(id: String): AutoBackupEnvelope? =
         envelopes().firstOrNull { it.second.id == id }?.second
 
-    fun delete(id: String): Boolean {
-        val hit = envelopes().firstOrNull { it.second.id == id } ?: return false
-        return hit.first.delete()
+    fun delete(id: String): Boolean = deleteWithList(id).deleted
+
+    /** 一次扫描完成删除并返回剩余列表，避免 delete + listInfo 两遍全量解码。 */
+    fun deleteWithList(id: String): AutoBackupDeleteResult {
+        val sorted = sortedEnvelopes()
+        val allInfos = sorted.map { it.second.toInfo() }
+        val hit = sorted.firstOrNull { it.second.id == id }
+            ?: return AutoBackupDeleteResult(deleted = false, all = allInfos)
+        val deleted = hit.first.delete()
+        if (!deleted) return AutoBackupDeleteResult(deleted = false, all = allInfos)
+        return AutoBackupDeleteResult(
+            deleted = true,
+            all = sorted.filterNot { it.first == hit.first }.map { it.second.toInfo() }
+        )
     }
 
     /** 只保留最新 [maxCount] 份有效快照，返回删除份数；损坏文件不参与淘汰也不被当作有效份数。 */
