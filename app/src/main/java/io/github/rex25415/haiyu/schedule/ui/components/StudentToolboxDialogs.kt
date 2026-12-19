@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -54,12 +55,15 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +82,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -94,6 +99,9 @@ import io.github.rex25415.haiyu.schedule.model.normalizeTaskPriority
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
@@ -592,11 +600,47 @@ fun QuickAddTaskDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        // v6 Coastal Editorial 纸面表单：最亮暖纸底 + 0dp tonal + 18dp 圆角，不再用 M3 默认的灰色容器。
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
         title = {
-            Text(
-                text = dialogTitleOverride ?: if (existingTask == null) "记一条作业 / 实验 DDL" else "编辑作业 / 实验 DDL",
-                style = MaterialTheme.typography.titleLarge
-            )
+            // 刊头：潮汐线 + 字距拉开的 wordmark 眉题，下接 serif 标题（默认单行；大字号/长标题最多三行不硬裁）。
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HaiyuTideMark(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(9.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        alpha = 0.9f,
+                        strokeWidth = 1.1.dp
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "海屿空间 · 学业手账",
+                        style = HaiyuEditorial.Wordmark,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = dialogTitleOverride ?: if (existingTask == null) "记一条作业 / 实验 DDL" else "编辑作业 / 实验 DDL",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         },
         text = {
             Column(
@@ -605,7 +649,7 @@ fun QuickAddTaskDialog(
                     .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 任务内容（必填）：短标签 + 短 placeholder + supporting text，避免长文案撑高输入框。
+                // 任务内容（必填）：纸面输入框 + 更重的字段标签与 16sp SemiBold 输入文字；短 placeholder + supporting text 控高。
                 OutlinedTextField(
                     value = title,
                     onValueChange = {
@@ -617,6 +661,9 @@ fun QuickAddTaskDialog(
                     singleLine = true,
                     isError = titleError != null,
                     supportingText = { Text(titleSupportingText) },
+                    textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                    colors = quickTaskFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .bringIntoViewRequester(titleBringIntoView)
@@ -624,65 +671,79 @@ fun QuickAddTaskDialog(
                 )
 
                 // 截止日期快捷：今天 / 明天（默认高亮）/ 3天后 / 下周 / 其他日期…（日期选择器）/ 不设日期。
-                TaskSectionLabel("截止日期")
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    quickDateChoices.forEach { (label, dateStr) ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TaskSectionLabel("截止日期")
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        quickDateChoices.forEach { (label, dateStr) ->
+                            TaskOptionChip(
+                                label = label,
+                                selected = dueDate.trim() == dateStr,
+                                onClick = { dueDate = dateStr }
+                            )
+                        }
                         TaskOptionChip(
-                            label = label,
-                            selected = dueDate.trim() == dateStr,
-                            onClick = { dueDate = dateStr }
+                            label = if (isCustomDate && parsedDueDate != null) {
+                                "${parsedDueDate.monthValue}月${parsedDueDate.dayOfMonth}日"
+                            } else {
+                                "其他日期…"
+                            },
+                            selected = isCustomDate,
+                            onClick = { showDatePicker = true }
+                        )
+                        TaskOptionChip(
+                            label = "不设日期",
+                            selected = dueDate.trim().isEmpty(),
+                            onClick = { dueDate = "" }
                         )
                     }
-                    TaskOptionChip(
-                        label = if (isCustomDate && parsedDueDate != null) {
-                            "${parsedDueDate.monthValue}月${parsedDueDate.dayOfMonth}日"
-                        } else {
-                            "其他日期…"
-                        },
-                        selected = isCustomDate,
-                        onClick = { showDatePicker = true }
-                    )
-                    TaskOptionChip(
-                        label = "不设日期",
-                        selected = dueDate.trim().isEmpty(),
-                        onClick = { dueDate = "" }
-                    )
                 }
 
                 // 截止时间快捷：可选、紧凑一行；精确时间输入收在「更多选项」。
-                TaskSectionLabel("截止时间（可选）")
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    QUICK_TASK_TIME_CHOICES.forEach { (label, value) ->
-                        TaskOptionChip(
-                            label = label,
-                            selected = dueTime.trim() == value,
-                            onClick = { dueTime = value }
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TaskSectionLabel("截止时间（可选）")
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        QUICK_TASK_TIME_CHOICES.forEach { (label, value) ->
+                            TaskOptionChip(
+                                label = label,
+                                selected = dueTime.trim() == value,
+                                onClick = { dueTime = value }
+                            )
+                        }
                     }
                 }
-                // 实时「已选 日期 / 时间」说明（压缩为一行文案，出错时红字）。
-                Text(
-                    text = liveSummary.text,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (liveSummary.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 2.dp)
-                )
 
-                // 更多选项：低频字段折叠；折叠时同行展示非默认高级值摘要，高级值仍随保存落盘。
-                QuickTaskMoreOptionsRow(
-                    expanded = advancedExpanded,
-                    summary = advancedSummary,
-                    hasError = advancedHasError,
-                    onToggle = { advancedExpanded = !advancedExpanded }
-                )
+                // 实时「已选 日期 / 时间」editorial caption：上下发丝线夹一行小字，出错时整行转 error。
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EditorialHairline()
+                    Text(
+                        text = liveSummary.text,
+                        style = HaiyuEditorial.Meta.copy(letterSpacing = 0.2.sp),
+                        color = if (liveSummary.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp)
+                    )
+                }
+
+                // 更多选项：低频字段折叠；改为发丝线行式入口（整行仍 ≥48dp，语义不变），
+                // 折叠时同行展示非默认高级值摘要，高级值仍随保存落盘。
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    EditorialHairline()
+                    QuickTaskMoreOptionsRow(
+                        expanded = advancedExpanded,
+                        summary = advancedSummary,
+                        hasError = advancedHasError,
+                        onToggle = { advancedExpanded = !advancedExpanded }
+                    )
+                }
 
                 if (advancedExpanded) {
                     QuickAddTaskAdvancedSection(
@@ -768,14 +829,22 @@ fun QuickAddTaskDialog(
                         }
                     }
                 },
+                // 主 CTA：深松绿 solid（主题 primary/onPrimary，六套调色板自适应）+ 12dp 圆角，48dp 触控不变。
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
                 modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("保存 DDL") }
+            ) { Text("保存 DDL", fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                 modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("取消") }
+            ) { Text("取消", fontWeight = FontWeight.SemiBold) }
         }
     )
 
@@ -815,40 +884,58 @@ private enum class QuickTaskScrollTarget { TITLE, DATE, TIME }
 
 private val TASK_TIME_PREVIEW_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
-/** 带红色星号的必填字段标签。 */
+/** 带红色星号的必填字段标签：沿用 M3 浮动标签字号（LocalTextStyle），仅加 SemiBold + 轻微字距提升层级。 */
 @Composable
 private fun RequiredFieldLabel(text: String) {
     Text(
-        buildAnnotatedString {
+        text = buildAnnotatedString {
             append(text)
             append(" ")
             withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("*") }
-        }
+        },
+        style = LocalTextStyle.current.copy(
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp
+        )
     )
 }
 
-/** 表单分组标题（用于 chip 组，比输入框标签更轻）。 */
+/**
+ * Coastal Editorial 纸面表单分节标题：字距拉开的 overline 眉题 + 右侧 1dp 发丝线。
+ * 既是分组标题也是分隔（用于日期 / 时间 / 优先级 / 提醒等 chip 组），比粗黑 label 更轻、更有编辑感。
+ */
 @Composable
 internal fun TaskSectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = modifier
-    )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            style = HaiyuEditorial.Overline,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        EditorialHairline(modifier = Modifier.weight(1f))
+    }
 }
 
-/** 轻量提示条：说明默认提醒 / 缺少截止时间时的兜底提醒规则。 */
+/** 轻量提示条：说明默认提醒 / 缺少截止时间时的兜底提醒规则（暖纸 + 细线，不再用糖果容器填色）。 */
 @Composable
 internal fun TaskInfoHint(text: String) {
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Top
         ) {
             Icon(
@@ -863,12 +950,46 @@ internal fun TaskInfoHint(text: String) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
 
+/**
+ * 纸面表单输入框配色（弹窗主表单与「更多选项」高级区共用）：
+ * 暖纸内底（surfaceContainerLow）+ 1dp outlineVariant 发丝线；只有聚焦 / 错误时才切到 primary / error。
+ * 全部取自 MaterialTheme.colorScheme，浅色、暗色与六套调色板自动适配。
+ */
+@Composable
+internal fun quickTaskFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    errorTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    errorContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    cursorColor = MaterialTheme.colorScheme.primary,
+    errorCursorColor = MaterialTheme.colorScheme.error,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.95f),
+    errorBorderColor = MaterialTheme.colorScheme.error,
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    errorLabelColor = MaterialTheme.colorScheme.error,
+    focusedSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    errorSupportingTextColor = MaterialTheme.colorScheme.error,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+)
+
+/**
+ * 纸标签选项（日期 / 时间 / 优先级 / 提醒 / 课程共用）：未选 = 暖纸底 + 细线 + onSurfaceVariant；
+ * 选中 = 深松绿 solid（primary/onPrimary）+ 勾号 + SemiBold；不再使用高饱和糖果填充或粗黑描边。
+ * 外层仍保证 ≥48dp 触控热区（最小宽 48dp），内部视觉标签 36dp 高、10dp 圆角不变；保留 Checkbox role / selected 语义。
+ */
 @Composable
 internal fun TaskOptionChip(
     label: String,
@@ -876,7 +997,7 @@ internal fun TaskOptionChip(
     onClick: () -> Unit,
     maxLines: Int = 2
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
     // 外层保证 ≥48dp 触控热区（最小宽度同样 48dp），内部视觉芯片保持 36dp 高、圆角统一。
     Box(
         modifier = Modifier
@@ -893,16 +1014,28 @@ internal fun TaskOptionChip(
     ) {
         Surface(
             shape = shape,
-            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+            contentColor = if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
             border = BorderStroke(
                 width = 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
+                }
             ),
             modifier = Modifier.heightIn(min = 36.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
@@ -918,7 +1051,8 @@ internal fun TaskOptionChip(
                     text = label,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    letterSpacing = 0.2.sp,
                     maxLines = maxLines,
                     softWrap = true,
                     overflow = TextOverflow.Ellipsis

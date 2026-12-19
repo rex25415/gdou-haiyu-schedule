@@ -1,6 +1,5 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,12 +21,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +48,8 @@ import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import io.github.rex25415.haiyu.schedule.model.taskPriorityLabel
 import io.github.rex25415.haiyu.schedule.model.taskReminderSummary
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -273,7 +272,9 @@ internal fun quickTaskLiveSummary(today: LocalDate, dueDate: String, dueTime: St
 }
 
 /**
- * 折叠态「更多选项」同行控件：整行可点（≥48dp），带 Button role、展开状态与点击动作说明。
+ * 折叠态「更多选项」行式入口：整行可点（≥48dp），带 Button role、展开状态与点击动作说明。
+ * v6 Coastal Editorial：不再用填充大卡 + 描边框，改为发丝线上的一行 ink 文字入口
+ * （展开箭头 + SemiBold「更多选项」+ 安静的摘要）；错误时整行转 error 色、不铺糖果底。
  * 摘要与标题在同一行内自然换行，不横向滚动、不截断高级值信息。
  */
 @Composable
@@ -283,56 +284,49 @@ internal fun QuickTaskMoreOptionsRow(
     hasError: Boolean,
     onToggle: () -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
     val titleColor = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     val summaryColor = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     val toggleLabel = if (expanded) "收起更多选项" else "展开更多选项"
-    Surface(
-        shape = shape,
-        color = if (hasError) {
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant
-        ),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(shape)
             .clickable(role = Role.Button, onClickLabel = toggleLabel, onClick = onToggle)
             .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+            .padding(horizontal = 2.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = titleColor, fontWeight = FontWeight.Bold)) {
-                        append("更多选项")
+        Icon(
+            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = null,
+            tint = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = buildAnnotatedString {
+                withStyle(
+                    SpanStyle(
+                        color = titleColor,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.3.sp
+                    )
+                ) {
+                    append("更多选项")
+                }
+                if (summary.isNotEmpty()) {
+                    append(" · ")
+                    withStyle(SpanStyle(color = summaryColor, fontWeight = FontWeight.Medium)) {
+                        append(summary.joinToString(" · "))
                     }
-                    if (summary.isNotEmpty()) {
-                        append(" · ")
-                        withStyle(SpanStyle(color = summaryColor)) {
-                            append(summary.joinToString(" · "))
-                        }
-                    }
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = titleColor,
-                modifier = Modifier.weight(1f)
-            )
-        }
+                }
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = titleColor,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
@@ -396,9 +390,9 @@ internal fun QuickAddTaskAdvancedSection(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
 
         // 所属课程（可选）：可直接输入；已同步课程候选展示完整名称，多课时可展开全部 + 关键词筛选。
         OutlinedTextField(
@@ -407,20 +401,22 @@ internal fun QuickAddTaskAdvancedSection(
             label = { Text("所属课程（可选）") },
             placeholder = { Text("如：大学物理IIx2") },
             singleLine = true,
+            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+            colors = quickTaskFieldColors(),
             modifier = Modifier
                 .fillMaxWidth()
                 .bringIntoViewRequester(courseBringIntoView)
                 .onFocusChanged { onFieldFocusChanged(QuickTaskInputField.COURSE, it.isFocused) }
         )
         if (courseChoices.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = if (coursesExpanded && courseFilter.isNotBlank()) {
                         "已同步课程：匹配 ${filteredCourseChoices.size} / ${courseChoices.size} 门"
                     } else {
                         "点选已同步课程（${courseChoices.size} 门，再点取消）"
                     },
-                    style = MaterialTheme.typography.labelMedium,
+                    style = HaiyuEditorial.Meta,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
@@ -431,6 +427,8 @@ internal fun QuickAddTaskAdvancedSection(
                         label = { Text("筛选课程") },
                         placeholder = { Text("输入关键词，如：英语") },
                         singleLine = true,
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                        colors = quickTaskFieldColors(),
                         trailingIcon = if (courseFilter.isNotEmpty()) {
                             {
                                 IconButton(onClick = { onCourseFilterChange("") }) {
@@ -497,38 +495,40 @@ internal fun QuickAddTaskAdvancedSection(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-        // 精确日期 / 时间：保留原 YYYY-MM-DD / HH:mm 输入、错误红字与 supporting text。
+        // 精确日期 / 时间：保留原 YYYY-MM-DD / HH:mm 输入、错误红字与 supporting text；同组两字段收紧间距。
         TaskSectionLabel("精确日期与时间")
-        OutlinedTextField(
-            value = dueDate,
-            onValueChange = onDueDateChange,
-            label = { Text("截止日期") },
-            placeholder = { Text("YYYY-MM-DD") },
-            singleLine = true,
-            isError = dateFormatInvalid,
-            supportingText = { Text(dateSupportingText) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .bringIntoViewRequester(dateBringIntoView)
-                .onFocusChanged { onFieldFocusChanged(QuickTaskInputField.DATE, it.isFocused) }
-        )
-        OutlinedTextField(
-            value = dueTime,
-            onValueChange = onDueTimeChange,
-            label = { Text("截止时间（可选）") },
-            placeholder = { Text("HH:mm") },
-            singleLine = true,
-            isError = dueTimeFormatInvalid,
-            supportingText = { Text(timeSupportingText) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .bringIntoViewRequester(timeBringIntoView)
-                .onFocusChanged { onFieldFocusChanged(QuickTaskInputField.TIME, it.isFocused) }
-        )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = dueDate,
+                onValueChange = onDueDateChange,
+                label = { Text("截止日期") },
+                placeholder = { Text("YYYY-MM-DD") },
+                singleLine = true,
+                isError = dateFormatInvalid,
+                supportingText = { Text(dateSupportingText) },
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                colors = quickTaskFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(dateBringIntoView)
+                    .onFocusChanged { onFieldFocusChanged(QuickTaskInputField.DATE, it.isFocused) }
+            )
+            OutlinedTextField(
+                value = dueTime,
+                onValueChange = onDueTimeChange,
+                label = { Text("截止时间（可选）") },
+                placeholder = { Text("HH:mm") },
+                singleLine = true,
+                isError = dueTimeFormatInvalid,
+                supportingText = { Text(timeSupportingText) },
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                colors = quickTaskFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(timeBringIntoView)
+                    .onFocusChanged { onFieldFocusChanged(QuickTaskInputField.TIME, it.isFocused) }
+            )
+        }
 
         TaskSectionLabel("优先级")
         FlowRow(
@@ -546,27 +546,32 @@ internal fun QuickAddTaskAdvancedSection(
         }
 
         TaskSectionLabel("提前提醒")
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp)
-        ) {
-            reminderChoices.forEach { (label, value) ->
-                TaskOptionChip(
-                    label = label,
-                    selected = reminderMinutesBefore == value,
-                    onClick = { onReminderChange(value) }
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                reminderChoices.forEach { (label, value) ->
+                    TaskOptionChip(
+                        label = label,
+                        selected = reminderMinutesBefore == value,
+                        onClick = { onReminderChange(value) }
+                    )
+                }
             }
+            reminderHint?.let { TaskInfoHint(it) }
         }
-        reminderHint?.let { TaskInfoHint(it) }
 
+        EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
         OutlinedTextField(
             value = note,
             onValueChange = onNoteChange,
             label = { Text("备注（选填）") },
             placeholder = { Text("如：学习通提交 / 交给学委") },
             maxLines = 3,
+            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+            colors = quickTaskFieldColors(),
             modifier = Modifier
                 .fillMaxWidth()
                 .bringIntoViewRequester(noteBringIntoView)
