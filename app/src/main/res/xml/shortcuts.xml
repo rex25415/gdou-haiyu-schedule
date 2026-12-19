@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 桌面长按图标：记一条 DDL -->
+    <shortcut
+        android:shortcutId="add_ddl"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_ddl"
+        android:shortcutShortLabel="@string/shortcut_ddl_short"
+        android:shortcutLongLabel="@string/shortcut_ddl_long">
+        <intent
+            android:action="io.github.rex25415.haiyu.schedule.action.APP_SHORTCUT"
+            android:targetPackage="io.github.rex25415.haiyu.schedule"
+            android:targetClass="io.github.rex25415.haiyu.schedule.MainActivity">
+            <extra
+                android:name="shortcut_destination"
+                android:value="ddl" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <!-- 桌面长按图标：查空教室 -->
+    <shortcut
+        android:shortcutId="empty_classroom"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_emptyroom"
+        android:shortcutShortLabel="@string/shortcut_emptyroom_short"
+        android:shortcutLongLabel="@string/shortcut_emptyroom_long">
+        <intent
+            android:action="io.github.rex25415.haiyu.schedule.action.APP_SHORTCUT"
+            android:targetPackage="io.github.rex25415.haiyu.schedule"
+            android:targetClass="io.github.rex25415.haiyu.schedule.MainActivity">
+            <extra
+                android:name="shortcut_destination"
+                android:value="empty_classroom" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <!-- 桌面长按图标：快速刷新课表 -->
+    <shortcut
+        android:shortcutId="refresh_schedule"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_refresh"
+        android:shortcutShortLabel="@string/shortcut_refresh_short"
+        android:shortcutLongLabel="@string/shortcut_refresh_long">
+        <intent
+            android:action="io.github.rex25415.haiyu.schedule.action.APP_SHORTCUT"
+            android:targetPackage="io.github.rex25415.haiyu.schedule"
+            android:targetClass="io.github.rex25415.haiyu.schedule.MainActivity">
+            <extra
+                android:name="shortcut_destination"
+                android:value="refresh_schedule" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

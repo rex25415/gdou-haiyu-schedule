@@ -9,4 +9,11 @@
     <string name="widget_next_class_desc">极简 4×1 单行胶囊，一眼查看下一节课时间与教室，不占桌面空间</string>
     <string name="widget_compact_name">海屿极简方卡（2×2）</string>
     <string name="widget_compact_desc">极简 2×2 方形小卡，半屏不占位，一眼看清下一节课、教室地点与时间</string>
+    <!-- 桌面长按快捷方式 -->
+    <string name="shortcut_ddl_short">记 DDL</string>
+    <string name="shortcut_ddl_long">记一条作业 / 实验 DDL</string>
+    <string name="shortcut_emptyroom_short">查空教室</string>
+    <string name="shortcut_emptyroom_long">查空教室 · 找自习室</string>
+    <string name="shortcut_refresh_short">刷新课表</string>
+    <string name="shortcut_refresh_long">快速刷新课表 · 检查调课</string>
 </resources>
