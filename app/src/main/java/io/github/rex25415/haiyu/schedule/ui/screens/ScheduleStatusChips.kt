@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,7 +17,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,12 +43,15 @@ import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 
 /**
- * 首页状态胶囊行：调课动态 / 整周实践 / 本周考试 / 时间冲突 / 最近 DDL。
+ * 课表首页「网格上方工具行」：状态入口 + 课程范围胶囊。
  *
- * 旧实现是单行 horizontalScroll + 固定 5 字截断，真实截图里「实践：创新创业基…」既残缺又
- * 会把后方入口滑出屏幕。现在改为可自动换行的 [FlowRow]，每个入口都用完整短标签：
- * 实践入口显示「整周实践 · N 项」，课程全名保留在无障碍描述与实践列表弹窗里。
- * 每个胶囊最小高度 32dp，字号/字重/内边距统一，保持薄荷青 Material3 语义色不变。
+ * 状态胶囊（v5 优先级，见 [orderedStatusChipKinds]）：时间冲突 → 本周考试 → 临期 DDL →
+ * 整周实践 → 调课动态。每个入口都用完整短标签，自动换行，不再横向滚动或截字。
+ *
+ * 行尾固定一枚 [ScheduleScopeChip]（仅周视图显示）：把原来看不出含义的眼睛图标换成带文字的
+ * `仅本周 ▾ / 含其他周 ▾`（默认仅本周）。它不新增一整行：无状态时它就是这一行唯一的胶囊，
+ * 有状态时与状态胶囊同一行；日视图只画所选单日，范围胶囊隐藏（设置值保持不变）。
+ * 所有胶囊视觉 32dp 高，可点触控由 clickable 的外扩命中区保证（实测 ≥ 42–48dp），不额外撑高首屏。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -54,99 +62,196 @@ internal fun ScheduleStatusChipRow(
     conflictClusterCount: Int,
     urgentTasks: List<Pair<TodoTaskItem, Long>>,
     isDark: Boolean,
+    showScopeChip: Boolean,
+    showNonCurrentWeekCourses: Boolean,
+    onToggleShowNonCurrentWeek: () -> Unit,
     onOpenSyncChanges: () -> Unit,
     onOpenPracticeCourses: () -> Unit,
     onOpenExams: () -> Unit,
     onOpenConflicts: () -> Unit,
     onJumpToTasks: () -> Unit
 ) {
-    FlowRow(
+    val orderedKinds = orderedStatusChipKinds(
+        hasConflictClusters = conflictClusterCount > 0,
+        hasWeekExams = selectedWeekExamCount > 0,
+        hasUrgentDeadline = urgentTasks.isNotEmpty(),
+        hasPracticeCourses = practiceCourses.isNotEmpty(),
+        hasSyncChanges = latestSyncChangeCount > 0
+    )
+    if (orderedKinds.isEmpty() && !showScopeChip) return
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 12.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        // 「调课动态」入口：最近一次同步发现的变化数量一眼可见，点开看明细
-        if (latestSyncChangeCount > 0) {
-            ScheduleStatusChip(
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.9f),
-                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                icon = Icons.Rounded.Campaign,
-                iconTint = MaterialTheme.colorScheme.tertiary,
-                text = "调课动态 · $latestSyncChangeCount",
-                contentDescription = "调课动态 · $latestSyncChangeCount 项变更，点击查看",
-                onClick = onOpenSyncChanges
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            orderedKinds.forEach { kind ->
+                when (kind) {
+                    ScheduleStatusChipKind.CONFLICT -> ScheduleStatusChip(
+                        containerColor = if (isDark) Color(0xFF4A2516) else Color(0xFFFFEFE2),
+                        contentColor = if (isDark) Color(0xFFFFD8C2) else Color(0xFF8C3200),
+                        icon = Icons.Rounded.WarningAmber,
+                        iconTint = if (isDark) Color(0xFFFFB085) else Color(0xFFC84B00),
+                        text = conflictChipLabel(conflictClusterCount),
+                        contentDescription = "本周 ${conflictChipLabel(conflictClusterCount)}，点击查看",
+                        onClick = onOpenConflicts
+                    )
+                    ScheduleStatusChipKind.EXAMS -> ScheduleStatusChip(
+                        containerColor = if (isDark) Color(0xFF472C10) else Color(0xFFFFF0DB),
+                        contentColor = if (isDark) Color(0xFFFFE1B3) else Color(0xFF92400E),
+                        icon = Icons.AutoMirrored.Rounded.EventNote,
+                        iconTint = if (isDark) Color(0xFFFFCA80) else Color(0xFFB45309),
+                        text = "本周 $selectedWeekExamCount 场考试",
+                        contentDescription = "本周 $selectedWeekExamCount 场考试，点击查看",
+                        onClick = onOpenExams
+                    )
+                    ScheduleStatusChipKind.URGENT_DEADLINE -> {
+                        val (topTask, daysLeft) = urgentTasks.first()
+                        val isCritical = daysLeft <= 1L
+                        ScheduleStatusChip(
+                            containerColor = when {
+                                isCritical && isDark -> Color(0xFF4E1B1A)
+                                isCritical -> Color(0xFFFFE7E5)
+                                else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
+                            },
+                            contentColor = when {
+                                isCritical && isDark -> Color(0xFFFFDAD6)
+                                isCritical -> Color(0xFF93000A)
+                                else -> MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            icon = Icons.AutoMirrored.Rounded.Assignment,
+                            iconTint = when {
+                                isCritical && isDark -> Color(0xFFFFB4AB)
+                                isCritical -> Color(0xFFBA1A1A)
+                                else -> MaterialTheme.colorScheme.primary
+                            },
+                            text = ddlChipLabel(
+                                title = topTask.title,
+                                daysLeft = daysLeft,
+                                extraCount = urgentTasks.size - 1
+                            ),
+                            contentDescription = ddlChipContentDescription(
+                                title = topTask.title,
+                                daysLeft = daysLeft,
+                                totalUrgentCount = urgentTasks.size
+                            ),
+                            onClick = onJumpToTasks
+                        )
+                    }
+                    ScheduleStatusChipKind.PRACTICE_WEEK -> ScheduleStatusChip(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        icon = Icons.Rounded.School,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        text = practiceChipLabel(practiceCourses.size),
+                        contentDescription = practiceChipContentDescription(practiceCourses.map { it.name }),
+                        onClick = onOpenPracticeCourses
+                    )
+                    ScheduleStatusChipKind.SYNC_CHANGES -> ScheduleStatusChip(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.9f),
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        icon = Icons.Rounded.Campaign,
+                        iconTint = MaterialTheme.colorScheme.tertiary,
+                        text = "调课动态 · $latestSyncChangeCount",
+                        contentDescription = "调课动态 · $latestSyncChangeCount 项变更，点击查看",
+                        onClick = onOpenSyncChanges
+                    )
+                }
+            }
+        }
+        if (showScopeChip) {
+            Spacer(modifier = Modifier.width(6.dp))
+            ScheduleScopeChip(
+                showNonCurrentWeekCourses = showNonCurrentWeekCourses,
+                onToggle = onToggleShowNonCurrentWeek
             )
         }
+    }
+}
 
-        if (practiceCourses.isNotEmpty()) {
-            ScheduleStatusChip(
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                icon = Icons.Rounded.School,
-                iconTint = MaterialTheme.colorScheme.primary,
-                text = practiceChipLabel(practiceCourses.size),
-                contentDescription = practiceChipContentDescription(practiceCourses.map { it.name }),
-                onClick = onOpenPracticeCourses
+/**
+ * 课程范围胶囊：默认「仅本周」，点按切换为「含其他周」。
+ *
+ * 它替代了原来无文字的眼睛图标，让「首页默认只看本周 / 还能看其他周预览」一眼可知：
+ * - 视觉 32dp 高（与状态胶囊同高），带图标 + 短标签 + chevron，浅色底/主色容器区分两种状态；
+ * - 读屏：contentDescription「课程范围：…」+ stateDescription「仅显示本周课程；点按显示其他周预览」等
+ *   + onClickLabel「显示其他周课程预览 / 仅显示本周课程」，Role.Button，保留原回调；
+ * - 不是开关语义（避免 TalkBack 把「仅本周=关闭」读成矛盾状态），点按即切换。
+ */
+@Composable
+internal fun ScheduleScopeChip(
+    showNonCurrentWeekCourses: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val container = if (showNonCurrentWeekCourses) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val content = if (showNonCurrentWeekCourses) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val iconTint = if (showNonCurrentWeekCourses) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val border = if (showNonCurrentWeekCourses) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    }
+    Surface(
+        color = container,
+        shape = RoundedCornerShape(999.dp),
+        border = border,
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = scopeChipOnClickLabel(showNonCurrentWeekCourses),
+                onClick = onToggle
             )
-        }
-
-        if (selectedWeekExamCount > 0) {
-            ScheduleStatusChip(
-                containerColor = if (isDark) Color(0xFF472C10) else Color(0xFFFFF0DB),
-                contentColor = if (isDark) Color(0xFFFFE1B3) else Color(0xFF92400E),
-                icon = Icons.AutoMirrored.Rounded.EventNote,
-                iconTint = if (isDark) Color(0xFFFFCA80) else Color(0xFFB45309),
-                text = "本周 $selectedWeekExamCount 场考试",
-                contentDescription = "本周 $selectedWeekExamCount 场考试，点击查看",
-                onClick = onOpenExams
+            .semantics(mergeDescendants = true) {
+                contentDescription = scopeChipContentDescription(showNonCurrentWeekCourses)
+                stateDescription = scopeChipStateDescription(showNonCurrentWeekCourses)
+            }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+        ) {
+            Icon(
+                imageVector = if (showNonCurrentWeekCourses) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(14.dp)
             )
-        }
-
-        if (conflictClusterCount > 0) {
-            ScheduleStatusChip(
-                containerColor = if (isDark) Color(0xFF4A2516) else Color(0xFFFFEFE2),
-                contentColor = if (isDark) Color(0xFFFFD8C2) else Color(0xFF8C3200),
-                icon = Icons.Rounded.WarningAmber,
-                iconTint = if (isDark) Color(0xFFFFB085) else Color(0xFFC84B00),
-                text = conflictChipLabel(conflictClusterCount),
-                contentDescription = "本周 ${conflictChipLabel(conflictClusterCount)}，点击查看",
-                onClick = onOpenConflicts
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = scopeChipLabel(showNonCurrentWeekCourses),
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = content,
+                maxLines = 1,
+                softWrap = false
             )
-        }
-
-        if (urgentTasks.isNotEmpty()) {
-            val (topTask, daysLeft) = urgentTasks.first()
-            val isCritical = daysLeft <= 1L
-            ScheduleStatusChip(
-                containerColor = when {
-                    isCritical && isDark -> Color(0xFF4E1B1A)
-                    isCritical -> Color(0xFFFFE7E5)
-                    else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
-                },
-                contentColor = when {
-                    isCritical && isDark -> Color(0xFFFFDAD6)
-                    isCritical -> Color(0xFF93000A)
-                    else -> MaterialTheme.colorScheme.onSecondaryContainer
-                },
-                icon = Icons.AutoMirrored.Rounded.Assignment,
-                iconTint = when {
-                    isCritical && isDark -> Color(0xFFFFB4AB)
-                    isCritical -> Color(0xFFBA1A1A)
-                    else -> MaterialTheme.colorScheme.primary
-                },
-                text = ddlChipLabel(
-                    title = topTask.title,
-                    daysLeft = daysLeft,
-                    extraCount = urgentTasks.size - 1
-                ),
-                contentDescription = ddlChipContentDescription(
-                    title = topTask.title,
-                    daysLeft = daysLeft,
-                    totalUrgentCount = urgentTasks.size
-                ),
-                onClick = onJumpToTasks
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = content.copy(alpha = 0.78f),
+                modifier = Modifier.size(14.dp)
             )
         }
     }

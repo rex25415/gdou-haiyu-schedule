@@ -245,17 +245,22 @@ class RepositoryStorageTest {
 
         val loaded = RepositoryStorage(dir, log = RecordingLog()).loadInitialSnapshot()
 
-        assertEquals(3, loaded.settings.settingsVersion)
+        assertEquals(SNAPSHOT_SETTINGS_VERSION, loaded.settings.settingsVersion)
+        // v3→v4 Quiet Week：旧数据默认只看本周、旧引导条退场；v1 的 showWeekend 迁移仍生效。
+        assertFalse(loaded.settings.showNonCurrentWeekCourses)
+        assertTrue(loaded.settings.dismissedScheduleTips)
         assertEquals(1, loaded.schemaVersion)
         assertTrue(loaded.settings.showWeekend)
         assertEquals(legacy.courses, loaded.courses)
-        // 迁移结果已写回主文件：下一次加载直接得到 schema=1/settings=3 的同一份数据
+        // 迁移结果已写回主文件：下一次加载直接得到 schema=1/settings=4 的同一份数据
         val persisted = RepositoryJson.storage.decodeFromString(
             AppDataSnapshot.serializer(),
             mainFile.readText(Charsets.UTF_8)
         )
         assertEquals(1, persisted.schemaVersion)
-        assertEquals(3, persisted.settings.settingsVersion)
+        assertEquals(SNAPSHOT_SETTINGS_VERSION, persisted.settings.settingsVersion)
+        assertFalse(persisted.settings.showNonCurrentWeekCourses)
+        assertTrue(persisted.settings.dismissedScheduleTips)
         assertTrue(persisted.settings.showWeekend)
         assertEquals(loaded, RepositoryStorage(dir, log = RecordingLog()).loadInitialSnapshot())
     }

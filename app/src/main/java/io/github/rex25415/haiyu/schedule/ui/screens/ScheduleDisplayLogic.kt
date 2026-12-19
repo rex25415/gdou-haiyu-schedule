@@ -350,3 +350,138 @@ internal fun buildScheduleHeroState(
         accessibilityLabel = idleText
     )
 }
+
+// ---------------------------------------------------------------------------
+// v5 Quiet Week：范围胶囊 / Hero 分级 / 大字号适配 / 状态胶囊优先级
+// ---------------------------------------------------------------------------
+
+/** 大字号阈值：达到后首页首次进入默认日视图，Hero 与周选择弹窗切到自适应结构。 */
+internal const val LARGE_FONT_SCALE_THRESHOLD = 1.25f
+
+/** 大字周视图里网格内容允许的最大字号缩放：7 等分列宽不再被 1.3×/2.0× 撑爆，同时保持可读（1.15×）。 */
+internal const val WEEK_GRID_MAX_FONT_SCALE = 1.15f
+
+internal fun isLargeFontScale(fontScale: Float): Boolean = fontScale >= LARGE_FONT_SCALE_THRESHOLD
+
+/**
+ * 首页首次进入时是否默认日视图：仅由启动时的 fontScale 决定。
+ * 调用方用 rememberSaveable 保存用户的手动切换，之后不再由字号变化重置。
+ */
+internal fun defaultDayViewForFontScale(fontScale: Float): Boolean = isLargeFontScale(fontScale)
+
+/** 周网格局部 Density 使用的 fontScale：1.0× 不变；大字时封顶 1.15×（dp 尺寸不缩放）。 */
+internal fun weekGridContentFontScale(fontScale: Float): Float =
+    fontScale.coerceIn(1f, WEEK_GRID_MAX_FONT_SCALE)
+
+/** 范围胶囊的可见短标签：默认「仅本周」，点按后变「含其他周」。 */
+internal fun scopeChipLabel(showNonCurrentWeekCourses: Boolean): String =
+    if (showNonCurrentWeekCourses) "含其他周" else "仅本周"
+
+internal fun scopeChipContentDescription(showNonCurrentWeekCourses: Boolean): String =
+    if (showNonCurrentWeekCourses) "课程范围：含其他周课程预览"
+    else "课程范围：仅显示本周课程"
+
+internal fun scopeChipStateDescription(showNonCurrentWeekCourses: Boolean): String =
+    if (showNonCurrentWeekCourses) "含其他周课程预览；点按仅显示本周课程"
+    else "仅显示本周课程；点按显示其他周预览"
+
+internal fun scopeChipOnClickLabel(showNonCurrentWeekCourses: Boolean): String =
+    if (showNonCurrentWeekCourses) "仅显示本周课程" else "显示其他周课程预览"
+
+/** 范围胶囊只在周视图出现：日视图只画所选单日，不适用「其他周预览」（设置值保持不变）。 */
+internal fun shouldShowScopeChip(isDayViewMode: Boolean): Boolean = !isDayViewMode
+
+/** 状态胶囊行是否出现：周视图始终出现（至少含范围胶囊）；日视图仅在确有状态入口时出现。 */
+internal fun shouldShowStatusChipRow(isDayViewMode: Boolean, hasAnyStatus: Boolean): Boolean =
+    !isDayViewMode || hasAnyStatus
+
+/**
+ * 引导条展示条件：
+ * - 已退场（旧数据迁移 / 用户手动 × / 首次交互自动退场）后不再出现；
+ * - 紧凑高度、日视图、大字号（默认推荐日视图）下不占用首屏。
+ */
+internal fun shouldShowScheduleTips(
+    dismissedScheduleTips: Boolean,
+    isCompactBannerActive: Boolean,
+    isDayViewMode: Boolean,
+    isLargeFont: Boolean
+): Boolean = !dismissedScheduleTips && !isCompactBannerActive && !isDayViewMode && !isLargeFont
+
+/**
+ * 状态胶囊的展示优先级：冲突 / 考试 / 临期 DDL 在前，整周实践、调课动态排后；入口一个不少。
+ */
+internal enum class ScheduleStatusChipKind {
+    CONFLICT,
+    EXAMS,
+    URGENT_DEADLINE,
+    PRACTICE_WEEK,
+    SYNC_CHANGES
+}
+
+internal fun orderedStatusChipKinds(
+    hasConflictClusters: Boolean,
+    hasWeekExams: Boolean,
+    hasUrgentDeadline: Boolean,
+    hasPracticeCourses: Boolean,
+    hasSyncChanges: Boolean
+): List<ScheduleStatusChipKind> = buildList {
+    if (hasConflictClusters) add(ScheduleStatusChipKind.CONFLICT)
+    if (hasWeekExams) add(ScheduleStatusChipKind.EXAMS)
+    if (hasUrgentDeadline) add(ScheduleStatusChipKind.URGENT_DEADLINE)
+    if (hasPracticeCourses) add(ScheduleStatusChipKind.PRACTICE_WEEK)
+    if (hasSyncChanges) add(ScheduleStatusChipKind.SYNC_CHANGES)
+}
+
+/**
+ * Hero 的呈现形态：
+ * - 只有 ACTIVE（今天上课中 / 今日后续还有课）使用完整渐变大卡；
+ * - TOMORROW_FIRST / IDLE 使用浅 primaryContainer 底的安静紧凑预告条；
+ * - 大字号时一律改用两行自适应结构（课名 2 行、时间/地点可换行），展开/收起只影响课名行数。
+ */
+internal enum class ScheduleHeroPresentation {
+    ACTIVE_EXPANDED_GRADIENT,
+    ACTIVE_COMPACT_GRADIENT,
+    ACTIVE_LARGE_FONT_ADAPTIVE,
+    QUIET_STRIP_EXPANDED,
+    QUIET_STRIP_COMPACT,
+    QUIET_STRIP_LARGE_FONT_ADAPTIVE,
+    QUIET_IDLE_STRIP
+}
+
+internal fun scheduleHeroPresentation(
+    kind: ScheduleHeroKind,
+    isCompactHeight: Boolean,
+    isLargeFont: Boolean
+): ScheduleHeroPresentation = when (kind) {
+    ScheduleHeroKind.ACTIVE -> when {
+        isLargeFont -> ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE
+        isCompactHeight -> ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT
+        else -> ScheduleHeroPresentation.ACTIVE_EXPANDED_GRADIENT
+    }
+    ScheduleHeroKind.TOMORROW_FIRST -> when {
+        isLargeFont -> ScheduleHeroPresentation.QUIET_STRIP_LARGE_FONT_ADAPTIVE
+        isCompactHeight -> ScheduleHeroPresentation.QUIET_STRIP_COMPACT
+        else -> ScheduleHeroPresentation.QUIET_STRIP_EXPANDED
+    }
+    ScheduleHeroKind.IDLE -> if (isLargeFont) {
+        ScheduleHeroPresentation.QUIET_STRIP_LARGE_FONT_ADAPTIVE
+    } else {
+        ScheduleHeroPresentation.QUIET_IDLE_STRIP
+    }
+}
+
+/** 当前呈现形态是否属于 ACTIVE 的完整渐变卡（唯一使用渐变/白字大卡的形态）。 */
+internal fun ScheduleHeroPresentation.usesActiveGradient(): Boolean =
+    this == ScheduleHeroPresentation.ACTIVE_EXPANDED_GRADIENT ||
+        this == ScheduleHeroPresentation.ACTIVE_COMPACT_GRADIENT ||
+        this == ScheduleHeroPresentation.ACTIVE_LARGE_FONT_ADAPTIVE
+
+/** 周选择弹窗列数：1.0× 保持 5 列；≥1.2× 用 4 列；≥1.9× 用 3 列，避免周号/子标签被硬裁。 */
+internal fun weekPickerColumnCount(fontScale: Float): Int = when {
+    fontScale >= 1.9f -> 3
+    fontScale >= 1.2f -> 4
+    else -> 5
+}
+
+/** 周选择弹窗网格高度（dp）：大字下 4 列最多 5 行，给到 300dp 让 19 格尽量一屏可见（超出可滚动）。 */
+internal fun weekPickerGridHeightDp(fontScale: Float): Int = if (fontScale >= 1.2f) 300 else 250

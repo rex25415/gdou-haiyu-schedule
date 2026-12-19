@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,11 +45,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.CourseOverlapCluster
@@ -60,6 +63,7 @@ import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GridRowDensity
 import io.github.rex25415.haiyu.schedule.ui.theme.CourseCardPalette
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
+import io.github.rex25415.haiyu.schedule.ui.screens.weekGridContentFontScale
 import java.time.LocalDate
 
 private data class WeekDayCellData(
@@ -100,7 +104,11 @@ internal fun WeekGridScheduleView(
     val weekContainsToday = remember(weekDates, today) { weekDates.any { it == today } }
     val resolvedActiveSection = if (weekContainsToday) activeSectionNumber else null
 
-    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.45f)
+    // v5 大字号适配：周网格内容字号由局部 Density 封顶 1.15×（见 weekGridContentFontScale）。
+    // 7 等分列宽不再被 1.3× / 2.0× 撑爆到「2 行即…」；dp 尺寸、点击、冲突回调与 1.0× 视觉均不变。
+    // 大字号默认进入日视图；只有用户手动切回周视图时才会走到这里，上方另有「切到日视图」提示。
+    val outerDensity = LocalDensity.current
+    val fontScale = weekGridContentFontScale(outerDensity.fontScale).coerceIn(1f, 1.45f)
     val baseTimeW = if (dayCount == 7) 36f else 42f
     val timeColumnWidth = (baseTimeW * (1f + (fontScale - 1f) * 0.65f)).dp
     val breakGap = (rowDensity.breakGapDp * (1f + (fontScale - 1f) * 0.35f)).dp
@@ -140,13 +148,16 @@ internal fun WeekGridScheduleView(
     }
     val examsByDay = remember(weekExams) { weekExams.groupBy { it.dayOfWeek } }
 
+    CompositionLocalProvider(
+        LocalDensity provides Density(density = outerDensity.density, fontScale = fontScale)
+    ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Day-of-Week Header Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(top = 3.dp, bottom = 5.dp, end = 4.dp),
+                .padding(top = 1.dp, bottom = 3.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -156,6 +167,7 @@ internal fun WeekGridScheduleView(
                 Text(
                     text = "${weekDates.first().monthValue}月",
                     fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
@@ -172,13 +184,15 @@ internal fun WeekGridScheduleView(
                     Text(
                         text = GdouTimeRules.dayOfWeekLabel(day),
                         fontSize = if (dayCount == 7) 10.5.sp else 11.5.sp,
+                        // 明确行高：否则会继承正文的 24sp 行高，白白把周网格表头撑高约 11dp。
+                        lineHeight = 13.sp,
                         maxLines = 1,
                         softWrap = false,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
                         color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    val dateCircleSize = (22f * fontScale).dp
+                    Spacer(modifier = Modifier.height(1.dp))
+                    val dateCircleSize = (21f * fontScale).dp
                     Box(
                         modifier = Modifier
                             .size(dateCircleSize)
@@ -188,7 +202,8 @@ internal fun WeekGridScheduleView(
                     ) {
                         Text(
                             text = "${date.dayOfMonth}",
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
                             maxLines = 1,
                             softWrap = false,
                             fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
@@ -438,7 +453,9 @@ internal fun WeekGridScheduleView(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(rowHeight)
-                                        .clickable { onEmptyCellClick(day, slot.number) }
+                                        .clickable(
+                                            onClickLabel = "在${GdouTimeRules.dayOfWeekLabel(day)}第 ${slot.number} 节添加课程"
+                                        ) { onEmptyCellClick(day, slot.number) }
                                 )
                                 if (slot.number == 4 || slot.number == 8) {
                                     Spacer(modifier = Modifier.height(breakGap))
@@ -592,6 +609,14 @@ internal fun WeekGridScheduleView(
                             val examBg = (if (isDark) Color(0xFF472C10) else Color(0xFFFFF0DB)).copy(alpha = cardAlpha)
                             val examFg = if (isDark) Color(0xFFFFE4BE) else Color(0xFF78350F)
                             val examAccent = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+                            val examA11y = buildString {
+                                append("考试，").append(exBlock.exam.courseName)
+                                append("，").append(exBlock.startTime).append(" 开始")
+                                append("，").append(exBlock.exam.location.ifBlank { "考场待定" })
+                                if (exBlock.exam.seatNumber.isNotBlank()) {
+                                    append("，座位 ").append(exBlock.exam.seatNumber)
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = examBg,
@@ -601,7 +626,11 @@ internal fun WeekGridScheduleView(
                                     .height(blockHeight)
                                     .offset(y = topOffset)
                                     .padding(horizontal = 1.5.dp, vertical = 1.5.dp)
-                                    .clickable { onExamClick(exBlock) }
+                                    .clickable(
+                                        onClickLabel = "查看考试详情",
+                                        onClick = { onExamClick(exBlock) }
+                                    )
+                                    .semantics { contentDescription = examA11y }
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -674,6 +703,7 @@ internal fun WeekGridScheduleView(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -694,6 +724,19 @@ private fun WeekGridCourseCard(
     onClick: () -> Unit
 ) {
     val isConflict = conflictCount > 1 || showInlineConflictTag
+    // P2-1：整卡给出合并读屏名称（课名 / 地点 / 节次 / 冲突或错峰含义），点击动作明确为查看详情/冲突。
+    // 角标（重×N / 冲突 / 错峰 / 时间）只是视觉强化，不再单独朗读机器记号。
+    val cardA11y = buildString {
+        append(course.name)
+        if (course.location.isNotBlank()) append("，").append(course.location)
+        append("，第 ").append(course.startSection).append("-").append(course.endSection).append(" 节")
+        when {
+            conflictCount > 1 -> append("，").append(conflictCount).append(" 门课时间冲突")
+            showInlineConflictTag -> append("，与其他课程时间冲突")
+        }
+        if (resolved.isSpecialStaggered) append("，错峰 ").append(resolved.startTime).append(" 上课")
+    }
+    val cardClickLabel = if (isConflict) "查看时间冲突" else "查看课程详情"
     val verticalCardPad = when (rowDensity) {
         GridRowDensity.COMPACT -> 2.5.dp
         GridRowDensity.STANDARD -> 4.dp
@@ -734,7 +777,9 @@ private fun WeekGridCourseCard(
         shape = RoundedCornerShape(10.dp),
         color = bgColor,
         border = borderStroke,
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .clickable(onClickLabel = cardClickLabel, onClick = onClick)
+            .semantics { contentDescription = cardA11y }
     ) {
         Column(
             modifier = Modifier
@@ -950,7 +995,7 @@ private fun WeekGridOutOfWeekCourseCard(
                     )
                 )
             }
-            .clickable(onClick = onClick)
+            .clickable(onClickLabel = "查看课程详情", onClick = onClick)
     ) {
         Text(
             text = courseName,

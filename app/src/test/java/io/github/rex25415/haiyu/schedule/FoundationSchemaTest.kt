@@ -36,12 +36,15 @@ class FoundationSchemaTest {
         assertTrue(settings.lastSeenNoticeKeys.isEmpty())
         // 既有字段不受影响
         assertFalse(settings.dailyBriefingEnabled)
-        // AppSettings 数据类默认 settingsVersion 仍是 0（只有新建快照/迁移后的快照才是 3）
+        // AppSettings 数据类默认 settingsVersion 仍是 0（只有新建快照/迁移后的快照才是当前版本 4）
         assertEquals(0, settings.settingsVersion)
-        assertEquals(3, SNAPSHOT_SETTINGS_VERSION)
+        assertEquals(4, SNAPSHOT_SETTINGS_VERSION)
         assertEquals(1, SNAPSHOT_SCHEMA_VERSION)
         assertEquals(0, AppDataSnapshot().schemaVersion)
         assertEquals(1, AppSettings().appLockGraceMinutes)
+        // v5 Quiet Week：新装默认只看本周，引导条先展示、首次交互后退场。
+        assertFalse(settings.showNonCurrentWeekCourses)
+        assertFalse(settings.dismissedScheduleTips)
     }
 
     @Test
@@ -74,7 +77,10 @@ class FoundationSchemaTest {
         val migrated = migrateAppSnapshot(decoded)
 
         assertEquals(1, migrated.schemaVersion)
-        assertEquals(3, migrated.settings.settingsVersion)
+        assertEquals(4, migrated.settings.settingsVersion)
+        // v3→v4 Quiet Week 一次性迁移：旧默认开启的其他周预览改为默认只看本周，旧引导条退场。
+        assertFalse(migrated.settings.showNonCurrentWeekCourses)
+        assertTrue(migrated.settings.dismissedScheduleTips)
         // 原有数据与新增数据都不丢、不被改动
         assertEquals(decoded.courses, migrated.courses)
         assertEquals(decoded.practiceCourses, migrated.practiceCourses)
@@ -101,14 +107,17 @@ class FoundationSchemaTest {
                 )
             ),
             settings = AppSettings(
-                settingsVersion = 3,
+                settingsVersion = 4,
                 appLockEnabled = true,
                 appLockGraceMinutes = 5,
                 screenCaptureProtected = true,
                 lockScreenPrivacy = true,
                 dailyBriefingEnabled = true,
                 dailyBriefingMinuteOfDay = 450,
-                lastSeenNoticeKeys = listOf("notice-1", "notice-2")
+                lastSeenNoticeKeys = listOf("notice-1", "notice-2"),
+                // 已是 v4 的用户显式选择：重新打开其他周预览、关闭引导条，迁移不得覆盖。
+                showNonCurrentWeekCourses = true,
+                dismissedScheduleTips = false
             ),
             schemaVersion = 1
         )
@@ -118,8 +127,8 @@ class FoundationSchemaTest {
     }
 
     @Test
-    fun schemaOnlyBumpDoesNotRerunLegacySettingsMigration() {
-        // settingsVersion 已经是 3，但 schemaVersion=0：只补 schemaVersion，不能重跑 settingsVersion<3 的旧迁移
+    fun legacySettingsVersion3BumpsToQuietWeekWithoutRerunningLegacyMigration() {
+        // settingsVersion=3 的旧数据：只升 v3→v4（Quiet Week 默认 + 补 schemaVersion），不能重跑 settingsVersion<3 的旧迁移
         val unscopedMove = CourseWeekMove(
             id = "m1",
             sourceName = "海洋科学导论",
@@ -158,7 +167,11 @@ class FoundationSchemaTest {
         val migrated = migrateAppSnapshot(snapshot)
 
         assertEquals(1, migrated.schemaVersion)
-        assertEquals(3, migrated.settings.settingsVersion)
+        assertEquals(4, migrated.settings.settingsVersion)
+        assertFalse(migrated.settings.showNonCurrentWeekCourses)
+        assertTrue(migrated.settings.dismissedScheduleTips)
+        // v3 时用户已有的 showWeekend 选择保留（默认 true）
+        assertTrue(migrated.settings.showWeekend)
         // 旧 settingsVersion<3 迁移不重跑：move 作用域保持为空、grade 的 legacyBreakdown 不回填
         assertEquals(listOf(unscopedMove), migrated.settings.courseWeekMoves)
         assertEquals("", migrated.settings.courseWeekMoves.single().scopeYearCode)
@@ -186,8 +199,11 @@ class FoundationSchemaTest {
             settings = AppSettings(settingsVersion = 1, showWeekend = false)
         )
         val migrated = migrateAppSnapshot(snapshot)
-        assertEquals(3, migrated.settings.settingsVersion)
+        assertEquals(4, migrated.settings.settingsVersion)
         assertEquals(1, migrated.schemaVersion)
+        // v1/v2 旧迁移之后同样接上 v4 Quiet Week 默认。
+        assertFalse(migrated.settings.showNonCurrentWeekCourses)
+        assertTrue(migrated.settings.dismissedScheduleTips)
         // v<3 迁移照旧：showWeekend 被置 true，旧手写 breakdown 回填 userMemo + legacyBreakdown 快照
         assertTrue(migrated.settings.showWeekend)
         assertEquals("老师划的重点：第七章不考", migrated.grades.single().userMemo)
@@ -204,7 +220,7 @@ class FoundationSchemaTest {
                 )
             ),
             settings = AppSettings(
-                settingsVersion = 3,
+                settingsVersion = 4,
                 appLockEnabled = true,
                 appLockGraceMinutes = 5,
                 screenCaptureProtected = true,
@@ -246,6 +262,9 @@ class FoundationSchemaTest {
         assertEquals(0, decoded.schemaVersion)
         val migrated = migrateAppSnapshot(decoded)
         assertEquals(1, migrated.schemaVersion)
+        assertEquals(4, migrated.settings.settingsVersion)
+        assertFalse(migrated.settings.showNonCurrentWeekCourses)
+        assertTrue(migrated.settings.dismissedScheduleTips)
         assertEquals(1, migrated.courses.size)
         assertEquals("2025-2026 第一学期", migrated.settings.academicYearLabel)
         assertEquals(420, migrated.settings.dailyBriefingMinuteOfDay)

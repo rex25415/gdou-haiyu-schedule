@@ -26,8 +26,7 @@ import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -50,12 +52,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 课表首页顶部单行头部：左侧周次 / 校区 / 学期进度，右侧四个高频操作。
+ * 课表首页顶部单行头部：左侧周次 / 校区 / 学期进度，右侧三个高频操作（刷新 / 周-日视图 / 百宝箱）。
  *
- * 视觉上保持原有单层紧凑结构（不额外占一整行），但把四个图标的可点区域从 32dp 提到 44dp
- * （胶囊外框 48dp 高），并补齐选中态 / 操作语义，方便单手点按与 TalkBack。
- * 日视图只展示所选单日，不存在「非本周灰卡」，因此眼睛按钮在日视图禁用并弱化，
- * 周日切换回来即可恢复原行为（不改 showNonCurrentWeekCourses 的设置值）。
+ * 视觉上保持原有单层紧凑结构（不额外占一整行），图标可点区域 44dp（实测触控 44×48dp）
+ * 并保留选中态 / 操作语义，方便单手点按与 TalkBack。
+ *
+ * v5 Quiet Week：原眼睛图标无文字、难以理解，已从右侧胶囊移除（保留刷新 / 周-日视图 / 百宝箱 3 键，
+ * 左侧周次因此获得更多宽度，1.3× 也不挤）；「仅本周 / 含其他周」范围开关改成网格上方行尾的
+ * 带标签胶囊 [ScheduleScopeChip]（见 ScheduleStatusChips.kt），日视图隐藏且不改设置值。
  */
 @Composable
 internal fun ScheduleTopHeader(
@@ -65,16 +69,22 @@ internal fun ScheduleTopHeader(
     academicYearLabel: String,
     campusLabel: String,
     isRefreshingSchedule: Boolean,
-    showNonCurrentWeekCourses: Boolean,
     isDayViewMode: Boolean,
     onOpenWeekPicker: () -> Unit,
     onOpenBellSchedule: () -> Unit,
     onJumpToCurrentWeek: () -> Unit,
     onQuickRefresh: () -> Unit,
-    onToggleShowNonCurrentWeek: () -> Unit,
     onToggleDayView: () -> Unit,
     onOpenTools: () -> Unit
 ) {
+    // 1.3× 头部宽度自保：原眼睛键已移除（3 键胶囊更窄），大字号下再把周次标题封顶在 22sp（实际仍 1.19× 放大），
+    // 这样左侧「第 N 周 + 校区胶囊」不会在 393dp 1.3× 下挤到只剩省略号；普通字号保持 24sp 不变。
+    val isLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
+    val weekTitleStyle = if (isLargeFont) {
+        MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 29.sp)
+    } else {
+        MaterialTheme.typography.headlineSmall
+    }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp
@@ -82,7 +92,7 @@ internal fun ScheduleTopHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -105,7 +115,7 @@ internal fun ScheduleTopHeader(
                     ) {
                         Text(
                             text = "第 $selectedWeek 周",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = weekTitleStyle,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -223,25 +233,6 @@ internal fun ScheduleTopHeader(
                         onClick = onQuickRefresh
                     )
                     HeaderActionButton(
-                        icon = if (showNonCurrentWeekCourses) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        contentDescription = if (isDayViewMode) "非本周课程开关（日视图不生效）" else "显示或隐藏非本周课程",
-                        enabled = !isDayViewMode,
-                        tint = if (isDayViewMode) {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f)
-                        } else if (showNonCurrentWeekCourses) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        active = showNonCurrentWeekCourses && !isDayViewMode,
-                        stateDescription = when {
-                            isDayViewMode -> "日视图只显示所选日期，无需切换非本周课程"
-                            showNonCurrentWeekCourses -> "非本周课程已显示"
-                            else -> "非本周课程已隐藏"
-                        },
-                        onClick = onToggleShowNonCurrentWeek
-                    )
-                    HeaderActionButton(
                         icon = if (isDayViewMode) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
                         contentDescription = "切换周/日视图",
                         tint = if (isDayViewMode) {
@@ -305,7 +296,10 @@ private fun HeaderActionButton(
             CircularProgressIndicator(
                 modifier = Modifier
                     .size(18.dp)
-                    .semantics { this.contentDescription = "正在刷新课表" },
+                    .semantics {
+                        this.contentDescription = "正在刷新课表"
+                        liveRegion = LiveRegionMode.Polite
+                    },
                 strokeWidth = 2.dp
             )
         } else {
@@ -320,8 +314,72 @@ private fun HeaderActionButton(
 }
 
 /**
- * 首启小技巧提示条。整条可点打开百宝箱，右侧给出明确的「百宝箱」动作提示；
- * 关闭按钮独立扩大到 36dp，不再和「打开百宝箱」混在同一个点击语义里。
+ * 大字号（fontScale ≥ 1.25）下用户手动切回周视图时的紧凑提示条：
+ * 默认大字号会进入日视图；若用户偏要看周网格，这里给出明确可见但不占太多空间的「切到日视图」入口。
+ * 仅点击该按钮才切回日视图，不会静默重置用户的周视图选择。
+ */
+@Composable
+internal fun LargeFontWeekViewHint(
+    onSwitchToDayView: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.TextFields,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "大字号下日视图更清晰",
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "切换到日视图",
+                        onClick = onSwitchToDayView
+                    )
+                    .semantics { contentDescription = "切换到日视图" }
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "切到日视图",
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 首启小技巧提示条（v5：更薄的一行 32dp 视觉高，仍由 clickable 外扩触控到 48dp）。
+ * 整条可点打开百宝箱，右侧给出明确的「百宝箱」动作提示；
+ * 关闭按钮独立 36dp 外盒，不再和「打开百宝箱」混在同一个点击语义里。
  * 是否展示仍完全由 settings.dismissedScheduleTips 与原调用方条件决定，不改变关闭持久化语义。
  */
 @Composable
@@ -335,7 +393,7 @@ internal fun ScheduleTipsStrip(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .padding(horizontal = 12.dp, vertical = 1.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -353,8 +411,8 @@ internal fun ScheduleTipsStrip(
                     .semantics(mergeDescendants = true) {
                         contentDescription = "左右滑翻周，点空格加课。点击打开课表百宝箱"
                     }
-                    .heightIn(min = 40.dp)
-                    .padding(start = 10.dp, top = 7.dp, bottom = 7.dp, end = 2.dp)
+                    .heightIn(min = 32.dp)
+                    .padding(start = 10.dp, top = 5.dp, bottom = 5.dp, end = 2.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
@@ -393,7 +451,7 @@ internal fun ScheduleTipsStrip(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .clickable(
                         role = Role.Button,

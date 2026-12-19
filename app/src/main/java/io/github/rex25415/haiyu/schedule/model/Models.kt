@@ -239,7 +239,13 @@ data class AppSettings(
     val academicYearLabel: String = "2026-2027 第一学期",
     val lastSyncYearCode: String = "",
     val lastSyncSemesterCode: String = "",
-    val showNonCurrentWeekCourses: Boolean = true,
+    /**
+     * 是否在周网格空闲时段用安静虚线预览其他周次的课程。
+     *
+     * v5 "Quiet Week" 起默认 false：首页先让本周（今天）说话，只有用户主动切换为「含其他周」才显示预览。
+     * 旧数据（settingsVersion < 4）由 migrateAppSnapshot 一次性迁移为 false；已经是 v4 的数据保留用户选择。
+     */
+    val showNonCurrentWeekCourses: Boolean = false,
     val showWeekend: Boolean = true,
     val settingsVersion: Int = 0,
     val reminderEnabled: Boolean = false,
@@ -264,6 +270,10 @@ data class AppSettings(
     val favoriteBuildings: List<String> = emptyList(),
     val favoriteClassrooms: List<String> = emptyList(),
     val receiveBetaUpdates: Boolean = false,
+    /**
+     * 首屏小技巧引导条是否已退场。
+     * 旧数据迁移到 v4 时统一置 true（旧引导条不再常驻）；新装默认 false，首次滑周/开百宝箱/手动关闭后退场。
+     */
     val dismissedScheduleTips: Boolean = false,
     val courseWeekMoves: List<CourseWeekMove> = emptyList(),
     /** 成绩隐私遮罩：开启后进入学业页先隐藏成绩/GPA，点击「本次显示」才展示 */

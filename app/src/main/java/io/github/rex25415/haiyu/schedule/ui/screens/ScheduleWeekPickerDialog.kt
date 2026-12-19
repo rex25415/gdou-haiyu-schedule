@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -26,11 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
@@ -50,6 +55,9 @@ internal fun ScheduleWeekPickerDialog(
     onDismiss: () -> Unit
 ) {
     val settings = snapshot.settings
+    // P1-1 大字号适配：≥1.2× 时改为 4 列（≥1.9× 3 列）并允许子标签 2 行、单元格改为最小高度，
+    // 19 格周号与「本周·N考 / N门·M考」不再被固定 5 列 × 54dp × 单行硬裁；1.0× 保持 5 列原样。
+    val fontScale = LocalDensity.current.fontScale
     val progressFraction = termProgressFraction(termWeekInfo.phase, actualCurrentWeek, totalWeeks)
     val progressPct = (progressFraction * 100f).toInt()
     val remainingWeeks = (totalWeeks - actualCurrentWeek).coerceAtLeast(0)
@@ -94,10 +102,10 @@ internal fun ScheduleWeekPickerDialog(
                     }.filterValues { it > 0 }
                 }
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(5),
+                    columns = GridCells.Fixed(weekPickerColumnCount(fontScale)),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.height(250.dp)
+                    modifier = Modifier.height(weekPickerGridHeightDp(fontScale).dp)
                 ) {
                 items(totalWeeks) { idx ->
                     val w = idx + 1
@@ -133,7 +141,7 @@ internal fun ScheduleWeekPickerDialog(
                             else -> BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                         },
                         modifier = Modifier
-                            .height(54.dp)
+                            .heightIn(min = 54.dp)
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = "查看第 $w 周课表",
@@ -152,7 +160,8 @@ internal fun ScheduleWeekPickerDialog(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = "$w",
@@ -172,8 +181,10 @@ internal fun ScheduleWeekPickerDialog(
                                 fontSize = 9.2.sp,
                                 lineHeight = 11.5.sp,
                                 fontWeight = if (hasExam && !isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = 2,
+                                softWrap = true,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                                 color = when {
                                     isSelected -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                                     isNow -> MaterialTheme.colorScheme.primary
