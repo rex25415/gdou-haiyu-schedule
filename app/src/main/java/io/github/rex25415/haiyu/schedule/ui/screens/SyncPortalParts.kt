@@ -365,7 +365,7 @@ internal fun SyncDataOverview(
                 )
                 SyncOverviewMetricTile(
                     label = "成绩",
-                    value = "$gradesCount 门",
+                    value = "$gradesCount 条",
                     modifier = Modifier.weight(1f),
                     onClick = onOpenGrades
                 )
