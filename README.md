@@ -90,6 +90,11 @@
 - **修掉切换本周/全部周时「整周实践」跳行**：根因是范围胶囊「仅本周 ↔ 含其他周」多一字变宽，挤窄左侧 FlowRow，让临界宽度的「时间冲突 + 整周实践」从一行变两行；范围胶囊双态改等宽「仅本周 / 全部周」，状态列宽恒定，读屏语义与设置摘要同步。独立 QA 真机 1.0×/1.3× 三态 bounds 像素级一致；回归测试锁定两态等宽。
 - **验证与发布**：**515 测试 / 49 套件全绿、Lint 0 errors / 129 warnings + 2 hints**；独立发布 QA **14/14 PASS**（桌面图标、周/范围切换、周选择、百宝箱、周/日、设置、成绩遮罩、考试折叠、DDL 增删、教务/空教室/筛选 Sheet、真实快刷+全同步、1.3× 胶囊、暗色首页、最终状态无 FATAL）。发布 run `50522511497` success，tag/origin main `a7df03d`，资产 `HaiyuSchedule-GDOU-v3.9.1.apk` **2,480,653 bytes** / SHA-256 `36052c63…555561`，v2 签名 true，证书 `9d7c62e6…ec26ce`，versionCode 391 / 3.9.1；GitHub Release v3.9.1、官网与 `docs/latest.json` 已切换并实测。v3.8.0/3.9.0 用户都可收到版本更新提示。仍继承边界：未 TalkBack 实播、Ocean/Amber 未逐一真机、2.0× 未专项、1.3× 手动周表文字省略较多、桌面小组件未重设计。
 
+### 9. v3.9.2「后端加固 · 稳稳存住」：同步/数据/跨层加固首次发布（2026-12-20 正式发布）
+- **后端加固轮首次上线**：修复同步 epoch 竞态、登出复用旧请求、时钟回拨 TTL、分页/空教室半套数据、未知 200 误判；持久化改为失败保留 + 有界退避重试 + 生命周期补写 + fsync；统一备份/分享码导入校验，中和 CSV 公式注入，周次校验不再按 totalWeeks 裁剪；批量操作/分享码导入移出主线程，提醒与四个小组件改 goAsync + IO；同步引擎 3515→2627 行并拆出 4 个组件。**632 项单测 / 60 套件全绿、Lint 0 errors / 129 warnings + 2 hints**；独立 Critic 两轮 0 BLOCKER。详见 [后端架构攻坚与优化报告](<D:/deepseek/deliverables/海屿空间_后端架构攻坚与优化报告_2026-12-20.md>) 与 [后端架构说明](<D:/deepseek/deliverables/海屿空间_后端架构说明_2026-12-20.md>)。
+- **发布与验证**：`origin/main` `cd56bca` → main CI `50619626264` success → 云端 dry-run `50619744020` success → 正式发布 run **`50620596067`** success → `0060263` `chore(release): publish v3.9.2`（tag `v3.9.2`）；资产 `HaiyuSchedule-GDOU-v3.9.2.apk` **2,513,381 bytes（2.40 MB）** / SHA-256 `bc4789c6…f9f033`，v2 签名、证书 `9d7c62e6…ec26ce`、versionCode 392 / 3.9.2；GitHub Release、官网与 `docs/latest.json` 已切换并实测。隔离 Android 12 AVD 上实测官方 v3.9.1 启动弹出「发现新版本 v3.9.2」→ 载入合成示例课表 → 覆盖安装正式 Release 资产后数据原样保留、crash 0 行。
+- **已知边界**：**IR-02 未关闭（P1，部分修复/延期）**——冷启动首帧仍同步读一次初始快照与安全快照摘要；桌面小组件隐私/应用锁边界（F8）、小组件 exported 自定义 action 来源校验（F9）、部分 WebView Cookie 主线程读取、等级考空列表权威清空（O1）本轮未改；未做 TalkBack 实播、低端机/多版本真机矩阵、物理掉电证明。
+
 ---
 
 ## 🔒 隐私与安全承诺
