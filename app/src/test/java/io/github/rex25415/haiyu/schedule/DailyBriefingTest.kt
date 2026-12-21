@@ -189,11 +189,12 @@ class DailyBriefingTest {
             exam(
                 courseName = "考试$index" + "长".repeat(30),
                 date = "2026-08-31",
-                start = "0${index + 8}:00",
-                end = "0${index + 9}:00",
+                start = "%02d:00".format(index + 8),
+                end = "%02d:00".format(index + 9),
                 location = "考场$index" + "楼".repeat(30)
             )
         }
+        // 带截止时间：DDL 行每项多出 "(23:59)"，让长正文明确超过 500 字上限（刚好 500 不会截断）。
         val tasks = (1..5).map { index -> task("作业$index" + "长".repeat(30)) }
 
         val briefing = buildDailyBriefing(
@@ -370,12 +371,13 @@ class DailyBriefingTest {
             exam(
                 courseName = "考试$index" + "长".repeat(30),
                 date = "2026-08-31",
-                start = "0${index + 8}:00",
-                end = "0${index + 9}:00",
+                start = "%02d:00".format(index + 8),
+                end = "%02d:00".format(index + 9),
                 location = "考场$index" + "楼".repeat(30)
             )
         }
-        val tasks = (1..5).map { index -> task("作业$index" + "长".repeat(30)) }
+        // 带截止时间：DDL 行每项多出 "(23:59)"，让长正文明确超过 500 字上限（刚好 500 不会截断）。
+        val tasks = (1..5).map { index -> task("作业$index" + "长".repeat(30), dueTime = "23:59") }
 
         val briefing = buildDailyBriefing(
             snapshot(
@@ -475,8 +477,9 @@ class DailyBriefingTest {
     private fun task(
         title: String,
         due: String = "2026-08-31",
-        done: Boolean = false
-    ): TodoTaskItem = TodoTaskItem(title = title, dueDate = due, isDone = done)
+        done: Boolean = false,
+        dueTime: String = ""
+    ): TodoTaskItem = TodoTaskItem(title = title, dueDate = due, isDone = done, dueTime = dueTime)
 
     private fun epochMs(
         year: Int,
