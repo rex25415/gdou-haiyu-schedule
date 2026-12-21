@@ -21,7 +21,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="海屿倒计时 · 考试与 DDL"
+            android:text="@string/widget_privacy_countdown_brand"
             android:textColor="@color/widget_title"
             android:textSize="13.5sp"
             android:textStyle="bold" />
@@ -36,7 +36,7 @@
             android:paddingTop="2dp"
             android:paddingRight="8dp"
             android:paddingBottom="2dp"
-            android:text="已隐藏"
+            android:text="@string/widget_privacy_badge"
             android:textColor="@color/widget_badge_text"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -60,7 +60,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:maxLines="2"
-            android:text="考试与 DDL 详情已隐藏"
+            android:text="@string/widget_privacy_countdown_title"
             android:textColor="@color/widget_text_primary"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -72,7 +72,7 @@
             android:layout_marginTop="4dp"
             android:gravity="center"
             android:maxLines="2"
-            android:text="点按验证后查看考场与截止"
+            android:text="@string/widget_privacy_countdown_hint"
             android:textColor="@color/widget_text_secondary"
             android:textSize="11.5sp" />
     </LinearLayout>

@@ -9,6 +9,18 @@
     <string name="widget_next_class_desc">极简 4×1 单行胶囊，一眼查看下一节课时间与教室，不占桌面空间</string>
     <string name="widget_compact_name">海屿极简方卡（2×2）</string>
     <string name="widget_compact_desc">极简 2×2 方形小卡，半屏不占位，一眼看清下一节课、教室地点与时间</string>
+    <!-- 桌面小组件隐私占位（应用锁开启且跟随） -->
+    <string name="widget_privacy_today_brand">海屿空间 · 今日课表</string>
+    <string name="widget_privacy_badge">已隐藏</string>
+    <string name="widget_privacy_today_title">课程详情已隐藏</string>
+    <string name="widget_privacy_today_hint">点按验证后查看今日课程</string>
+    <string name="widget_privacy_countdown_brand">海屿倒计时 · 考试与 DDL</string>
+    <string name="widget_privacy_countdown_title">考试与 DDL 详情已隐藏</string>
+    <string name="widget_privacy_countdown_hint">点按验证后查看考场与截止</string>
+    <string name="widget_privacy_next_title">下一节课已隐藏</string>
+    <string name="widget_privacy_next_hint">点按验证后查看课程与教室</string>
+    <string name="widget_privacy_compact_hint">点按验证后查看</string>
+    <string name="widget_privacy_compact_footer">应用锁保护中</string>
     <!-- 桌面长按快捷方式 -->
     <string name="shortcut_ddl_short">记 DDL</string>
     <string name="shortcut_ddl_long">记一条作业 / 实验 DDL</string>
