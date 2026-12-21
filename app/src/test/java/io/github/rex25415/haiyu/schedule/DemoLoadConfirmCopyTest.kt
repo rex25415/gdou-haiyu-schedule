@@ -2,8 +2,10 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.model.ArchivedTimetable
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.SyncHistoryEvent
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 import io.github.rex25415.haiyu.schedule.ui.demoExitConfirmCopy
 import io.github.rex25415.haiyu.schedule.ui.demoLoadConfirmCopy
@@ -64,6 +66,33 @@ class DemoLoadConfirmCopyTest {
             assertTrue(copy.message.contains("设置 → 外观、备份与关于 → 桌面小组件与数据备份"))
             assertFalse(copy.message.contains("「设置 → 桌面小组件与数据备份」"))
         }
+    }
+
+    @Test
+    fun archivedTermsOrSyncHistoryOnly_areNotTreatedAsEmpty() {
+        // Critic round-3 P1 回归：loadDemoData 会清 archivedTimetables 与 syncEvents，因此「仅剩历史学期档案/
+        // 调课动态」的用户也绝不能被当作空态而收到「不会影响任何真实数据」的非破坏性文案。
+        val archivedOnly = AppDataSnapshot(
+            archivedTimetables = listOf(
+                ArchivedTimetable(id = "archive-1", academicYearLabel = "2025-2026 第二学期")
+            )
+        )
+        assertTrue("仅历史学期档案也算真实学业数据", hasAnyAcademicData(archivedOnly))
+        val archivedCopy = demoLoadConfirmCopy(archivedOnly)
+        assertTrue(archivedCopy.isDestructive)
+        assertEquals("用示例数据覆盖当前数据？", archivedCopy.title)
+        assertFalse("不得承诺不影响真实数据", archivedCopy.message.contains("不会影响任何真实数据"))
+        assertTrue(archivedCopy.message.contains("历史学期档案"))
+
+        val historyOnly = AppDataSnapshot(
+            syncEvents = listOf(SyncHistoryEvent(id = "event-1", kind = "course"))
+        )
+        assertTrue("仅调课动态也算真实学业数据", hasAnyAcademicData(historyOnly))
+        assertTrue(demoLoadConfirmCopy(historyOnly).isDestructive)
+
+        // 纯空态（无任何这些字段）仍是非破坏性文案。
+        assertFalse(hasAnyAcademicData(AppDataSnapshot()))
+        assertFalse(demoLoadConfirmCopy(AppDataSnapshot()).isDestructive)
     }
 
     @Test
