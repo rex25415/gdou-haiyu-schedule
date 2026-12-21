@@ -1449,22 +1449,42 @@ fun SyncPortalScreen(
                                                 text = if (activeChannel == SyncChannel.ON_CAMPUS) {
                                                     "直连校内正方教务服务器，不经校外网关，响应最快；同步一次后数据会保存在本机，断网也能查看。"
                                                 } else {
-                                                    "学校官方 WebVPN 网关：统一身份认证账号与校内相同，区别是账号是否开通校园网 / VPN 校外访问权限。已开通校园网的教职工和同学在校外可直接用统一认证或企业微信扫码登录；未开通校园网的同学可在「海大校园网」公众号 →「VPN服务」自助开通，或回校连一次校园网用「校园网直连」同步后离线查看，也可导入同班分享码。"
+                                                    "学校官方 WebVPN 网关，账号与校内统一认证相同；通常仅向已开通校园网 / VPN 权限的学号开放。没开通校园网的同学可直接导入同班分享码，或回校连一次校园网用「校园网直连」同步后离线查看；也可在「海大校园网」公众号 →「VPN服务」自助开通。"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 lineHeight = 18.sp
                                             )
-                                            TextButton(
-                                                onClick = { showOffCampusGuide = true },
-                                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-                                                modifier = Modifier.align(Alignment.Start)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Text(
-                                                    text = "了解校外访问资格 · 自查是否已开通校园网 / VPN 权限 ›",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
+                                                if (activeChannel == SyncChannel.WEBVPN) {
+                                                    TextButton(
+                                                        onClick = onOpenShareCode,
+                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "没开校园网？导入分享码 ›",
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                } else {
+                                                    Spacer(modifier = Modifier.width(1.dp))
+                                                }
+                                                TextButton(
+                                                    onClick = { showOffCampusGuide = true },
+                                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "了解校外访问资格 ›",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
