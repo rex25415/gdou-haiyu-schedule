@@ -51,16 +51,25 @@ internal data class WidgetCountdownRow(
 
 internal data class WidgetCountdownModel(
     val totalCount: Int,
-    val rows: List<WidgetCountdownRow>
+    val rows: List<WidgetCountdownRow>,
+    /** 当前是否为「示例课表」；true 时头部徽标只显示「示例」，避免桌面把示例 DDL/考试当真实倒计时。 */
+    val isDemo: Boolean = false
 ) {
-    /** 头部徽标「共 N 项」——N 是全部已排序行数（含未显示的）。 */
-    val totalLabel: String get() = "共 $totalCount 项"
+    /** 头部徽标「共 N 项」——N 是全部已排序行数（含未显示的）；示例态固定「示例」。 */
+    val totalLabel: String get() = if (isDemo) DEMO_WIDGET_BADGE else "共 $totalCount 项"
 
     /** 组件只展示前 3 行。 */
     val visibleRows: List<WidgetCountdownRow> get() = rows.take(COUNTDOWN_VISIBLE_ROWS)
 }
 
 private const val COUNTDOWN_VISIBLE_ROWS = 3
+
+/** 示例态统一桌面徽标：只占 2 个字，1.3× 大字号下也不会被挤到完全看不见。 */
+internal const val DEMO_WIDGET_BADGE = "示例"
+
+/** 示例态用「示例」替换原有头部/状态徽标；真实数据原样返回。 */
+private fun demoAwareBadge(isDemo: Boolean, normal: String): String =
+    if (isDemo) DEMO_WIDGET_BADGE else normal
 
 private data class SortableCountdownRow(
     val isPinned: Boolean,
@@ -156,7 +165,11 @@ internal fun buildCountdownWidgetModel(
             .thenByDescending { it.isInProgress }
             .thenBy { it.sortDays }
     )
-    return WidgetCountdownModel(totalCount = sorted.size, rows = sorted.map { it.row })
+    return WidgetCountdownModel(
+        totalCount = sorted.size,
+        rows = sorted.map { it.row },
+        isDemo = snapshot.settings.demoDataActive
+    )
 }
 
 // ---------------------------------------------------------------- Today（4×2 今日课表）
@@ -197,6 +210,7 @@ internal fun buildTodayWidgetModel(
     now: LocalDateTime
 ): WidgetTodayModel {
     val settings = snapshot.settings
+    val isDemo = settings.demoDataActive
     val today = now.toLocalDate()
     val weekInfo = GdouTimeRules.calculateTermWeekInfo(
         startDateStr = settings.semesterStartDate,
@@ -211,7 +225,7 @@ internal fun buildTodayWidgetModel(
     if (snapshot.courses.isEmpty()) {
         return WidgetTodayModel(
             headerTitle = baseHeader,
-            weekBadge = "待同步",
+            weekBadge = demoAwareBadge(isDemo, "待同步"),
             emptyText = "尚未同步课表，点此进入教务一键导入~",
             rows = emptyList(),
             footerText = null
@@ -227,7 +241,7 @@ internal fun buildTodayWidgetModel(
         }
         return WidgetTodayModel(
             headerTitle = baseHeader,
-            weekBadge = badge,
+            weekBadge = demoAwareBadge(isDemo, badge),
             emptyText = msg,
             rows = emptyList(),
             footerText = null
@@ -265,7 +279,7 @@ internal fun buildTodayWidgetModel(
     when {
         remainingToday.isNotEmpty() -> {
             headerTitle = baseHeader
-            weekBadge = "第${weekInfo.rawWeek}周"
+            weekBadge = demoAwareBadge(isDemo, "第${weekInfo.rawWeek}周")
             val src = if (todayCourses.size > TODAY_VISIBLE_ROWS) remainingToday else todayCourses
             rows = src.map { item ->
                 val prefix = when (item.state) {
@@ -285,7 +299,7 @@ internal fun buildTodayWidgetModel(
             val tmrDate = tomorrow.format(dateFmt)
             val tmrDow = GdouTimeRules.dayOfWeekLabel(tomorrow.dayOfWeek.value)
             headerTitle = "明日预告 · $tmrDate $tmrDow"
-            weekBadge = "明日早课"
+            weekBadge = demoAwareBadge(isDemo, "明日早课")
             rows = tomorrowCourses.map { item ->
                 WidgetTodayRow(
                     startTime = item.time.startTime,
@@ -297,7 +311,7 @@ internal fun buildTodayWidgetModel(
         }
         else -> {
             headerTitle = baseHeader
-            weekBadge = "第${weekInfo.rawWeek}周"
+            weekBadge = demoAwareBadge(isDemo, "第${weekInfo.rawWeek}周")
             rows = emptyList()
         }
     }

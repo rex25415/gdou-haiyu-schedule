@@ -119,13 +119,15 @@ object ClassReminderScheduler {
         cancelExisting(context, am)
         cancelExistingDdl(context, am)
         cancelExistingExam(context, am)
-        if (settings.dailyBriefingEnabled) {
+        // 示例态不排任何真实提醒/简报：仅取消已入队的旧闹钟（不修改用户的开关原值），
+        // 退出示例、同步/导入真实数据或恢复非示例快照后 demoDataActive=false 时自动恢复。
+        if (shouldScheduleDailyBriefing(settings.demoDataActive, settings.dailyBriefingEnabled)) {
             scheduleDailyBriefingInternal(context, am)
         } else {
             cancelDailyBriefing(context, am)
         }
         scheduleMidnightWidgetRefresh(context)
-        if (!settings.reminderEnabled) return
+        if (!shouldScheduleRealWorldReminders(settings.demoDataActive, settings.reminderEnabled)) return
 
         scheduleNextClassInternal(context, am)
         scheduleNextDdlInternal(context, am)
