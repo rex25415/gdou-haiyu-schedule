@@ -111,9 +111,13 @@ internal fun hasAnyAcademicData(snapshot: AppDataSnapshot): Boolean =
         snapshot.grades.isNotEmpty() || snapshot.levelExams.isNotEmpty() ||
         snapshot.exams.isNotEmpty() || snapshot.tasks.isNotEmpty()
 
-/** 示例态判定：loadDemoData 固定把 academicYearLabel 写成「<校区>示例课表」（与变更历史/档案同一约定）。 */
+/**
+ * 示例态判定（P1-3）：只认持久化标记 [AppSettings.demoDataActive]（loadDemoData 置 true，
+ * 真实同步/分享码导入/清空学业数据时置 false）。不再从用户可编辑的 academicYearLabel 推断——
+ * 否则真实学期名含「示例课表」会误出「退出示例」并清空真实学业数据。
+ */
 internal fun isDemoSchedule(snapshot: AppDataSnapshot): Boolean =
-    snapshot.settings.academicYearLabel.contains("示例课表")
+    snapshot.settings.demoDataActive
 
 /**
  * 空态（无课程/成绩/考试/DDL 等任何学业数据）加载示例时，用非破坏性文案：

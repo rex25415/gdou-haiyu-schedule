@@ -15,6 +15,7 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppSignatureVerifier
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.SignatureTrustState
+import io.github.rex25415.haiyu.schedule.update.shouldPresentUpdate
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -905,5 +906,26 @@ class AppUpdateManagerTest {
         assertEquals("3.9.0-beta.1", betaPick?.versionName)
         val stablePick = AppUpdateManager.parseLatestReleaseFromListJson(releasesJson, includePrerelease = false)
         assertEquals("3.8.1", stablePick?.versionName)
+    }
+
+    @Test
+    fun ignoredVersionStaysHiddenForAutomaticChecksButManualCheckStillPresentsIt() {
+        val release = AppReleaseInfo(
+            tagName = "v3.10.0",
+            versionName = "3.10.0",
+            title = "海屿空间 v3.10.0",
+            releaseNotes = "notes",
+            htmlUrl = "https://example.invalid/release",
+            apkDownloadUrl = "https://example.invalid/app.apk",
+            apkFileName = "HaiyuSchedule-GDOU-v3.10.0.apk",
+            apkSizeBytes = 2_500_000L
+        )
+        // P2-3：忽略此版本后，后续自动检查不得再点亮红点/大卡/弹窗。
+        assertFalse(shouldPresentUpdate(release, ignoredVersion = "3.10.0", manual = false))
+        // 手动「检查新版本」始终展示（用户主动询问），即使先前忽略过。
+        assertTrue(shouldPresentUpdate(release, ignoredVersion = "3.10.0", manual = true))
+        // 忽略的是别的版本，或从未忽略过 → 正常展示。
+        assertTrue(shouldPresentUpdate(release, ignoredVersion = "3.9.2", manual = false))
+        assertTrue(shouldPresentUpdate(release, ignoredVersion = "", manual = false))
     }
 }

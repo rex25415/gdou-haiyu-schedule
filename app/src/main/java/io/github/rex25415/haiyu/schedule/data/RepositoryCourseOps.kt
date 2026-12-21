@@ -134,7 +134,9 @@ internal fun applyScheduleShareBundle(
             semesterStartDate = effectiveStartDate,
             totalWeeks = normalized.totalWeeks.coerceIn(IMPORT_MIN_TOTAL_WEEKS, IMPORT_MAX_TOTAL_WEEKS),
             academicYearLabel = normalized.academicYearLabel.ifBlank { current.settings.academicYearLabel },
-            courseWeekMoves = importedMoves
+            courseWeekMoves = importedMoves,
+            // 导入的是真实同学的课表（非示例态）；清掉任何残留的示例标记，避免出现「退出示例」误清导入数据。
+            demoDataActive = false
         ),
         // 导入的是别人的课表，不是本机同步历史；清空旧的“调课动态”，避免把两段无关课表的差异混进历史
         syncEvents = emptyList()

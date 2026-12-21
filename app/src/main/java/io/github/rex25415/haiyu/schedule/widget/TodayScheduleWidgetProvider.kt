@@ -17,18 +17,6 @@ import java.time.LocalDateTime
 
 class TodayScheduleWidgetProvider : AppWidgetProvider() {
 
-    override fun onUpdate(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
-        appWidgetIds: IntArray
-    ) {
-        appWidgetIds.forEach { id ->
-            updateWidget(context, appWidgetManager, id)
-        }
-        // 新添加的小组件要立刻纳入「跨零点 / 上下课切换」的轻量闹钟排程
-        ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
-    }
-
     override fun onReceive(context: Context, intent: Intent) {
         // 只接管系统受保护的 APPWIDGET_UPDATE（加桌/重启/launcher 周期刷新）。
         // 刷新按钮的自定义 action 已迁到非导出 WidgetRefreshReceiver，这里不再接受任何自定义 action，

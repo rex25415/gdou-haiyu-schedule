@@ -233,6 +233,18 @@ class SettingsCategorySummaryTest {
             "应用锁开5分钟·组件隐藏 · 防截屏开 · 锁屏隐私开 · 成绩遮罩开",
             summary(SettingsCategory.PRIVACY_SECURITY, allStrict)
         )
+        // 只开应用锁、显式「锁屏通知隐私」关：四类通知实际也会脱敏（shouldRedactLockScreenNotification），
+        // 摘要不得写「锁屏隐私关」误导用户；用等宽 5 字 token 保持 1.3× 两行预算。
+        val lockOnlySummary = summary(
+            SettingsCategory.PRIVACY_SECURITY,
+            defaults.copy(appLockEnabled = true)
+        )
+        assertTrue("仅应用锁开启时摘要写锁屏已保护: $lockOnlySummary", lockOnlySummary.contains("锁屏已保护"))
+        assertFalse("仅应用锁开启时不得写锁屏隐私关: $lockOnlySummary", lockOnlySummary.contains("锁屏隐私关"))
+        assertTrue(
+            "应用锁与锁屏隐私都关时才写锁屏隐私关",
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults).contains("锁屏隐私关")
+        )
 
         // 桌面小组件跟随开关：默认跟随应用锁；应用锁开启时折叠为“组件隐藏/组件常显”保持 1.3× 两行预算。
         val followOff = defaults.copy(widgetFollowsAppLock = false)

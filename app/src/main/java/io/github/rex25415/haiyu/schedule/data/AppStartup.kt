@@ -45,8 +45,13 @@ internal object AppStartup {
     private val _bootState = MutableStateFlow<AppBootState>(AppBootState.Loading)
     val bootState: StateFlow<AppBootState> = _bootState.asStateFlow()
 
-    /** Ready/Failed 任一落定即放行，供阻塞等待的后台线程尽早返回（Ready 返回 repo，Failed 返回 null）。 */
-    private val settledLatch = CountDownLatch(1)
+    /**
+     * Ready/Failed 任一落定即放行，供阻塞等待的后台线程尽早返回（Ready 返回 repo，Failed 返回 null）。
+     * 每次 attempt（含 Failed 后 retry）都换一个新的 latch：旧实现 latch 归零后 retry 期间的新等待者
+     * 会立即误判为失败（P2-1）。
+     */
+    @Volatile
+    private var settledLatch = CountDownLatch(1)
     private val startLock = Any()
 
     @Volatile
@@ -59,7 +64,8 @@ internal object AppStartup {
             if (started) return
             started = true
             val appContext = context.applicationContext
-            attempt = scope.async { runBoot(appContext) }
+            val latch = settledLatch
+            attempt = scope.async { runBoot(appContext, latch) }
         }
     }
 
@@ -71,11 +77,13 @@ internal object AppStartup {
             _bootState.value = AppBootState.Loading
             started = true
             val appContext = context.applicationContext
-            attempt = scope.async { runBoot(appContext) }
+            val latch = CountDownLatch(1)
+            settledLatch = latch
+            attempt = scope.async { runBoot(appContext, latch) }
         }
     }
 
-    private fun runBoot(context: Context) {
+    private fun runBoot(context: Context, latch: CountDownLatch) {
         val startedAt = SystemClock.elapsedRealtime()
         try {
             val payload = AppBootLoader.load(context.filesDir)
@@ -84,7 +92,7 @@ internal object AppStartup {
             // 镜像自愈：把当前（可能是刚迁移过的）设置写回 BootPrefs，供下次冷启动首帧使用。
             BootPrefs(context).syncFrom(payload.snapshot)
             _bootState.value = AppBootState.Ready(repository)
-            settledLatch.countDown()
+            latch.countDown()
             Log.i(
                 TAG,
                 "boot_ready totalMs=${SystemClock.elapsedRealtime() - startedAt} mainBytes=${payload.mainFileBytes} " +
@@ -92,7 +100,7 @@ internal object AppStartup {
             )
         } catch (t: Throwable) {
             _bootState.value = AppBootState.Failed(t.message ?: t.javaClass.simpleName)
-            settledLatch.countDown()
+            latch.countDown()
             Log.e(TAG, "boot_failed", t)
         }
     }
@@ -112,8 +120,9 @@ internal object AppStartup {
     /** 阻塞等待启动落定（仅后台线程可用；有上限）。Ready 后立即返回。 */
     fun awaitReadyBlocking(timeoutMs: Long = SYSTEM_ENTRY_WAIT_TIMEOUT_MS): AppRepository? {
         readyOrNull()?.let { return it }
+        val latch = settledLatch
         return try {
-            if (settledLatch.await(timeoutMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)) readyOrNull() else null
+            if (latch.await(timeoutMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)) readyOrNull() else null
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             null

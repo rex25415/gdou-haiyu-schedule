@@ -111,6 +111,10 @@ class ArchitectureGuardTest {
                 "$provider 的 onReceive 不应再接受自定义 ACTION_REFRESH（任意应用可显式广播触发）",
                 text.contains("intent.action == ACTION_REFRESH")
             )
+            assertFalse(
+                "$provider 不应保留未等待 AppStartup 的 onUpdate 死路径（统一走 onReceive 的 await + goAsync）",
+                text.contains("override fun onUpdate")
+            )
             assertTrue(
                 "$provider 只应有一个 action 判断（只接管受保护的 APPWIDGET_UPDATE）",
                 Regex("""intent\.action\s*==""").findAll(text).count() == 1
@@ -303,6 +307,10 @@ class ArchitectureGuardTest {
         assertTrue(startup.contains("Dispatchers.IO"))
         assertTrue(startup.contains("awaitReadyBlocking") && startup.contains("awaitReady("))
         assertTrue("启动失败状态必须存在", startup.contains("AppBootState.Failed"))
+        assertTrue(
+            "retry 必须换新 settledLatch（P2-1：避免重试窗口内阻塞等待者立即误判失败）",
+            startup.contains("val latch = CountDownLatch(1)") && startup.contains("settledLatch = latch")
+        )
         val main = readMain("java/io/github/rex25415/haiyu/schedule/MainActivity.kt")
         assertFalse("MainActivity 不得再直接 getInstance（含 onStart/onStop）", main.contains("AppRepository.getInstance"))
         assertTrue(
@@ -313,6 +321,15 @@ class ArchitectureGuardTest {
         )
         assertTrue("onStop 只在 Ready 后 flush", main.contains("AppStartup.readyOrNull()?.flushBlocking(2000L)"))
         assertTrue("onStart 只在 Ready 后 retryPersistNow", main.contains("AppStartup.readyOrNull()?.retryPersistNow()"))
+        val permStart = main.indexOf("private val notificationPermissionLauncher")
+        val permEnd = main.indexOf("override fun onCreate", permStart)
+        assertTrue("找不到 notificationPermissionLauncher", permStart >= 0 && permEnd > permStart)
+        val permBlock = main.substring(permStart, permEnd)
+        assertTrue(
+            "P1-1：权限结果回调必须先确认 AppStartup Ready 再重排提醒（进程死亡恢复时回调可能早于 Ready）",
+            permBlock.contains("AppStartup.readyOrNull() != null") &&
+                permBlock.contains("rescheduleNextReminder(applicationContext)")
+        )
         // 锁屏遮罩主题：HaiyuTheme 必须在 MainActivity gate 里包住 AppLockGuard（此前遮罩用 M3 默认浅底/紫）。
         val readyStart = main.indexOf("private fun HaiyuReadyContent(")
         assertTrue("找不到 HaiyuReadyContent", readyStart >= 0)
@@ -359,6 +376,12 @@ class ArchitectureGuardTest {
         )
         val receiver = readMain("java/io/github/rex25415/haiyu/schedule/reminder/ClassReminderReceiver.kt")
         assertTrue("接收器读仓库前必须在 IO 协程 awaitReady", receiver.contains("AppStartup.awaitReady(appContext"))
+        assertTrue(
+            "P1-2：提醒接收器超时必须延迟重投而不是直接 return 丢已消费闹钟",
+            receiver.contains("BootRetryPolicy.RECEIVER_WAIT_MS") &&
+                receiver.contains("BootRetryPolicy.shouldRetry(retryCount)") &&
+                receiver.contains("scheduleBootRetry(appContext, retryTemplate")
+        )
     }
 
     @Test

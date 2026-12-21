@@ -20,18 +20,6 @@ import java.time.LocalDateTime
  */
 class CountdownWidgetProvider : AppWidgetProvider() {
 
-    override fun onUpdate(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
-        appWidgetIds: IntArray
-    ) {
-        appWidgetIds.forEach { id ->
-            updateWidget(context, appWidgetManager, id)
-        }
-        // 新添加的小组件要立刻纳入「跨零点 / 上下课切换」的轻量闹钟排程
-        ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
-    }
-
     override fun onReceive(context: Context, intent: Intent) {
         // 只接管系统受保护的 APPWIDGET_UPDATE；刷新按钮的自定义 action 由非导出 WidgetRefreshReceiver 处理。
         if (intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {

@@ -45,7 +45,12 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            ClassReminderScheduler.rescheduleNextReminder(this)
+            // P1-1：权限弹窗期间进程可能被回收；Activity 重建后结果会在 AppStartup Ready 之前回到这里。
+            // 此时不得在主线程取仓库（getInstance 会 fail-fast）。未就绪时交给 Ready 后 HaiyuApp 的
+            // 冷启 housekeeping 幂等补排，这里只处理已就绪的常规路径。
+            if (AppStartup.readyOrNull() != null) {
+                ClassReminderScheduler.rescheduleNextReminder(applicationContext)
+            }
             val callback = pendingNotificationPermissionResult
             pendingNotificationPermissionResult = null
             callback?.invoke(granted)

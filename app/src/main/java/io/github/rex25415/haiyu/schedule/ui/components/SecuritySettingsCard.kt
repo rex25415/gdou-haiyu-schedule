@@ -260,7 +260,7 @@ fun SecuritySettingsCard(
 
         SettingSwitchRow(
             title = "锁屏通知隐私",
-            subtitle = "锁屏只显示通用提醒，隐藏课程、教师、教室、DDL 与简报；解锁后完整显示。",
+            subtitle = "锁屏只显示通用提醒，隐藏课程、教师、教室、DDL 与简报；开启应用锁时同样自动生效（即使此开关关闭）；解锁后完整显示。",
             checked = settings.lockScreenPrivacy,
             onCheckedChange = { enabled ->
                 onUpdateSettings { it.copy(lockScreenPrivacy = enabled) }

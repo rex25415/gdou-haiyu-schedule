@@ -41,6 +41,13 @@ data class AppReleaseInfo(
     val mirrorPrefixes: List<String> = emptyList()
 )
 
+/**
+ * P2-3：用户已点「忽略此版本」时，后续**自动**检查不得再把该版本呈现为可用更新
+ * （不点亮设置红点、更新大卡或弹窗）；**手动**「检查新版本」始终展示（用户主动询问）。
+ */
+internal fun shouldPresentUpdate(release: AppReleaseInfo, ignoredVersion: String, manual: Boolean): Boolean =
+    manual || release.versionName != ignoredVersion
+
 sealed interface UpdateCheckResult {
     data class UpdateAvailable(val release: AppReleaseInfo) : UpdateCheckResult
     data class UpToDate(val latestVersion: String) : UpdateCheckResult

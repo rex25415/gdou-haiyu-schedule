@@ -374,8 +374,9 @@ fun ScheduleScreen(
             onOpenTools = openToolsAndRetireTips
         )
 
-        // 示例态可见出口：只有「加载示例」写入的 <校区>示例课表 才显示；点「退出示例」二次确认后清空示例并回到欢迎页。
-        if (snapshot.courses.isNotEmpty() && isDemoSchedule(snapshot)) {
+        // 示例态可见出口：只认持久化示例标记（不再看用户可编辑的学期名）；即使示例课程被删到 0 也保留出口。
+        // 点「退出示例」二次确认后清空示例数据并回到欢迎页。
+        if (isDemoSchedule(snapshot)) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
                 shape = RoundedCornerShape(12.dp),

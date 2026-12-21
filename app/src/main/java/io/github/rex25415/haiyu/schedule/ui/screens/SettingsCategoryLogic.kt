@@ -93,6 +93,8 @@ internal fun remindersSummary(settings: AppSettings): String {
 
 /**
  * 应用锁与隐私保护：应用锁（含宽限）/桌面小组件状态/防截屏/锁屏通知隐私 + 成绩隐私遮罩。
+ * 锁屏隐私三态：显式开启→`锁屏隐私开`；仅应用锁开启→`锁屏已保护`（通知同样自动脱敏，不能写「关」）；
+ * 两者都关→`锁屏隐私关`。用 5 字短 token 保持 1.3× 两行预算。
  *
  * 1.3× 两行预算（≤28em，见 SettingsCategorySummaryTest 的 worstCase 用例）下没有空间再加一个
  * 第五个独立 token，因此把小组件状态与“应用锁开”折叠进同一段：
@@ -111,7 +113,11 @@ internal fun privacySecuritySummary(settings: AppSettings): String {
         "应用锁关 · $widgetWhenUnlocked"
     }
     val capture = if (settings.screenCaptureProtected) "防截屏开" else "防截屏关"
-    val lockScreen = if (settings.lockScreenPrivacy) "锁屏隐私开" else "锁屏隐私关"
+    val lockScreen = when {
+        settings.lockScreenPrivacy -> "锁屏隐私开"
+        settings.appLockEnabled -> "锁屏已保护"
+        else -> "锁屏隐私关"
+    }
     val grades = if (settings.privacyShieldGrades) "成绩遮罩开" else "成绩遮罩关"
     return "$appLock · $capture · $lockScreen · $grades"
 }

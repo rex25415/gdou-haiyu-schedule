@@ -337,7 +337,9 @@ class AppRepository internal constructor(
             lastSyncYearCode = yearCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncYearCode,
             lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode,
             lastSyncTime = nowLabel,
-            lastSyncEpochMs = syncEpochMs
+            lastSyncEpochMs = syncEpochMs,
+            // 成功同步到真实教务课表后，示例标记必须清除（P1-3：即使教务返回缺学期名也不能残留示例态）。
+            demoDataActive = false
         )
         // 覆盖记录绑定学年/学期：只应用当前学期的记录，其他学期的原样保留（切回去仍可重建，不再被裁剪）
         val termScope = nextSettings.termScope()
@@ -848,7 +850,8 @@ class AppRepository internal constructor(
                     semesterStartDate = mondayThisWeek.format(DateTimeFormatter.ISO_LOCAL_DATE),
                     totalWeeks = 20,
                     academicYearLabel = "${campus.label}示例课表",
-                    courseWeekMoves = emptyList()
+                    courseWeekMoves = emptyList(),
+                    demoDataActive = true
                 ),
                 syncEvents = emptyList()
             )
@@ -869,7 +872,7 @@ class AppRepository internal constructor(
                 levelExams = emptyList(),
                 exams = emptyList(),
                 tasks = emptyList(),
-                settings = current.settings.copy(courseWeekMoves = emptyList()),
+                settings = current.settings.copy(courseWeekMoves = emptyList(), demoDataActive = false),
                 syncEvents = emptyList(),
                 // 清空学业数据时一并清掉历史学期档案；操作前的自动快照（saveSafetySnapshot）可撤销恢复
                 archivedTimetables = emptyList()

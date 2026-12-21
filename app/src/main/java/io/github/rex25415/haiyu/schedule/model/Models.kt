@@ -299,6 +299,12 @@ data class AppSettings(
      * 旧快照没有该字段时按默认 true 解析，无需迁移写回。
      */
     val widgetFollowsAppLock: Boolean = true,
+    /**
+     * 示例数据标记（P1-3）：仅 `loadDemoData()` 置 true；成功同步真实课表、导入分享码、清空学业数据
+     * 时置 false。课表页「退出示例」入口及清空逻辑只读此持久化布尔，**绝不由用户可编辑的学期名称推断**，
+     * 避免真实数据因学期名含「示例课表」被误清空。旧快照缺字段按 false；不改变任何既有数据语义。
+     */
+    val demoDataActive: Boolean = false,
     /** 每日课程简报的发送时刻（当天分钟数）；默认 420 = 07:00 */
     val dailyBriefingMinuteOfDay: Int = 420,
     /** 已读公告的稳定键（公告已读/新公告红点标记用），只保存 key 不保存公告正文 */

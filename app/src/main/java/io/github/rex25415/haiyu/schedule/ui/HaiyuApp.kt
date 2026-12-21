@@ -63,6 +63,7 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
 import io.github.rex25415.haiyu.schedule.update.UpdateCheckResult
+import io.github.rex25415.haiyu.schedule.update.shouldPresentUpdate
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -225,10 +226,17 @@ fun HaiyuApp(
             val nowMs = System.currentTimeMillis()
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
-                    availableUpdate = result.release
-                    updateStatusSummary = "发现新版本 v${result.release.versionName}"
+                    val release = result.release
+                    // 读取最新设置：「忽略此版本」后下次自动检查不应再点亮红点/大卡/弹窗；手动检查始终展示。
+                    val present = shouldPresentUpdate(
+                        release = release,
+                        ignoredVersion = repo.state.value.settings.ignoredUpdateVersion,
+                        manual = manual
+                    )
+                    availableUpdate = if (present) release else null
+                    updateStatusSummary = if (present) "发现新版本 v${release.versionName}" else null
                     repo.updateSettings { it.copy(lastUpdateCheckEpochMs = nowMs) }
-                    if (manual || result.release.versionName != snapshot.settings.ignoredUpdateVersion) {
+                    if (present) {
                         showUpdateDialog = true
                     }
                 }

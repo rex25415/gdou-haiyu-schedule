@@ -18,7 +18,7 @@ import org.junit.Test
  * 首次使用「先看示例」的确认文案与示例态判定（纯 JVM）：
  * - 完全空态（无课程/成绩/考试/DDL）用非破坏性文案：不问「覆盖」、不要求先导出备份、不承诺可撤销；
  * - 只要有任何真实学业数据，保持原来的强警示与「仍要加载示例」确认键；
- * - 示例态只认 loadDemoData 写入的「示例课表」标签。
+ * - 示例态只认 loadDemoData 写入的持久化 demoDataActive 标记（绝不从可编辑学期名推断）。
  */
 class DemoLoadConfirmCopyTest {
 
@@ -76,10 +76,28 @@ class DemoLoadConfirmCopyTest {
     }
 
     @Test
-    fun isDemoSchedule_onlyMatchesDemoLabel() {
+    fun isDemoSchedule_onlyMatchesPersistedDemoFlag() {
         assertFalse(isDemoSchedule(AppDataSnapshot()))
         assertFalse(isDemoSchedule(AppDataSnapshot(settings = AppSettings(academicYearLabel = "2026-2027 第一学期"))))
-        assertTrue(isDemoSchedule(AppDataSnapshot(settings = AppSettings(academicYearLabel = "湖光校区示例课表"))))
-        assertTrue(isDemoSchedule(AppDataSnapshot(settings = AppSettings(academicYearLabel = "海滨校区示例课表"))))
+        // P1-3 回归：真实用户把学期名改成含「示例课表」→ 仍不是示例态，不能出现「退出示例」误清数据。
+        assertFalse(
+            "不得由可编辑学期名推断示例态",
+            isDemoSchedule(AppDataSnapshot(settings = AppSettings(academicYearLabel = "湖光校区示例课表")))
+        )
+        assertFalse(
+            isDemoSchedule(
+                AppDataSnapshot(
+                    courses = listOf(course()),
+                    settings = AppSettings(academicYearLabel = "海滨校区示例课表")
+                )
+            )
+        )
+        // 正例：只有持久化标记为 true（loadDemoData 写入）才是示例态；即使学期名被改或示例课程被删光也成立。
+        assertTrue(isDemoSchedule(AppDataSnapshot(settings = AppSettings(demoDataActive = true))))
+        assertTrue(
+            isDemoSchedule(
+                AppDataSnapshot(settings = AppSettings(demoDataActive = true, academicYearLabel = "自定义名称"))
+            )
+        )
     }
 }

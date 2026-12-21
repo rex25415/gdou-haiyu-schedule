@@ -68,6 +68,8 @@ internal class RepositoryBackupCoordinator(
     /**
      * 初始懒加载扫描结果（单次复用）：仅当发布后 [autoBackupRevision] 未变且尚未被消费时，供启动后的首次
      * 「每日自动备份」判断复用，避免刚解码完 12 份又立刻全量再解码一遍。由 [stateLock] 保护。
+     * 注意：两者分属不同线程、没有 single-flight；若每日检查先于初始懒加载完成，则不等待、由每日检查
+     * 自行扫描一次（只多一次后台解码，不影响正确性；随后初始加载结果因 revision 变化不再发布/不覆盖）。
      */
     private var cachedInitialScan: AutoBackupScan? = null
     private var cachedInitialScanRevision: Long = -1L

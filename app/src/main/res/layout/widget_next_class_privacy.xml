@@ -18,7 +18,7 @@
         android:layout_height="wrap_content"
         android:background="@drawable/widget_badge_bg"
         android:maxLines="1"
-        android:paddingLeft="8dp"
+        android:paddingStart="8dp"
         android:paddingTop="4dp"
         android:paddingEnd="8dp"
         android:paddingBottom="4dp"
