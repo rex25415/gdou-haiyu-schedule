@@ -74,11 +74,12 @@ internal object AppStartup {
         synchronized(startLock) {
             if (_bootState.value is AppBootState.Ready) return
             if (attempt?.isActive == true) return
-            _bootState.value = AppBootState.Loading
             started = true
             val appContext = context.applicationContext
             val latch = CountDownLatch(1)
             settledLatch = latch
+            // P2-A：先换新 latch 再发布 Loading，避免「已 Loading 但仍读到旧零 latch」的窄窗口。
+            _bootState.value = AppBootState.Loading
             attempt = scope.async { runBoot(appContext, latch) }
         }
     }

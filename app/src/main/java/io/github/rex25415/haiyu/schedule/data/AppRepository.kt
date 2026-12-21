@@ -710,7 +710,12 @@ class AppRepository internal constructor(
             current.copy(
                 grades = merged + simulated,
                 levelExams = resolveSyncedLevelExams(current.levelExams, levelExams, levelExamsAuthoritative),
-                settings = current.settings.copy(lastSyncTime = nowLabel, lastSyncEpochMs = syncEpochMs)
+                // 已同步到真实教务成绩：示例态不再纯粹，清除标记（避免退出示例时把真实成绩当示例清掉）。
+                settings = current.settings.copy(
+                    lastSyncTime = nowLabel,
+                    lastSyncEpochMs = syncEpochMs,
+                    demoDataActive = false
+                )
             )
         )
         }
@@ -768,7 +773,12 @@ class AppRepository internal constructor(
         persist(
             current.copy(
                 exams = nextExams,
-                settings = current.settings.copy(lastSyncTime = nowLabel, lastSyncEpochMs = syncEpochMs),
+                // 同上：真实考试同步后清除示例标记；示例课表仍可用设置里的清空数据入口处理。
+                settings = current.settings.copy(
+                    lastSyncTime = nowLabel,
+                    lastSyncEpochMs = syncEpochMs,
+                    demoDataActive = false
+                ),
                 syncEvents = nextSyncEvents
             )
         )
@@ -843,7 +853,11 @@ class AppRepository internal constructor(
         persist(
             current.copy(
                 courses = GdouTimeRules.createDemoCourses(campus),
+                // P2-C：示例态必须自洽——清掉真实实践课/等级考/历史学期档案，避免示例中混着真实记录、
+                // 退出示例时连带清空未明确告知的真实数据（加载前安全快照仍可撤销整次覆盖）。
+                practiceCourses = emptyList(),
                 grades = GdouTimeRules.createDemoGrades(),
+                levelExams = emptyList(),
                 exams = GdouTimeRules.createDemoExams(campus),
                 tasks = demoTasks,
                 settings = current.settings.copy(
@@ -853,7 +867,8 @@ class AppRepository internal constructor(
                     courseWeekMoves = emptyList(),
                     demoDataActive = true
                 ),
-                syncEvents = emptyList()
+                syncEvents = emptyList(),
+                archivedTimetables = emptyList()
             )
         )
         }

@@ -58,7 +58,7 @@ class DemoLoadConfirmCopyTest {
             assertEquals("用示例数据覆盖当前数据？", copy.title)
             assertEquals("仍要加载示例", copy.confirmLabel)
             assertTrue(copy.isDestructive)
-            assertTrue(copy.message.contains("会替换现有的课程、成绩、考试与作业 DDL"))
+            assertTrue(copy.message.contains("会替换现有的课程、实践课、等级考、成绩、考试、作业 DDL 与历史学期档案"))
             assertTrue(copy.message.contains("撤销上一次批量覆盖"))
             // 旧文案一直省略的中间分组已补全
             assertTrue(copy.message.contains("设置 → 外观、备份与关于 → 桌面小组件与数据备份"))
