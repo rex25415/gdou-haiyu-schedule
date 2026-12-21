@@ -199,7 +199,7 @@ class GdouNativeSyncEngine(
     private fun casBridgeEnabled(): Boolean = customBaseUrlOverride.isNullOrBlank() || !casLoginBaseOverride.isNullOrBlank()
 
     fun hasDirectCasTgc(): Boolean =
-        cookieStore.getCookieHeader(casLoginEndpoint()).orEmpty().contains("CASTGC=", ignoreCase = true)
+        GdouSyncScript.hasDirectCasTgcInCookieHeader(cookieStore.getCookieHeader(casLoginEndpoint()))
 
     fun hasWebVpnTicketCookie(): Boolean =
         cookieStore.getCookieHeader("${webVpnRootUrl()}/").orEmpty().contains("wengine_vpn_ticket=", ignoreCase = true)
