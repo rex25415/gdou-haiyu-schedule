@@ -47,7 +47,8 @@ object OffCampusAccessGuide {
         ),
         OffCampusGuideSection(
             "我在校园网内",
-            "连接「海大校园网」或 GDOU.NET 后，直接使用 App 的「校园网直连」即可。" +
+            "连接「海大校园网」或 GDOU.NET 后，直接使用 App 的「校园网直连」即可；这条路径不依赖校外 WebVPN 权限。" +
+                "即使未订阅校园网，只要人在校内能接入校园网，也可直接走「校园网直连」登录（能否接入以学校各区域网络策略为准）。" +
                 "学校公开说明：教务系统已不再支持校外直接访问，校外请走 WebVPN。"
         ),
         OffCampusGuideSection(
@@ -57,7 +58,8 @@ object OffCampusAccessGuide {
         ),
         OffCampusGuideSection(
             "我在校外，未开通校园网",
-            "需向校园网运维方购买开通「VPN服务」：微信公众号「海大校园网」→「VPN服务」自助程序；开通后同样用统一认证或企业微信扫码登录 WebVPN。" +
+            "纯校外无法直接进教务：可回校连一次校园网用「校园网直连」同步后离线查看，或让同学发「海屿分享码」导入。" +
+                "需要在校外实时同步时，可按学校公开说明向校园网运维方咨询 / 开通「VPN服务」（微信公众号「海大校园网」→「VPN服务」自助程序；是否收费、如何办理以学校为准）。" +
                 "也可按学校规定使用图书馆电子阅览室、教学区域授权等校内路径。"
         ),
         OffCampusGuideSection(
@@ -91,7 +93,7 @@ object OffCampusAccessGuide {
     fun deniedNotice(hasLocalData: Boolean = false): String = buildString {
         appendLine(DENIED_REASON)
         appendLine("• 已开通校园网（教职工 / 校园网用户）：校外可直接用统一认证或企业微信扫码登录 WebVPN；")
-        appendLine("• 未开通校园网：需向校园网运维方购买「VPN服务」开通（微信公众号「海大校园网」→「VPN服务」自助程序），或按学校规定走图书馆电子阅览室 / 教学区域授权；")
+        appendLine("• 未开通校园网：人在校内且能接入校园网时，可直接用「校园网直连」（不依赖 WebVPN 权限）；纯校外可回校直连同步一次后离线查看或导入「海屿分享码」，也可向校园网运维方咨询 / 开通「VPN服务」（微信公众号「海大校园网」→「VPN服务」自助程序；是否收费、如何办理以学校为准），或按学校规定走图书馆电子阅览室 / 教学区域授权；")
         append(
             if (hasLocalData) {
                 "• 本地已保存的数据不受影响，断网也能查看；需要更新时回校连一次校园网同步，或找同学发「海屿分享码」导入。"
@@ -116,7 +118,7 @@ object OffCampusAccessGuide {
         val stateText = when (state) {
             CampusNetworkState.PROBING -> "正在探测学校服务…"
             CampusNetworkState.ON_CAMPUS_DIRECT_READY -> "校园网直连可用（教务可直连），建议用「校园网直连」"
-            CampusNetworkState.OFF_CAMPUS_ONLY -> "当前是校外网络：教务不可直连，请使用「校外 WebVPN」"
+            CampusNetworkState.OFF_CAMPUS_ONLY -> "当前是校外网络：教务不可直连，可尝试「校外 WebVPN」（通常需已开通校园网 / VPN 权限）"
             CampusNetworkState.OFFLINE_OR_BLOCKED -> "暂未探测到学校服务：请检查网络；校园网用户请先完成校园网认证"
         }
         return "当前链路：$link · $stateText"
@@ -140,9 +142,9 @@ object OffCampusAccessGuide {
             CampusNetworkState.ON_CAMPUS_DIRECT_READY ->
                 add("当前探测到校园网：优先用「校园网直连」；同步一次后数据会保存在本机，断网也能查看。")
             CampusNetworkState.OFF_CAMPUS_ONLY ->
-                add("当前为校外网络：教务系统不再支持校外直接访问，请走「校外 WebVPN」（统一认证或企业微信扫码）。")
+                add("当前为校外网络：教务系统不再支持校外直接访问，请走「校外 WebVPN」（统一认证或企业微信扫码）；通常需已开通校园网 / VPN 权限，未开通可回校直连或导入分享码。")
             CampusNetworkState.OFFLINE_OR_BLOCKED ->
-                add("暂未连通学校服务：请检查流量 / Wi-Fi 是否可用；校园网用户请先完成校园网认证。校外使用无需连校园网，直接走 WebVPN 即可。")
+                add("暂未连通学校服务：请检查流量 / Wi-Fi 是否可用；校园网用户请先完成校园网认证。校外可走「校外 WebVPN」（通常需已开通校园网 / VPN 权限）。")
         }
         if (!sessionReady && state == CampusNetworkState.OFF_CAMPUS_ONLY) {
             add("若登录页提示「未在本地用户库注册」，多半是账号未开通校园网 / VPN 权限，不必反复重试密码。")

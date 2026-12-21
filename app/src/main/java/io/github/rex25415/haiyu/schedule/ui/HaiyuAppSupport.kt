@@ -26,7 +26,7 @@ internal data class NavTab(
 internal data class ActiveWebSheetSession(
     val request: WebSheetRequest,
     val onAuthCompleted: (SyncChannel) -> Unit,
-    val onDismissed: (wasFullBrowser: Boolean) -> Unit
+    val onDismissed: (wasFullBrowser: Boolean, webVpnDenied: Boolean) -> Unit
 )
 
 /** 已解析、等待用户确认的全量备份恢复。 */

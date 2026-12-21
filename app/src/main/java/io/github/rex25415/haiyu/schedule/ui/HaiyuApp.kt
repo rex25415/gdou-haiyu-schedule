@@ -135,6 +135,8 @@ fun HaiyuApp(
     var syncModeNonce by rememberSaveable { mutableIntStateOf(0) }
     var pendingAutoSyncOnEnter by rememberSaveable { mutableStateOf(false) }
     var activeWebSheetSession by remember { mutableStateOf<ActiveWebSheetSession?>(null) }
+    // 网页层是否已明确落在 WebVPN 拒绝页；关闭弹窗时随事件交给父页，避免「关掉就失忆」。
+    var activeWebSheetDenied by remember { mutableStateOf(false) }
     var lastGradeSkipReason by rememberSaveable { mutableStateOf<String?>(null) }
 
     // In-App GitHub Releases Updater state
@@ -699,6 +701,7 @@ fun HaiyuApp(
                                     externalAuthTrigger = externalAuthTrigger,
                                     onConsumeExternalAuthTrigger = { externalAuthTrigger = ExternalAuthTrigger() },
                                     onOpenWebSheet = { req, onAuthDone, onDismissed ->
+                                        activeWebSheetDenied = false
                                         activeWebSheetSession = ActiveWebSheetSession(
                                             request = req,
                                             onAuthCompleted = onAuthDone,
@@ -917,10 +920,14 @@ fun HaiyuApp(
                     snackbarHostState = snackbarHostState,
                     isDark = isDark,
                     onAuthCompleted = { channel ->
-                        session.onAuthCompleted(channel)
                         activeWebSheetSession = null
+                        activeWebSheetDenied = false
+                        session.onAuthCompleted(channel)
                     },
-                    onSwitchRequest = { nextReq -> activeWebSheetSession = session.copy(request = nextReq) },
+                    onSwitchRequest = { nextReq ->
+                        activeWebSheetDenied = false
+                        activeWebSheetSession = session.copy(request = nextReq)
+                    },
                     onOpenShareCode = {
                         activeWebSheetSession = null
                         showGlobalShareCodeDialog = true
@@ -931,9 +938,12 @@ fun HaiyuApp(
                     },
                     onExamsScraped = { exams -> ui.replaceSyncedExams(exams) },
                     onShowMessage = { showToast(it) },
+                    onWebVpnDenied = { activeWebSheetDenied = it },
                     onDismissSession = { wasFullBrowser ->
+                        val denied = activeWebSheetDenied
                         activeWebSheetSession = null
-                        session.onDismissed(wasFullBrowser)
+                        activeWebSheetDenied = false
+                        session.onDismissed(wasFullBrowser, denied)
                     }
                 )
             }

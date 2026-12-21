@@ -187,6 +187,7 @@ internal fun BoxScope.HaiyuActiveWebSheetOverlay(
     onGradesScraped: (List<GradeItem>, List<LevelExamItem>) -> Unit,
     onExamsScraped: (List<ExamItem>) -> Unit,
     onShowMessage: (String) -> Unit,
+    onWebVpnDenied: (Boolean) -> Unit,
     onDismissSession: (Boolean) -> Unit
 ) {
     key(session.request) {
@@ -198,7 +199,8 @@ internal fun BoxScope.HaiyuActiveWebSheetOverlay(
             onDomGradesScraped = onGradesScraped,
             onDomExamsScraped = onExamsScraped,
             onShowMessage = onShowMessage,
-            onDismiss = { onDismissSession(session.request.mode == WebSheetMode.FULL_BROWSER) }
+            onDismiss = { onDismissSession(session.request.mode == WebSheetMode.FULL_BROWSER) },
+            onWebVpnDenied = onWebVpnDenied
         )
     }
     HaiyuSnackbarHost(

@@ -189,7 +189,8 @@ fun EphemeralGdouWebSheet(
     onDomGradesScraped: (List<GradeItem>, List<LevelExamItem>) -> Unit = { _, _ -> },
     onDomExamsScraped: (List<ExamItem>) -> Unit = {},
     onShowMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onWebVpnDenied: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -383,6 +384,12 @@ fun EphemeralGdouWebSheet(
                 lower.contains("/wengine-vpn/failed") ||
                 pageTitle.contains("访问被拒绝")
             )
+    }
+
+    // 把网页层的拒绝结果回传给根层/父页：用户点 X/返回关闭弹窗后，父页仍能展示
+    // 「未在本地用户库注册」的说明、分享码入口与校外资格自查，而不是失忆回普通登录页。
+    LaunchedEffect(isWebVpnAccessDenied) {
+        onWebVpnDenied(isWebVpnAccessDenied)
     }
 
     val scrapeBridgeCallback = remember(request) {

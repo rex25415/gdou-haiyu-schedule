@@ -175,7 +175,7 @@ fun SyncPortalScreen(
     onOpenWebSheet: (
         request: WebSheetRequest,
         onAuthCompleted: (SyncChannel) -> Unit,
-        onDismissed: (wasFullBrowser: Boolean) -> Unit
+        onDismissed: (wasFullBrowser: Boolean, webVpnDenied: Boolean) -> Unit
     ) -> Unit,
     onLoginStateChanged: (Boolean) -> Unit,
     onUpdateChannelPrefs: (preferOffCampus: Boolean, preferDesktopUa: Boolean, preferLegacyWfw: Boolean) -> Unit,
@@ -382,9 +382,18 @@ fun SyncPortalScreen(
                 sessionStatusHint = "正在建立教务连接..."
                 verifySessionNow(authedChannel, true, true, false, "正在建立教务连接...")
             },
-            { _ ->
+            { _, webVpnDenied ->
                 pendingAutoActionAfterAuth = null
                 returnScheduleAfterQuickRefresh = false
+                // 认证弹层被关闭时保留明确的 WebVPN 拒绝结果：父页继续展示资格说明、
+                // 分享码与自查入口；不要因为用户点了 X/返回就退回普通未登录页。
+                if (webVpnDenied && activeChannel == SyncChannel.WEBVPN) {
+                    recordWebVpnDenied(true)
+                    lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(true, lastAuthResumeUrl)
+                    sessionState = PortalSessionUiState.NEEDS_AUTH
+                    sessionStatusHint = OffCampusAccessGuide.DENIED_SHORT_REASON
+                    onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
+                }
             }
         )
     }
@@ -407,7 +416,7 @@ fun SyncPortalScreen(
                 preferLegacyWfw = settings.preferLegacyWfw
             ),
             {},
-            { wasFullBrowser ->
+            { wasFullBrowser, _ ->
                 if (wasFullBrowser) {
                     verifySessionNow(activeChannel, false, false, false, "正在校验教务连接...")
                 }
@@ -1449,7 +1458,7 @@ fun SyncPortalScreen(
                                                 text = if (activeChannel == SyncChannel.ON_CAMPUS) {
                                                     "直连校内正方教务服务器，不经校外网关，响应最快；同步一次后数据会保存在本机，断网也能查看。"
                                                 } else {
-                                                    "学校官方 WebVPN 网关，账号与校内统一认证相同；通常仅向已开通校园网 / VPN 权限的学号开放。没开通校园网的同学可直接导入同班分享码，或回校连一次校园网用「校园网直连」同步后离线查看；也可在「海大校园网」公众号 →「VPN服务」自助开通。"
+                                                    "学校官方 WebVPN 网关，账号与校内统一认证相同；通常仅向已开通校园网 / VPN 权限的学号开放。没开通校园网：人在校内能接入校园网时，直接用「校园网直连」登录（不依赖 WebVPN 权限）；校外可导入同班分享码，或回校直连一次后离线查看，也可在公众号「海大校园网」→「VPN服务」自助开通。"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
