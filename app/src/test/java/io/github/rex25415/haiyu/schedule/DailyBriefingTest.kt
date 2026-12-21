@@ -189,11 +189,12 @@ class DailyBriefingTest {
             exam(
                 courseName = "考试$index" + "长".repeat(30),
                 date = "2026-08-31",
-                start = "0${index + 8}:00",
-                end = "0${index + 9}:00",
+                start = "%02d:00".format(index + 8),
+                end = "%02d:00".format(index + 9),
                 location = "考场$index" + "楼".repeat(30)
             )
         }
+        // 带截止时间：DDL 行每项多出 "(23:59)"，让长正文明确超过 500 字上限（刚好 500 不会截断）。
         val tasks = (1..5).map { index -> task("作业$index" + "长".repeat(30)) }
 
         val briefing = buildDailyBriefing(
@@ -268,11 +269,163 @@ class DailyBriefingTest {
         assertFalse(briefing.body.contains("下周才上"))
     }
 
+    // ==================== 数据陈旧提示（复用首页 shouldShowStaleSyncWarning 口径） ====================
+
+    private val dayMs = 24L * 60L * 60L * 1000L
+
+    private fun epochMsOf(now: LocalDateTime): Long =
+        now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    @Test
+    fun staleWarningIsFirstLineAfterEightDaysAndTitleFormatIsUnchanged() {
+        val now = LocalDateTime.of(2026, 8, 31, 7, 0)
+        val briefing = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("早课")),
+                lastSyncEpochMs = epochMsOf(now) - 8 * dayMs
+            ),
+            now
+        )
+
+        assertEquals("今日课程简报 · 第1周 · 8月31日 周一", briefing.title)
+        assertEquals(
+            "课表已 8 天未同步，以下安排可能已变，请打开海屿空间刷新。",
+            briefing.body.lineSequence().first()
+        )
+        assertTrue("陈旧提示之后仍应保留原有简报正文", briefing.body.contains("今天有 1 节课"))
+        assertEquals(1, Regex("未同步").findAll(briefing.body).count())
+    }
+
+    @Test
+    fun staleWarningIsHiddenAtExactlySevenDaysUnknownEpochOrFutureTimestamp() {
+        val now = LocalDateTime.of(2026, 8, 31, 7, 0)
+        val nowMs = epochMsOf(now)
+        val notStaleCases = listOf(
+            "7 天整（必须严格 >7）" to (nowMs - 7 * dayMs),
+            "lastSyncEpochMs=0" to 0L,
+            "未来时间戳" to (nowMs + 5 * dayMs)
+        )
+        for ((label, lastSync) in notStaleCases) {
+            val briefing = buildDailyBriefing(
+                snapshot(courses = listOf(course("早课")), lastSyncEpochMs = lastSync),
+                now
+            )
+            assertFalse("$label 不应出现陈旧提示：${briefing.body}", briefing.body.contains("未同步"))
+            assertTrue("$label 仍应有正常正文", briefing.body.contains("今天有 1 节课"))
+        }
+    }
+
+    @Test
+    fun staleWarningIsHiddenOutsideTermOrWithoutCoursesOrForDemoData() {
+        val beforeNow = LocalDateTime.of(2026, 8, 25, 7, 0)
+        val beforeTerm = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("开学第一课")),
+                lastSyncEpochMs = epochMsOf(beforeNow) - 30 * dayMs
+            ),
+            beforeNow
+        )
+        assertFalse("未开学不提示陈旧", beforeTerm.body.contains("未同步"))
+
+        val afterNow = LocalDateTime.of(2026, 9, 21, 7, 0)
+        val afterTerm = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("旧课程")),
+                totalWeeks = 2,
+                lastSyncEpochMs = epochMsOf(afterNow) - 30 * dayMs
+            ),
+            afterNow
+        )
+        assertFalse("假期中不提示陈旧", afterTerm.body.contains("未同步"))
+
+        val now = LocalDateTime.of(2026, 8, 31, 7, 0)
+        val staleAt = epochMsOf(now) - 8 * dayMs
+        val noCourses = buildDailyBriefing(
+            snapshot(courses = emptyList(), lastSyncEpochMs = staleAt),
+            now
+        )
+        assertFalse("没有课程不提示陈旧", noCourses.body.contains("未同步"))
+
+        val demo = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("示例课")),
+                lastSyncEpochMs = staleAt,
+                demoDataActive = true
+            ),
+            now
+        )
+        assertFalse("示例课表不提示真实数据陈旧", demo.body.contains("未同步"))
+        assertTrue(demo.body.contains("今天有 1 节课"))
+    }
+
+    @Test
+    fun longBriefingKeepsStaleWarningAtFirstLineAfterTruncation() {
+        val now = LocalDateTime.of(2026, 8, 31, 7, 0)
+        val courses = (1..7).map { index ->
+            course(
+                name = "课程$index" + "长".repeat(30),
+                location = "教室$index" + "楼".repeat(30)
+            )
+        }
+        val exams = (1..5).map { index ->
+            exam(
+                courseName = "考试$index" + "长".repeat(30),
+                date = "2026-08-31",
+                start = "%02d:00".format(index + 8),
+                end = "%02d:00".format(index + 9),
+                location = "考场$index" + "楼".repeat(30)
+            )
+        }
+        // 带截止时间：DDL 行每项多出 "(23:59)"，让长正文明确超过 500 字上限（刚好 500 不会截断）。
+        val tasks = (1..5).map { index -> task("作业$index" + "长".repeat(30), dueTime = "23:59") }
+
+        val briefing = buildDailyBriefing(
+            snapshot(
+                courses = courses,
+                exams = exams,
+                tasks = tasks,
+                lastSyncEpochMs = epochMsOf(now) - 8 * dayMs
+            ),
+            now
+        )
+
+        assertTrue("长正文应触发截断", briefing.body.endsWith("…"))
+        assertTrue(
+            "正文长度必须 ≤ $DAILY_BRIEFING_MAX_BODY_CHARS，实际 ${briefing.body.length}",
+            briefing.body.length <= DAILY_BRIEFING_MAX_BODY_CHARS
+        )
+        assertEquals(
+            "课表已 8 天未同步，以下安排可能已变，请打开海屿空间刷新。",
+            briefing.body.lineSequence().first()
+        )
+        assertTrue(briefing.body.startsWith("课表已 8 天未同步"))
+        assertTrue(briefing.body.contains("未同步"))
+        assertTrue("截断后仍应保留课程/考试/DDL 的原摘要", briefing.body.contains("……等 7 项"))
+        assertFalse("截断只应丢掉尾部内容", briefing.body.contains("未命名"))
+    }
+
+    @Test
+    fun staleDaysAreCappedForVeryOldTimestampSoFirstLineStaysShort() {
+        val now = LocalDateTime.of(2026, 8, 31, 7, 0)
+        val briefing = buildDailyBriefing(
+            snapshot(courses = listOf(course("早课")), lastSyncEpochMs = 1L),
+            now
+        )
+
+        assertTrue(
+            "超大天数应显示为 999+：${briefing.body.lineSequence().first()}",
+            briefing.body.lineSequence().first().startsWith("课表已 999+ 天未同步，")
+        )
+        assertTrue(briefing.body.length <= DAILY_BRIEFING_MAX_BODY_CHARS)
+    }
+
     private fun snapshot(
         courses: List<CourseItem> = emptyList(),
         exams: List<ExamItem> = emptyList(),
         tasks: List<TodoTaskItem> = emptyList(),
-        totalWeeks: Int = 20
+        totalWeeks: Int = 20,
+        lastSyncEpochMs: Long = 0L,
+        demoDataActive: Boolean = false
     ): AppDataSnapshot = AppDataSnapshot(
         courses = courses,
         exams = exams,
@@ -280,7 +433,9 @@ class DailyBriefingTest {
         settings = AppSettings(
             campus = GdouCampus.HUGUANG,
             semesterStartDate = termStart,
-            totalWeeks = totalWeeks
+            totalWeeks = totalWeeks,
+            lastSyncEpochMs = lastSyncEpochMs,
+            demoDataActive = demoDataActive
         )
     )
 
@@ -322,8 +477,9 @@ class DailyBriefingTest {
     private fun task(
         title: String,
         due: String = "2026-08-31",
-        done: Boolean = false
-    ): TodoTaskItem = TodoTaskItem(title = title, dueDate = due, isDone = done)
+        done: Boolean = false,
+        dueTime: String = ""
+    ): TodoTaskItem = TodoTaskItem(title = title, dueDate = due, isDone = done, dueTime = dueTime)
 
     private fun epochMs(
         year: Int,

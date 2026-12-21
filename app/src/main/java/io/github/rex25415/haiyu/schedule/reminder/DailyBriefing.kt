@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.reminder
 
+import io.github.rex25415.haiyu.schedule.data.AgendaBuilder
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
@@ -22,6 +23,8 @@ internal const val DAILY_BRIEFING_MAX_BODY_CHARS = 500
 internal const val DAILY_BRIEFING_MAX_COURSES = 4
 internal const val DAILY_BRIEFING_MAX_EXAMS = 3
 internal const val DAILY_BRIEFING_MAX_DDLS = 3
+/** 简报陈旧提示里最多展示的天数；更大的值显示为「999+」，避免异常旧时间戳撑长正文。 */
+private const val STALE_DAYS_DISPLAY_CAP = 999L
 
 private val BRIEFING_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -58,7 +61,21 @@ internal fun buildDailyBriefing(
         TermWeekPhase.AFTER_TERM -> "今日课程简报 · 假期中 · $dateLabel"
         TermWeekPhase.IN_TERM -> "今日课程简报 · 第${weekInfo.rawWeek}周 · $dateLabel"
     }
+    // 与首页「同步过期保护」复用同一口径（仅 IN_TERM、有真实课程、lastSyncEpochMs>0、严格 >7 天、
+    // 非示例、未来时间戳不报）。提示放在正文第一行：正文从尾部截断到 500 字，放末尾会被截掉。
+    val nowMs = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val staleSyncDays = AgendaBuilder.daysSinceSync(settings.lastSyncEpochMs, nowMs)
+    val hasStaleRealCourses = AgendaBuilder.shouldShowStaleSyncWarning(
+        termPhase = weekInfo.phase,
+        hasCourses = snapshot.courses.isNotEmpty(),
+        lastSyncEpochMs = settings.lastSyncEpochMs,
+        nowMs = nowMs,
+        isDemoData = settings.demoDataActive
+    )
     val lines = mutableListOf<String>()
+    if (hasStaleRealCourses) {
+        lines += staleBriefingLine(staleSyncDays)
+    }
 
     when (weekInfo.phase) {
         TermWeekPhase.BEFORE_TERM -> {
@@ -156,6 +173,17 @@ internal fun buildDailyBriefing(
         rawBody.take(DAILY_BRIEFING_MAX_BODY_CHARS - 1).trimEnd() + "…"
     }
     return DailyBriefing(title = title, body = body)
+}
+
+/** 简报首行陈旧提示；标题保持原格式不改，避免通知折叠态被长标题挤掉日期/周次。 */
+private fun staleBriefingLine(daysSinceSync: Long): String {
+    val days = daysSinceSync.coerceAtLeast(0L)
+    val label = if (days > STALE_DAYS_DISPLAY_CAP) {
+        "$STALE_DAYS_DISPLAY_CAP+"
+    } else {
+        days.toString()
+    }
+    return "课表已 $label 天未同步，以下安排可能已变，请打开海屿空间刷新。"
 }
 
 /**
