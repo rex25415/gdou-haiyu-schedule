@@ -92,8 +92,8 @@ object OffCampusAccessGuide {
     /** `lastWebVpnDenied` 内联告警的正文：可行动、不指责用户、不承诺免费/永久。 */
     fun deniedNotice(hasLocalData: Boolean = false): String = buildString {
         appendLine(DENIED_REASON)
-        appendLine("• 是否可用，以学校网关是否收录该学号 / 账号权限为准；未订阅校园网也可以先直接尝试统一认证（不保证一定可用）。")
-        appendLine("• 若提示「未在本地用户库注册」：该账号当前未获 WebVPN 校外访问权限，不是学号密码错误；可回校连一次校园网用「校园网直连」同步后离线查看，或导入同班分享码；也可按学校最新说明（如微信公众号「海大校园网」）咨询 / 办理适用的 VPN 服务（是否收费、如何办理以学校为准）。")
+        appendLine("• 这不是学号密码或网络问题，重复登录通常不会改变结果；若账号刚获校外访问权限，可稍后重新登录再试。")
+        appendLine("• 可回校连一次校园网用「校园网直连」同步后离线查看，或导入同班分享码；也可按学校最新说明（如微信公众号「海大校园网」）咨询 / 办理适用的 VPN 服务（是否收费、如何办理以学校为准）。")
         append(
             if (hasLocalData) {
                 "• 本地已保存的数据不受影响，断网也能查看；需要更新时回校连一次校园网同步，或找同学发「海屿分享码」导入。"
@@ -141,12 +141,17 @@ object OffCampusAccessGuide {
                 add("正在探测网络，稍候重试即可。")
             CampusNetworkState.ON_CAMPUS_DIRECT_READY ->
                 add("当前探测到校园网：优先用「校园网直连」；同步一次后数据会保存在本机，断网也能查看。")
-            CampusNetworkState.OFF_CAMPUS_ONLY ->
-                add("当前为校外网络：教务系统不再支持校外直接访问。可尝试「校外 WebVPN」（统一认证或企业微信扫码）；未订阅校园网也可以先直接尝试统一认证，是否可用以学校网关是否收录该账号为准。")
+            CampusNetworkState.OFF_CAMPUS_ONLY -> add(
+                if (lastWebVpnDenied) {
+                    "当前为校外网络：这个账号的 WebVPN 访问被学校网关拒绝，请按上面的资格说明处理，不必反复重试密码。"
+                } else {
+                    "当前为校外网络：教务系统不再支持校外直接访问。可尝试「校外 WebVPN」（统一认证或企业微信扫码）；未订阅校园网也可以先直接尝试统一认证，是否可用以学校网关是否收录该账号为准。"
+                }
+            )
             CampusNetworkState.OFFLINE_OR_BLOCKED ->
                 add("暂未连通学校服务：请检查流量 / Wi-Fi 是否可用；校园网用户请先完成校园网认证。校外网络可尝试 WebVPN，未订阅校园网也可以先直接尝试统一认证，是否可用以学校网关为准。")
         }
-        if (!sessionReady && state == CampusNetworkState.OFF_CAMPUS_ONLY) {
+        if (!sessionReady && state == CampusNetworkState.OFF_CAMPUS_ONLY && !lastWebVpnDenied) {
             add("若提示「未在本地用户库注册」，说明该账号当前未获 WebVPN 校外访问权限，不是密码错误，不必反复重试密码；是否可用以学校网关为准。")
         }
     }

@@ -121,12 +121,12 @@ object WidgetScheduleHelper {
                 compactHeaderMeta = settings.campus.label.removeSuffix("校区"),
                 primaryTitle = "尚未同步课表",
                 highlightLocation = "点此导入广海教务",
-                compactSectionMeta = "支持校外免校园网",
+                compactSectionMeta = "支持校内直连 / 校外 WebVPN",
                 compactTimeOnly = "点击导入课表",
-                timeDetail = "支持校外免校园网",
+                timeDetail = "校外 WebVPN 以账号权限为准",
                 footerBadge = "",
                 oneLineTitle = "点击进入海屿空间同步课表",
-                oneLineSubtitle = "支持广海三校区 · 校外免校园网一键导入"
+                oneLineSubtitle = "支持广海三校区 · 校内直连 / 校外 WebVPN"
             )
         }
 

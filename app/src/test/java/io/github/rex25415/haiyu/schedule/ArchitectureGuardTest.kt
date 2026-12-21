@@ -285,7 +285,7 @@ class ArchitectureGuardTest {
             "登录页说明必须明确未订阅校园网也可以先直接尝试统一认证",
             portal.contains("未订阅校园网也可以先直接尝试统一认证")
         )
-        assertTrue("登录页说明必须把可用性归于学校网关", portal.contains("以学校网关是否收录该学号 / 账号权限为准"))
+        assertTrue("登录页说明必须把可用性归于学校网关", portal.contains("以学校网关的账号权限为准"))
         val onboarding = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleViewComponents.kt")
         assertTrue("空课表引导也应把可用性归于学校网关", onboarding.contains("是否可用以学校网关为准"))
 

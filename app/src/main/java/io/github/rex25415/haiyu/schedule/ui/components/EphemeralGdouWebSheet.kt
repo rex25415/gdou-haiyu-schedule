@@ -591,7 +591,7 @@ fun EphemeralGdouWebSheet(
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Text(
-                            text = "你的学号密码没错，学校 WebVPN 提示「未在本地用户库注册」表示这个账号当前未获校外访问权限。\n• 未订阅校园网也可以先直接尝试统一认证，是否可用以学校网关是否收录该账号为准；\n• 可回校连校园网后点「切校园网直连」同步，或导入同班分享码；也可按学校最新说明咨询 / 办理适用的 VPN 服务（是否收费、如何办理以学校为准）。",
+                            text = "你的学号密码没错，学校 WebVPN 提示「未在本地用户库注册」表示这个账号当前未获校外访问权限。\n• 这不是密码或网络问题，重复登录通常不会改变结果；若刚开通权限，可稍后重新登录再试。\n• 在校内连「海大校园网」后点「切校园网直连」同步，或导入同班分享码免登录看课；也可按学校最新说明咨询 VPN 服务（是否收费、如何办理以学校为准）。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )

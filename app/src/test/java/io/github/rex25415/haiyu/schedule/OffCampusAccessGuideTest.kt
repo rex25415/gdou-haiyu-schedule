@@ -125,7 +125,8 @@ class OffCampusAccessGuideTest {
         assertTrue(notice.contains("海屿分享码"))
         assertTrue(notice.contains(OffCampusAccessGuide.DISCLAIMER))
         assertTrue(notice.contains("不是学号密码错误"))
-        assertTrue(notice.contains("未订阅校园网也可以先直接尝试统一认证"))
+        assertTrue(notice.contains("重复登录通常不会改变结果"))
+        assertFalse("被拒后的说明不应再劝用户重复尝试同一登录", notice.contains("先直接尝试统一认证"))
         assertTrue(notice.contains("是否收费"))
         assertFalse(notice.contains("购买开通"))
         assertFalse(notice.contains("需向校园网运维方购买"))
@@ -161,6 +162,12 @@ class OffCampusAccessGuideTest {
         assertTrue(denied.contains("不是密码错误"))
         assertTrue(denied.contains("校外访问资格自查"))
         assertTrue(denied.contains("当前未获 WebVPN 校外访问权限"))
+
+        val deniedOffCampus = OffCampusAccessGuide.diagnosticAdvice(
+            CampusNetworkState.OFF_CAMPUS_ONLY, sessionReady = false, lastWebVpnDenied = true
+        ).joinToString("\n")
+        assertTrue(deniedOffCampus.contains("访问被学校网关拒绝"))
+        assertFalse("被拒后不应仍劝用户先直接尝试统一认证", deniedOffCampus.contains("先直接尝试统一认证"))
 
         val offline = OffCampusAccessGuide.diagnosticAdvice(
             CampusNetworkState.OFFLINE_OR_BLOCKED, sessionReady = false, lastWebVpnDenied = false
