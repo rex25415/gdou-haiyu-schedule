@@ -87,10 +87,24 @@ object WidgetScheduleHelper {
 
     /**
      * 基于当前课表快照与时刻解析重点课程展示信息，服务 4×1 单行胶囊与 2×2 极简方卡。
+     * 示例态（`demoDataActive`）只把左上角状态徽标换成「示例」，课程/地点等其余文案不变，
+     * 桌面一眼可辨且不新造布局；应用锁占位优先级在 provider 中位于本函数之前，不受影响。
      */
     fun resolveFocusClassSummary(
         snapshot: AppDataSnapshot,
         now: LocalDateTime = LocalDateTime.now()
+    ): FocusClassSummary {
+        val summary = resolveFocusClassSummaryInternal(snapshot, now)
+        return if (snapshot.settings.demoDataActive) {
+            summary.copy(badge = DEMO_WIDGET_BADGE)
+        } else {
+            summary
+        }
+    }
+
+    private fun resolveFocusClassSummaryInternal(
+        snapshot: AppDataSnapshot,
+        now: LocalDateTime
     ): FocusClassSummary {
         val settings = snapshot.settings
         val today = now.toLocalDate()

@@ -145,6 +145,13 @@ class ClassReminderReceiver : BroadcastReceiver() {
             ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
             return
         }
+        // 投递前二次校验（排程时已取消，这里兜住已入队/重投的旧闹钟）：示例态下课程/DDL/考试提醒与
+        // 每日简报一律不展示；清掉剩余提醒链（示例态下只保留小组件午夜刷新），不改用户开关原值。
+        val demoDataActive = AppRepository.getInstance(context).state.value.settings.demoDataActive
+        if (!shouldDeliverScheduledReminder(action, demoDataActive)) {
+            ClassReminderScheduler.rescheduleNextReminder(context)
+            return
+        }
         if (action == ACTION_DAILY_BRIEFING) {
             try {
                 val snapshot = AppRepository.getInstance(context).state.value

@@ -105,14 +105,17 @@ object AgendaBuilder {
      * - 仅在学期进行中（寒暑假/未开学不打扰）；
      * - 必须已有真实课程数据；
      * - 必须有可信的 lastSyncEpochMs（旧版数据为 0 时不瞎猜）；
+     * - 示例课表（`demoDataActive=true`）不是真实教务数据，不能对用户报「数据已 N 天未同步」；
      * - 距上次同步严格超过 [STALE_THRESHOLD_DAYS] 天；未来时间戳安全不提示。
      */
     fun shouldShowStaleSyncWarning(
         termPhase: TermWeekPhase,
         hasCourses: Boolean,
         lastSyncEpochMs: Long,
-        nowMs: Long
+        nowMs: Long,
+        isDemoData: Boolean = false
     ): Boolean {
+        if (isDemoData) return false
         if (termPhase != TermWeekPhase.IN_TERM || !hasCourses || lastSyncEpochMs <= 0L) return false
         if (nowMs <= lastSyncEpochMs) return false
         return nowMs - lastSyncEpochMs > STALE_THRESHOLD_DAYS * MILLIS_PER_DAY

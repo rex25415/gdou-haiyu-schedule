@@ -197,7 +197,8 @@ fun ScheduleScreen(
                 termPhase = termWeekInfo.phase,
                 hasCourses = snapshot.courses.isNotEmpty(),
                 lastSyncEpochMs = settings.lastSyncEpochMs,
-                nowMs = nowMs
+                nowMs = nowMs,
+                isDemoData = settings.demoDataActive
             )
         ) {
             AgendaBuilder.daysSinceSync(settings.lastSyncEpochMs, nowMs)
