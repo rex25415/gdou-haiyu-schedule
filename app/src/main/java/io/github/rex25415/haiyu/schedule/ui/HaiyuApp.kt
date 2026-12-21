@@ -723,7 +723,8 @@ fun HaiyuApp(
                                     },
                                     onGradesSynced = { grades, levelExams ->
                                         lastGradeSkipReason = null
-                                        ui.replaceSyncedGrades(grades, levelExams)
+                                        val digest = ui.replaceSyncedGrades(grades, levelExams)
+                                        digest
                                     },
                                     onExamsSynced = { exams -> ui.replaceSyncedExams(exams) },
                                     onGradeSkipReasonChanged = { reason -> lastGradeSkipReason = reason },
@@ -934,7 +935,7 @@ fun HaiyuApp(
                     },
                     onGradesScraped = { grades, levels ->
                         lastGradeSkipReason = null
-                        ui.replaceSyncedGrades(grades, levels)
+                        ui.replaceSyncedGrades(grades, levels)?.let { showToast(it) }
                     },
                     onExamsScraped = { exams -> ui.replaceSyncedExams(exams) },
                     onShowMessage = { showToast(it) },

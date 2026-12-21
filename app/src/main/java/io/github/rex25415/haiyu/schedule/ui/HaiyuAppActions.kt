@@ -9,6 +9,7 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.IcsExporter
 import io.github.rex25415.haiyu.schedule.data.ScheduleImageExporter
+import io.github.rex25415.haiyu.schedule.data.detectGradeChanges
 import io.github.rex25415.haiyu.schedule.data.inferDefaultSemesterMonday
 import io.github.rex25415.haiyu.schedule.data.inferDefaultTermLabel
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
@@ -314,8 +315,15 @@ internal class HaiyuAppActions(
         return detected
     }
 
-    fun replaceSyncedGrades(grades: List<GradeItem>, levelExams: List<LevelExamItem>) {
+    /**
+     * 应用同步回来的成绩，并返回本次同步的「新增 / 更正」摘要行（无变化或首次同步该学期时为 null）。
+     * 摘要在写入前基于当前 [AppRepository.state] 的旧成绩计算，写入本身仍走原来的合并逻辑。
+     */
+    fun replaceSyncedGrades(grades: List<GradeItem>, levelExams: List<LevelExamItem>): String? {
+        val previous = repo.state.value.grades
+        val digest = detectGradeChanges(previous, grades).summaryLine()
         repo.replaceSyncedGrades(grades, levelExams)
+        return digest
     }
 
     fun replaceSyncedExams(exams: List<ExamItem>) {

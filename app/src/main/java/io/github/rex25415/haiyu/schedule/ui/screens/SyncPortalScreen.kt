@@ -182,7 +182,7 @@ fun SyncPortalScreen(
     onToggleFavoriteBuilding: (GdouCampus, String) -> Unit = { _, _ -> },
     onToggleFavoriteClassroom: (GdouCampus, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
     onCoursesSynced: (List<CourseItem>, String?, Int, String, String, String, String, List<PracticeCourseItem>) -> GdouCampus?,
-    onGradesSynced: (List<GradeItem>, List<LevelExamItem>) -> Unit,
+    onGradesSynced: (List<GradeItem>, List<LevelExamItem>) -> String?,
     onExamsSynced: (List<ExamItem>) -> Unit,
     onGradeSkipReasonChanged: (String?) -> Unit = {},
     onShowMessage: (String) -> Unit,
@@ -543,10 +543,10 @@ fun SyncPortalScreen(
                 if (res.evalInterceptMessage != null) evalInterceptBanner = res.evalInterceptMessage
                 val gOk = res.gradesResult as? NativeCallResult.Success
                 if (gOk != null) {
-                    onGradesSynced(gOk.data.grades, gOk.data.levelExams)
+                    val gradeDigest = onGradesSynced(gOk.data.grades, gOk.data.levelExams)
                     extractGradeSkipReason(res.summaryText)?.let { onGradeSkipReasonChanged(it) }
-                    syncSuccessSummary = res.summaryText
-                    if (!isScreenActive) onShowMessage("成绩同步完成")
+                    syncSuccessSummary = if (gradeDigest != null) res.summaryText + " · " + gradeDigest else res.summaryText
+                    if (!isScreenActive) onShowMessage(if (gradeDigest != null) "成绩同步完成 · $gradeDigest" else "成绩同步完成")
                 } else {
                     onShowMessage(res.errorText ?: "成绩同步失败")
                 }
@@ -2094,8 +2094,9 @@ fun SyncPortalScreen(
                                         c.practiceCourses
                                     )
                                 }
+                                var gradeDigest: String? = null
                                 (outcome.gradesResult as? NativeCallResult.Success)?.data?.let { g ->
-                                    onGradesSynced(g.grades, g.levelExams)
+                                    gradeDigest = onGradesSynced(g.grades, g.levelExams)
                                 }
                                 (outcome.examsResult as? NativeCallResult.Success)?.data?.let { ex ->
                                     onExamsSynced(ex)
@@ -2105,7 +2106,7 @@ fun SyncPortalScreen(
                                 }
                                 if (outcome.summaryText.isNotBlank()) {
                                     extractGradeSkipReason(outcome.summaryText)?.let { onGradeSkipReasonChanged(it) }
-                                    syncSuccessSummary = outcome.summaryText
+                                    syncSuccessSummary = if (gradeDigest != null) outcome.summaryText + " · " + gradeDigest else outcome.summaryText
                                     if (!isScreenActive) onShowMessage("同步完成，数据已离线保存")
                                 } else {
                                     onShowMessage(outcome.errorText ?: "同步未获取到有效数据")
