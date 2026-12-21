@@ -175,6 +175,16 @@ fun AppUpdateDialog(
                     )
                 }
 
+                // 更新说明较长时，框内可滚动但没有滚动条：明确告诉用户还有多少条、可以上滑看完。
+                val noteBulletCount = release.releaseNotes.lines().count { it.trimStart().startsWith("• ") }
+                if (noteBulletCount > 0) {
+                    Text(
+                        text = "共 $noteBulletCount 条更新说明 · 框内上滑查看全部",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Text(
                     text = "覆盖安装会自动保留你的全部课表、作业 DDL、成绩与个性化设置。",
                     style = MaterialTheme.typography.labelSmall,

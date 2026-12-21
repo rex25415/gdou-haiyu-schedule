@@ -11,6 +11,7 @@ import android.widget.RemoteViews
 import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import java.time.LocalDateTime
 
@@ -36,6 +37,8 @@ class CountdownWidgetProvider : AppWidgetProvider() {
         if (intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
             val appContext = context.applicationContext
             WidgetAsyncRunner.launch(goAsync()) {
+                // IR-02：启动/迁移未就绪（或 3s 超时）时不按空状态刷新；保留旧桌面内容，下次触发自愈。
+                if (AppStartup.awaitReadyBlocking(AppStartup.SYSTEM_ENTRY_WAIT_TIMEOUT_MS) == null) return@launch
                 refreshAllWidgets(appContext)
                 ClassReminderScheduler.scheduleMidnightWidgetRefresh(appContext)
             }

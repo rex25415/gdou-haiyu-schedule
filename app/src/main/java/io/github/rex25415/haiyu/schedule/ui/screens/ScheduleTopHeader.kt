@@ -383,7 +383,7 @@ internal fun LargeFontWeekViewHint(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "大字号下日视图更清晰",
+                text = "周视图在大字号下会省略课名/地点",
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.Medium,
@@ -402,7 +402,8 @@ internal fun LargeFontWeekViewHint(
                         onClick = onSwitchToDayView
                     )
                     .semantics { contentDescription = "切换到日视图" }
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = "切到日视图",

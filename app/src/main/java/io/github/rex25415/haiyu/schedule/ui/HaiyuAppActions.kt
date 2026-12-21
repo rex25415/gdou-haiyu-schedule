@@ -9,6 +9,8 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.IcsExporter
 import io.github.rex25415.haiyu.schedule.data.ScheduleImageExporter
+import io.github.rex25415.haiyu.schedule.data.inferDefaultSemesterMonday
+import io.github.rex25415.haiyu.schedule.data.inferDefaultTermLabel
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
@@ -29,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 /**
  * root 传给四个子屏的「纯动作」回调实现：只做 repo/系统调用、提示与副作用编排，
@@ -96,6 +100,24 @@ internal class HaiyuAppActions(
     fun loadDemoData() {
         runBulkAcademicOperation(toastAfterSuccess = { "已加载示例数据" }) {
             repo.loadDemoData()
+        }
+    }
+
+    /**
+     * 退出示例课表：清空示例数据，并把学期名称/开学日期恢复为首次安装时的推断默认值
+     * （否则 academicYearLabel 会残留「<校区>示例课表」，空欢迎页头部仍显示示例标签）。
+     */
+    fun exitDemoData() {
+        runBulkAcademicOperation(toastAfterSuccess = { "已退出示例课表，回到欢迎页" }) {
+            val today = LocalDate.now()
+            repo.clearAllAcademicData()
+            repo.updateSettings {
+                it.copy(
+                    academicYearLabel = inferDefaultTermLabel(today),
+                    semesterStartDate = inferDefaultSemesterMonday(today).format(DateTimeFormatter.ISO_LOCAL_DATE),
+                    totalWeeks = 20
+                )
+            }
         }
     }
 
@@ -500,7 +522,7 @@ internal class HaiyuAppActions(
 
     fun ignoreUpdateVersion(version: String) {
         repo.updateSettings { it.copy(ignoredUpdateVersion = version) }
-        showToast("已忽略 v$version 自动弹窗（随时可在「设置 → 应用更新」手动升级）")
+        showToast("已忽略 v$version 的自动更新提醒（随时可在「设置 → 外观、备份与关于 → 应用更新」手动检查升级）")
     }
 
     fun clearJwBrowserSession() {

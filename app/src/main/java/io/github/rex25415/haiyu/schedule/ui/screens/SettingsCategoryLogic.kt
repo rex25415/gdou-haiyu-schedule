@@ -57,11 +57,12 @@ fun isSettingsCategoryExpanded(currentExpandedKey: String?, category: SettingsCa
 fun settingsCategorySummary(
     category: SettingsCategory,
     settings: AppSettings,
-    autoBackupCount: Int = 0
+    autoBackupCount: Int = 0,
+    deviceLockSecure: Boolean = true
 ): String = when (category) {
     SettingsCategory.SCHEDULE_DISPLAY -> scheduleDisplaySummary(settings)
     SettingsCategory.REMINDERS -> remindersSummary(settings)
-    SettingsCategory.PRIVACY_SECURITY -> privacySecuritySummary(settings)
+    SettingsCategory.PRIVACY_SECURITY -> privacySecuritySummaryForDisplay(settings, deviceLockSecure)
     SettingsCategory.CAMPUS_TERM -> campusTermSummary(settings)
     SettingsCategory.APPEARANCE_BACKUP_ABOUT -> appearanceBackupAboutSummary(settings, autoBackupCount)
 }
@@ -96,13 +97,15 @@ internal fun remindersSummary(settings: AppSettings): String {
  * 1.3× 两行预算（≤28em，见 SettingsCategorySummaryTest 的 worstCase 用例）下没有空间再加一个
  * 第五个独立 token，因此把小组件状态与“应用锁开”折叠进同一段：
  * - 应用锁开：`应用锁开5分钟·组件隐藏`（跟随开关打开，桌面小组件不显示详情）/ `…·组件常显`（用户显式关闭跟随）；
+ *   宽限 0 与卡内文案一致写 `应用锁每次验证·组件隐藏/常显`；
  * - 应用锁关：`应用锁关 · 小组件跟随`（跟随开关打开，等开锁后生效）/ `应用锁关 · 小组件常显`。
  * 这样最坏组合（开锁+宽限5+防截屏+锁屏隐私+成绩遮罩）约 27.84em，仍在 28em 预算内。
  */
 internal fun privacySecuritySummary(settings: AppSettings): String {
     val appLock = if (settings.appLockEnabled) {
         val widgetWhenLocked = if (settings.widgetFollowsAppLock) "组件隐藏" else "组件常显"
-        "应用锁开${settings.appLockGraceMinutes}分钟·$widgetWhenLocked"
+        val grace = if (settings.appLockGraceMinutes == 0) "每次验证" else "开${settings.appLockGraceMinutes}分钟"
+        "应用锁$grace·$widgetWhenLocked"
     } else {
         val widgetWhenUnlocked = if (settings.widgetFollowsAppLock) "小组件跟随" else "小组件常显"
         "应用锁关 · $widgetWhenUnlocked"
@@ -111,6 +114,30 @@ internal fun privacySecuritySummary(settings: AppSettings): String {
     val lockScreen = if (settings.lockScreenPrivacy) "锁屏隐私开" else "锁屏隐私关"
     val grades = if (settings.privacyShieldGrades) "成绩遮罩开" else "成绩遮罩关"
     return "$appLock · $capture · $lockScreen · $grades"
+}
+
+/**
+ * 折叠态隐私摘要（带设备锁屏安全状态）：
+ * [privacySecuritySummary] 只读 settings，无法知道系统锁屏是否已被移除；而应用锁开启但设备没有
+ * 安全锁屏时实际处于 fail-open（不拦截进入，见 SecuritySettingsCard）。折叠摘要必须如实写
+ * 「应用锁待恢复（系统锁屏已移除）」，不能继续写「应用锁开」；宽限 0 与卡内「每次验证」统一口径。
+ * 其余 token（防截屏/锁屏隐私/成绩遮罩等）原样沿用 [privacySecuritySummary] 的结果。
+ */
+internal fun privacySecuritySummaryForDisplay(
+    settings: AppSettings,
+    deviceLockSecure: Boolean = true
+): String {
+    val base = privacySecuritySummary(settings)
+    if (!settings.appLockEnabled || deviceLockSecure) return base
+    // fail-open：应用锁已开启但系统锁屏被移除 → 不拦截进入。首 token 换成醒目告警，
+    // 并把小组件状态（组件隐藏/常显）保留在告警之后；其余 token 原样保留。
+    val widgetWhenLocked = if (settings.widgetFollowsAppLock) "组件隐藏" else "组件常显"
+    val rest = base.substringAfter(" · ", "")
+    return if (rest.isBlank()) {
+        "应用锁待恢复（系统锁屏已移除） · $widgetWhenLocked"
+    } else {
+        "应用锁待恢复（系统锁屏已移除） · $widgetWhenLocked · $rest"
+    }
 }
 
 /** 学期与校区：校区 + 学期名称 + 总周数 + 开学第一周星期一（mm-dd）。 */
@@ -122,8 +149,8 @@ internal fun campusTermSummary(settings: AppSettings): String {
     return "$campusShort · ${settings.academicYearLabel} · ${settings.totalWeeks}周 · $monthDay 开学"
 }
 
-/** 外观、备份与关于：主题色 + 深浅模式 + 自动快照份数 + 是否自定义壁纸。 */
+/** 外观、备份与关于：自动快照份数（数据安全状态最重要，放最前）+ 主题色 + 深浅模式 + 是否自定义壁纸。 */
 internal fun appearanceBackupAboutSummary(settings: AppSettings, autoBackupCount: Int): String {
     val wallpaper = if (settings.scheduleBgFileName.isNotBlank()) "自定义壁纸" else "默认背景"
-    return "${settings.themePalette.label} · ${settings.darkMode.label} · ${autoBackupCount.coerceAtLeast(0)} 份自动快照 · $wallpaper"
+    return "${autoBackupCount.coerceAtLeast(0)} 份自动快照 · ${settings.themePalette.label} · ${settings.darkMode.label} · $wallpaper"
 }

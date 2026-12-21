@@ -3,6 +3,7 @@ package io.github.rex25415.haiyu.schedule.widget
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 
 /**
@@ -25,6 +26,8 @@ class WidgetRefreshReceiver : BroadcastReceiver() {
         if (intent?.action != ACTION_REFRESH_ALL_WIDGETS) return
         val appContext = context.applicationContext
         WidgetAsyncRunner.launch(goAsync()) {
+            // IR-02：启动未就绪（或 3s 超时）时保留旧桌面内容，待下次刷新自愈。
+            if (AppStartup.awaitReadyBlocking(AppStartup.SYSTEM_ENTRY_WAIT_TIMEOUT_MS) == null) return@launch
             WidgetScheduleHelper.refreshAllWidgets(appContext)
             ClassReminderScheduler.scheduleMidnightWidgetRefresh(appContext)
         }

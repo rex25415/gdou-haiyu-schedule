@@ -156,6 +156,7 @@ fun HaiyuApp(
     var pendingEncryptedImport by remember { mutableStateOf<PendingEncryptedImport?>(null) }
     var isDecryptingImport by remember { mutableStateOf(false) }
     var encryptedImportError by remember { mutableStateOf<String?>(null) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
 
     // Zero-permission legacy package (cn.gdou.haiyu.schedule <= v2.7.0) detection off the UI thread!
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -757,6 +758,7 @@ fun HaiyuApp(
                                     },
                                     onSelectCampus = { campus -> ui.selectCampus(campus) },
                                     onLoadDemoData = { ui.loadScheduleDemoData() },
+                                    onExitDemoData = { ui.exitDemoData() },
                                     onToggleShowNonCurrentWeek = { ui.toggleShowNonCurrentWeek() },
                                     onSaveCourse = { course -> ui.saveCourse(course) },
                                     onDeleteCourse = { id -> ui.deleteCourse(id) },
@@ -882,12 +884,8 @@ fun HaiyuApp(
                                     onCopyShareCode = { ui.copyShareCode(it) },
                                     onImportShareCode = { importShareCode(it) },
                                     onLoadDemoData = { ui.loadDemoData() },
-                                    onLogoutJwSession = {
-                                        cancelHostSync()
-                                        ui.clearJwBrowserSession()
-                                        isJwLoggedIn = false
-                                        showToast("已彻底退出教务账号并清除浏览器缓存")
-                                    },
+                                    // 退出登录属于不可撤销的会话操作：先弹二次确认，确认后才清理（取消无副作用）。
+                                    onLogoutJwSession = { showLogoutConfirm = true },
                                     onClearAllData = { ui.clearAllAcademicData() },
                                     onOpenCampusServices = { showCampusServicesSheet = true },
                                     safetySnapshotSummary = safetySnapshotInfo?.let { info ->
@@ -1059,8 +1057,26 @@ fun HaiyuApp(
             AppUpdateDialog(
                 release = pendingRelease,
                 onDismiss = { showUpdateDialog = false },
-                onIgnoreVersion = { ver -> ui.ignoreUpdateVersion(ver) },
+                onIgnoreVersion = { ver ->
+                    ui.ignoreUpdateVersion(ver)
+                    // 「忽略此版本」后当次会话同步熄灭设置红点/更新大卡/关于页状态，避免刚忽略又催更。
+                    availableUpdate = null
+                    updateStatusSummary = null
+                },
                 onShowMessage = { showToast(it) }
+            )
+        }
+
+        if (showLogoutConfirm) {
+            HaiyuLogoutConfirmDialog(
+                onDismiss = { showLogoutConfirm = false },
+                onConfirm = {
+                    showLogoutConfirm = false
+                    cancelHostSync()
+                    ui.clearJwBrowserSession()
+                    isJwLoggedIn = false
+                    showToast("已退出教务账号并清除登录缓存，本地课表与成绩不受影响")
+                }
             )
         }
 

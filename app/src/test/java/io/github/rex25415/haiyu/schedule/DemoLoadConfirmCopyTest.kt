@@ -1,0 +1,85 @@
+package io.github.rex25415.haiyu.schedule
+
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.ui.demoExitConfirmCopy
+import io.github.rex25415.haiyu.schedule.ui.demoLoadConfirmCopy
+import io.github.rex25415.haiyu.schedule.ui.hasAnyAcademicData
+import io.github.rex25415.haiyu.schedule.ui.isDemoSchedule
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 首次使用「先看示例」的确认文案与示例态判定（纯 JVM）：
+ * - 完全空态（无课程/成绩/考试/DDL）用非破坏性文案：不问「覆盖」、不要求先导出备份、不承诺可撤销；
+ * - 只要有任何真实学业数据，保持原来的强警示与「仍要加载示例」确认键；
+ * - 示例态只认 loadDemoData 写入的「示例课表」标签。
+ */
+class DemoLoadConfirmCopyTest {
+
+    private fun course() = CourseItem(
+        name = "示例课程",
+        dayOfWeek = 1,
+        startSection = 1,
+        endSection = 2,
+        weeks = listOf(1, 2)
+    )
+
+    @Test
+    fun emptySnapshot_usesNonDestructiveCopy() {
+        val snapshot = AppDataSnapshot()
+        assertFalse(hasAnyAcademicData(snapshot))
+        val copy = demoLoadConfirmCopy(snapshot)
+        assertEquals("加载示例课表体验？", copy.title)
+        assertEquals("加载示例", copy.confirmLabel)
+        assertFalse(copy.isDestructive)
+        assertFalse("空态不应再说覆盖当前数据: ${copy.message}", copy.message.contains("覆盖"))
+        assertFalse("空态不应要求先导出备份: ${copy.message}", copy.message.contains("导出全量备份"))
+        assertFalse("空态无从撤销，不应承诺撤销快照: ${copy.message}", copy.message.contains("撤销上一次"))
+        assertTrue("空态文案应说明不联网/不影响真实数据: ${copy.message}", copy.message.contains("不联网"))
+        assertTrue("空态文案应给出后续登录同步或清空示例的路径: ${copy.message}", copy.message.contains("登录教务"))
+        // 过期路径已补全中间分组
+        assertTrue(copy.message.contains("设置 → 外观、备份与关于 → 桌面小组件与数据备份"))
+    }
+
+    @Test
+    fun anyRealAcademicData_keepsDestructiveCopy() {
+        val withCourse = AppDataSnapshot(courses = listOf(course()))
+        val withTask = AppDataSnapshot(tasks = listOf(TodoTaskItem(title = "作业")))
+        val withExam = AppDataSnapshot(exams = listOf(ExamItem(courseName = "考试", examTimeRaw = "2026-12-28(09:00-11:00)")))
+        listOf(withCourse, withTask, withExam).forEach { snapshot ->
+            assertTrue(hasAnyAcademicData(snapshot))
+            val copy = demoLoadConfirmCopy(snapshot)
+            assertEquals("用示例数据覆盖当前数据？", copy.title)
+            assertEquals("仍要加载示例", copy.confirmLabel)
+            assertTrue(copy.isDestructive)
+            assertTrue(copy.message.contains("会替换现有的课程、成绩、考试与作业 DDL"))
+            assertTrue(copy.message.contains("撤销上一次批量覆盖"))
+            // 旧文案一直省略的中间分组已补全
+            assertTrue(copy.message.contains("设置 → 外观、备份与关于 → 桌面小组件与数据备份"))
+            assertFalse(copy.message.contains("「设置 → 桌面小组件与数据备份」"))
+        }
+    }
+
+    @Test
+    fun demoExitCopy_explainsScopeAndConfirmLabel() {
+        val copy = demoExitConfirmCopy()
+        assertEquals("退出示例并返回欢迎页？", copy.title)
+        assertEquals("退出示例", copy.confirmLabel)
+        assertTrue(copy.message.contains("只影响本机示例数据"))
+        assertTrue(copy.message.contains("欢迎页"))
+    }
+
+    @Test
+    fun isDemoSchedule_onlyMatchesDemoLabel() {
+        assertFalse(isDemoSchedule(AppDataSnapshot()))
+        assertFalse(isDemoSchedule(AppDataSnapshot(settings = AppSettings(academicYearLabel = "2026-2027 第一学期"))))
+        assertTrue(isDemoSchedule(AppDataSnapshot(settings = AppSettings(academicYearLabel = "湖光校区示例课表"))))
+        assertTrue(isDemoSchedule(AppDataSnapshot(settings = AppSettings(academicYearLabel = "海滨校区示例课表"))))
+    }
+}

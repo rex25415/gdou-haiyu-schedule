@@ -111,6 +111,8 @@ internal fun SettingsCategoryDirectoryRow(
         label = "settingsCategoryChevron"
     )
     val indexLabel = (category.ordinal + 1).toString().padStart(2, '0')
+    // 2.0× 字号下原 2 行会把「锁屏隐私/成绩遮罩/简报时刻」等尾部状态省略；超大字号放宽到 3 行。
+    val summaryMaxLines = if (LocalDensity.current.fontScale >= 1.6f) 3 else 2
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -155,7 +157,7 @@ internal fun SettingsCategoryDirectoryRow(
                 text = settingsSummaryForDisplay(summary),
                 style = HaiyuEditorial.Meta,
                 color = colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = summaryMaxLines,
                 overflow = TextOverflow.Ellipsis
             )
         }

@@ -660,7 +660,7 @@ class AppUpdateManagerTest {
     }
 
     @Test
-    fun cleanReleaseNotesStripsVerifyFooterAndTruncatesAtLineBoundary() {
+    fun cleanReleaseNotesStripsVerifyFooterConvertsBulletsAndKeepsLongNotesComplete() {
         val sampleBody = buildString {
             appendLine("## 🌊 海屿空间 v3.3.0")
             appendLine("💬 致各位海大同学：这是精简的人话版更新内容。")
@@ -688,14 +688,54 @@ class AppUpdateManagerTest {
             - 文件名：HaiyuSchedule-GDOU-v3.4.0.apk
         """.trimIndent()
         val markedClean = AppUpdateManager.cleanReleaseNotes(markedBody)
-        assertEquals("- 新功能 A：桌面极简方卡优化\n- 新功能 B：自动清理临时缓存", markedClean)
+        assertEquals("• 新功能 A：桌面极简方卡优化\n• 新功能 B：自动清理临时缓存", markedClean)
 
         val longLines = (1..30).joinToString("\n") { i ->
             "- 第 $i 条完整更新说明：保证在任何屏幕宽度下都不会截断在半个词语中间。"
         }
-        val truncated = AppUpdateManager.cleanReleaseNotes(longLines)
-        assertTrue(truncated.length <= 900)
+        val kept = AppUpdateManager.cleanReleaseNotes(longLines)
+        // 旧上限 900 会把 30 条说明砍掉大半；现在弹窗默认上限 5000，必须整段保留。
+        assertTrue(kept.length > 900)
+        assertTrue(kept.endsWith("中间。"))
+        assertTrue(kept.lines().all { it.startsWith("• 第 ") })
+    }
+
+    @Test
+    fun cleanReleaseNotesKeepsAllBulletsIncludingVerificationAndHonestBoundary() {
+        // 结构仿 v3.9.2（intro + 6 条 bullet，总长 > 900）：900 字旧上限会丢掉最后两条。
+        val body = buildString {
+            appendLine("## 🌊 海屿空间 v3.9.2")
+            appendLine("这一版只练内功，修掉同步竞态、落盘丢失、撤销恢复丢数据等一批问题，并把同步引擎拆成职责清晰的组件。")
+            appendLine()
+            appendLine("- 🔐 **同步更可靠**：" + "旧会话的迟到响应不再覆盖新登录；".repeat(12))
+            appendLine("- 💾 **数据更抗摔**：" + "落盘失败保留待写快照并有界退避重试；".repeat(14))
+            appendLine("- 🧵 **更少主线程卡顿**：" + "批量学业操作移出主线程并加同步代际门禁；".repeat(12))
+            appendLine("- 🧭 **结构更好维护**：" + "同步引擎拆出四个职责清晰的组件；".repeat(12))
+            appendLine("- 🧪 **验证**：632 项 JVM 单测 / 60 套件全绿，Android Lint 0 errors。")
+            appendLine("- ⚠️ **如实说明的边界**：冷启动首帧仍会同步读取一次本地初始快照，已列为下一版首要项。")
+            appendLine("---")
+            appendLine("### 📦 安装与校验信息")
+            appendLine("- SHA-256：`29a9198544edc63f324cc721d8a2729bb271aa653533c681a08c280331a9ca27`")
+        }
+        val cleaned = AppUpdateManager.cleanReleaseNotes(body)
+        assertTrue("fixture 应超过旧上限 900 字（实际 ${cleaned.length}）", cleaned.length > 900)
+        assertTrue(cleaned.contains("验证"))
+        assertTrue(cleaned.contains("如实说明的边界"))
+        assertFalse(cleaned.contains("SHA-256"))
+        assertFalse("bullet 不应再以原始 Markdown 连字符开头", cleaned.contains("\n- "))
+        assertTrue(cleaned.lines().count { it.startsWith("• ") } == 6)
+        assertTrue(cleaned.length <= AppUpdateManager.RELEASE_NOTES_MAX_CHARS)
+    }
+
+    @Test
+    fun cleanReleaseNotesStillTruncatesPathologicalLengthAtLineBoundary() {
+        val huge = (1..200).joinToString("\n") { i ->
+            "- 第 $i 条完整更新说明：保证在任何屏幕宽度下都不会截断在半个词语中间。"
+        }
+        val truncated = AppUpdateManager.cleanReleaseNotes(huge)
+        assertTrue(truncated.length <= AppUpdateManager.RELEASE_NOTES_MAX_CHARS)
         assertTrue(truncated.endsWith("中间。"))
+        assertTrue(truncated.lines().all { it.startsWith("• 第 ") })
     }
 
     @Test
@@ -722,7 +762,7 @@ class AppUpdateManagerTest {
             listOf("https://ghfast.top/"),
             parsed!!.mirrorPrefixes
         )
-        assertEquals("- 精简摘要", parsed.releaseNotes)
+        assertEquals("• 精简摘要", parsed.releaseNotes)
 
         val routes = AppUpdateManager.buildDownloadRoutes(parsed)
         assertEquals(2, routes.size)

@@ -808,7 +808,9 @@ private fun TasksContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onToggleDone(task.id) }
+                                .clickable(
+                                    onClickLabel = if (task.isDone) "标记为未完成" else "标记为已完成"
+                                ) { onToggleDone(task.id) }
                                 .padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

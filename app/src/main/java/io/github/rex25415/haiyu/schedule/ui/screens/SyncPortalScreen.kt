@@ -114,6 +114,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
 import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
+import io.github.rex25415.haiyu.schedule.ui.HaiyuLogoutConfirmDialog
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
@@ -247,6 +248,7 @@ fun SyncPortalScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var diagnosticDialogText by remember { mutableStateOf<String?>(null) }
     var showOffCampusGuide by rememberSaveable { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     // 离线新鲜度每分钟刷新一次即可（只驱动一处“N 分钟前”文案，开销可忽略）。
     var freshnessNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -1001,17 +1003,8 @@ fun SyncPortalScreen(
                                     },
                                     onClick = {
                                         showOverflowMenu = false
-                                        nativeEngine.clearAllCookiesAndCache()
-                                        try { android.webkit.WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
-                                        sessionState = PortalSessionUiState.NEEDS_AUTH
-                                        lastWebVpnDenied = false
-                                        evalInterceptBanner = null
-                                        pendingAutoActionAfterAuth = null
-                                        returnScheduleAfterQuickRefresh = false
-                                        manualChannelSelected = false
-                                        lastAuthResumeUrl = activeChannel.authStartUrl()
-                                        sessionStatusHint = "已清除登录缓存，请重新认证"
-                                        onShowMessage("已清除教务会话与登录缓存")
+                                        // 先走共用二次确认；确认后才真正清理登录态，取消无副作用。
+                                        showLogoutConfirm = true
                                     }
                                 )
                             }
@@ -1397,8 +1390,9 @@ fun SyncPortalScreen(
                                                 text = "校外 WebVPN",
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
+                                                maxLines = 2,
+                                                softWrap = true,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         SegmentedButton(
@@ -1421,8 +1415,9 @@ fun SyncPortalScreen(
                                                 text = "校园网直连",
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
+                                                maxLines = 2,
+                                                softWrap = true,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -1495,11 +1490,17 @@ fun SyncPortalScreen(
                                                     shape = RoundedCornerShape(10.dp),
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .height(40.dp)
+                                                        .heightIn(min = 40.dp)
                                                 ) {
                                                     Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(modifier = Modifier.width(6.dp))
-                                                    Text("免登录 · 导入同班课表分享码", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        "免登录 · 导入同班课表分享码",
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
@@ -1511,9 +1512,15 @@ fun SyncPortalScreen(
                                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                                         modifier = Modifier
                                                             .weight(1f)
-                                                            .height(38.dp)
+                                                            .heightIn(min = 38.dp)
                                                     ) {
-                                                        Text("切校园网直连", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                        Text(
+                                                            "切校园网直连",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
                                                     }
                                                     OutlinedButton(
                                                         onClick = {
@@ -1529,11 +1536,17 @@ fun SyncPortalScreen(
                                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                                         modifier = Modifier
                                                             .weight(1f)
-                                                            .height(38.dp)
+                                                            .heightIn(min = 38.dp)
                                                     ) {
                                                         Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(15.dp))
                                                         Spacer(modifier = Modifier.width(4.dp))
-                                                        Text("试企微扫码", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                        Text(
+                                                            "试企微扫码",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
                                                     }
                                                 }
                                                 TextButton(
@@ -1571,11 +1584,16 @@ fun SyncPortalScreen(
                                                     },
                                                     shape = RoundedCornerShape(10.dp),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                    modifier = Modifier.height(34.dp)
+                                                    modifier = Modifier.heightIn(min = 34.dp)
                                                 ) {
                                                     Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(14.dp))
                                                     Spacer(modifier = Modifier.width(5.dp))
-                                                    Text("反馈此异常（自动带脱敏诊断）", fontSize = 11.5.sp, maxLines = 1)
+                                                    Text(
+                                                        "反馈此异常（自动带脱敏诊断）",
+                                                        fontSize = 11.5.sp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
                                             }
                                         }
@@ -1791,6 +1809,27 @@ fun SyncPortalScreen(
                 }
             }
         }
+    }
+
+    // 退出当前教务账号 / 清除登录缓存：与设置「关于」共用同一个二次确认对话框。
+    if (showLogoutConfirm) {
+        HaiyuLogoutConfirmDialog(
+            onDismiss = { showLogoutConfirm = false },
+            onConfirm = {
+                showLogoutConfirm = false
+                nativeEngine.clearAllCookiesAndCache()
+                try { android.webkit.WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
+                sessionState = PortalSessionUiState.NEEDS_AUTH
+                lastWebVpnDenied = false
+                evalInterceptBanner = null
+                pendingAutoActionAfterAuth = null
+                returnScheduleAfterQuickRefresh = false
+                manualChannelSelected = false
+                lastAuthResumeUrl = activeChannel.authStartUrl()
+                sessionStatusHint = "已清除登录缓存，请重新认证"
+                onShowMessage("已退出教务账号并清除登录缓存，本地数据不受影响")
+            }
+        )
     }
 
     // Diagnostic Dialog
