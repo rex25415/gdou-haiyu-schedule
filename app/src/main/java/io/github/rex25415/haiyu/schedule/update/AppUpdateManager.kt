@@ -121,6 +121,11 @@ object AppUpdateManager {
     )
 
     const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L // 12 hours
+    /**
+     * 更新弹窗展示的 release notes 上限（按行边界截断）：v3.9.x 的说明约 1300–1900 字，
+     * 旧上限 900 会在正文中间悄悄砍掉「验证」「如实说明的边界」等整条内容，故放宽到 5000。
+     */
+    internal const val RELEASE_NOTES_MAX_CHARS = 5000
 
     /**
      * 只信任本仓库 GitHub Release 的官方 APK 地址：协议、host、端口与下载路径前缀缺一不可。
@@ -497,6 +502,8 @@ object AppUpdateManager {
                 .replace(Regex("\\[([^\\]]+)]\\(https?://[^)]+\\)"), "$1")
                 .replace("**", "")
                 .replace("`", "")
+                // Markdown 列表项统一成「• 」：弹窗是纯文本 Text，不再把原始 "- " 连字符直接露给用户。
+                .replace(Regex("^\\s*[-*+]\\s+"), "• ")
                 .trimEnd()
         }
 
@@ -504,7 +511,7 @@ object AppUpdateManager {
             .joinToString("\n")
             .replace(Regex("\n{3,}"), "\n\n")
             .trim()
-        val cleaned = truncateAtLineBoundary(collapsed, maxChars = 900)
+        val cleaned = truncateAtLineBoundary(collapsed, maxChars = RELEASE_NOTES_MAX_CHARS)
         return cleaned.ifBlank { "优化体验并修复已知问题，建议更新到最新版本。" }
     }
 

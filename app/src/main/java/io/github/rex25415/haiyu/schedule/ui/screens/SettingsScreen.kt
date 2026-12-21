@@ -68,6 +68,8 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
+import io.github.rex25415.haiyu.schedule.ui.isDeviceSecureNow
+import io.github.rex25415.haiyu.schedule.ui.demoLoadConfirmCopy
 import io.github.rex25415.haiyu.schedule.ui.components.AboutUpdateWorkbenchSheet
 import io.github.rex25415.haiyu.schedule.ui.components.AppearanceWorkbenchSheet
 import io.github.rex25415.haiyu.schedule.ui.components.BellScheduleReferenceDialog
@@ -151,11 +153,14 @@ fun SettingsScreen(
     var notificationsEnabled by remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
+    // 折叠摘要要如实反映应用锁是否真的在保护：设备没有安全锁屏时应用锁处于 fail-open（不拦截）。
+    var deviceLockSecure by remember { mutableStateOf(isDeviceSecureNow(context)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 exactAlarmGranted = ClassReminderScheduler.canScheduleExactAlarms(context)
                 notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                deviceLockSecure = isDeviceSecureNow(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -444,7 +449,12 @@ fun SettingsScreen(
                                 val expanded = isSettingsCategoryExpanded(expandedCategoryKey, category)
                                 SettingsCategoryDirectoryRow(
                                     category = category,
-                                    summary = settingsCategorySummary(category, settings, autoBackupCount),
+                                    summary = settingsCategorySummary(
+                                        category = category,
+                                        settings = settings,
+                                        autoBackupCount = autoBackupCount,
+                                        deviceLockSecure = deviceLockSecure
+                                    ),
                                     expanded = expanded,
                                     onToggle = {
                                         expandedCategoryKey = toggledSettingsCategoryKey(expandedCategoryKey, category)
@@ -681,23 +691,19 @@ fun SettingsScreen(
     }
 
     if (showLoadDemoConfirm) {
+        // 与课表空态共用同一套文案：没有任何学业数据时不再说「覆盖当前数据」，有真实数据保持强警示。
+        val demoCopy = demoLoadConfirmCopy(snapshot)
         AlertDialog(
             onDismissRequest = { showLoadDemoConfirm = false },
-            title = { Text("用示例数据覆盖当前数据？") },
-            text = {
-                Text(
-                    "加载示例课表会替换现有的课程、成绩、考试与作业 DDL，并重置学期设置。" +
-                        "建议先返回「换机迁移与本地备份」导出全量备份；确认后会自动保存操作前快照，" +
-                        "可在「桌面小组件与数据备份」撤销上一次批量覆盖。"
-                )
-            },
+            title = { Text(demoCopy.title) },
+            text = { Text(demoCopy.message) },
             confirmButton = {
                 Button(
                     onClick = {
                         showLoadDemoConfirm = false
                         onLoadDemoData()
                     }
-                ) { Text("仍要加载示例") }
+                ) { Text(demoCopy.confirmLabel) }
             },
             dismissButton = {
                 TextButton(onClick = { showLoadDemoConfirm = false }) { Text("取消") }

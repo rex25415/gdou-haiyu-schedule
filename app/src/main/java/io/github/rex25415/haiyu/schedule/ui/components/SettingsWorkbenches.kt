@@ -1066,7 +1066,7 @@ fun AboutUpdateWorkbenchSheet(
         ) {
             WorkbenchSheetHeader(
                 overline = "海屿空间 · 关于",
-                title = "应用更新、开源与隐私合规"
+                title = "应用更新、分享与开源合规"
             )
 
             EditorialCard(

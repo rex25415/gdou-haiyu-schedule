@@ -29,8 +29,9 @@ class SettingsCategorySummaryTest {
     private fun summary(
         category: SettingsCategory,
         settings: AppSettings,
-        autoBackupCount: Int = 0
-    ): String = settingsCategorySummary(category, settings, autoBackupCount)
+        autoBackupCount: Int = 0,
+        deviceLockSecure: Boolean = true
+    ): String = settingsCategorySummary(category, settings, autoBackupCount, deviceLockSecure)
 
     // ---------------------------------------------------------------------
     // 分组顺序 / 默认折叠 / 手风琴
@@ -233,11 +234,17 @@ class SettingsCategorySummaryTest {
             summary(SettingsCategory.PRIVACY_SECURITY, allStrict)
         )
 
-        // 宽限时间 0/1/5 都要实时反映
-        listOf(0, 1, 5).forEach { grace ->
+        // 宽限时间 1/5 如实反映；0 分钟与卡内口径一致写「每次验证」，不再写「宽限0分钟」
+        listOf(1, 5).forEach { grace ->
             val s = summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(appLockEnabled = true, appLockGraceMinutes = grace))
             assertTrue("宽限 $grace 分钟应出现在摘要: $s", s.contains("宽限${grace}分钟"))
         }
+        val everyTime = summary(
+            SettingsCategory.PRIVACY_SECURITY,
+            defaults.copy(appLockEnabled = true, appLockGraceMinutes = 0)
+        )
+        assertTrue("0 分钟应写「每次验证」: $everyTime", everyTime.startsWith("应用锁开（每次验证）"))
+        assertFalse("不应再出现「宽限0分钟」: $everyTime", everyTime.contains("宽限0分钟"))
 
         // 每个隐私开关单独改动都应改变摘要
         assertNotEquals(
@@ -252,6 +259,41 @@ class SettingsCategorySummaryTest {
             summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(appLockEnabled = true)),
             summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(appLockEnabled = true, appLockGraceMinutes = 5))
         )
+    }
+
+    @Test
+    fun privacySummary_failOpen_neverClaimsAppLockIsOn() {
+        val locked = AppSettings(
+            appLockEnabled = true,
+            appLockGraceMinutes = 5,
+            screenCaptureProtected = true,
+            lockScreenPrivacy = true,
+            privacyShieldGrades = true
+        )
+        // 系统锁屏仍安全：维持原口径
+        assertEquals(
+            "应用锁开（宽限5分钟） · 防截屏开 · 锁屏隐私开 · 成绩遮罩开",
+            summary(SettingsCategory.PRIVACY_SECURITY, locked, deviceLockSecure = true)
+        )
+        // 系统锁屏已被移除：应用锁实际 fail-open（不拦截），折叠摘要绝不能继续写「应用锁开」
+        val failOpen = summary(SettingsCategory.PRIVACY_SECURITY, locked, deviceLockSecure = false)
+        assertEquals(
+            "应用锁待恢复（系统锁屏已移除） · 防截屏开 · 锁屏隐私开 · 成绩遮罩开",
+            failOpen
+        )
+        assertFalse("fail-open 时不得出现『应用锁开』: $failOpen", failOpen.contains("应用锁开"))
+        // 应用锁本来关闭时，摘要不因设备锁屏状态而变
+        assertEquals(
+            summary(SettingsCategory.PRIVACY_SECURITY, AppSettings(), deviceLockSecure = true),
+            summary(SettingsCategory.PRIVACY_SECURITY, AppSettings(), deviceLockSecure = false)
+        )
+        // 宽限 0 + fail-open：以「待恢复」优先（宽限值此时无意义）
+        val failOpenEveryTime = summary(
+            SettingsCategory.PRIVACY_SECURITY,
+            locked.copy(appLockGraceMinutes = 0),
+            deviceLockSecure = false
+        )
+        assertTrue(failOpenEveryTime.startsWith("应用锁待恢复（系统锁屏已移除）"))
     }
 
     @Test
@@ -293,7 +335,7 @@ class SettingsCategorySummaryTest {
     fun appearanceSummary_reflectsTheme_darkMode_autoBackupCount_andWallpaper() {
         val defaults = AppSettings()
         assertEquals(
-            "海屿薄荷青 · 跟随系统 · 0 份自动快照 · 默认背景",
+            "0 份自动快照 · 海屿薄荷青 · 跟随系统 · 默认背景",
             summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, defaults)
         )
 
@@ -303,8 +345,13 @@ class SettingsCategorySummaryTest {
             scheduleBgFileName = "my-wallpaper.jpg"
         )
         assertEquals(
-            "深海蔚蓝 · 深色模式 · 3 份自动快照 · 自定义壁纸",
+            "3 份自动快照 · 深海蔚蓝 · 深色模式 · 自定义壁纸",
             summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, autoBackupCount = 3)
+        )
+        // 数据安全状态最重要：快照份数排在主题/深浅/壁纸之前，折叠两行时优先保留
+        assertTrue(
+            summary(SettingsCategory.APPEARANCE_BACKUP_ABOUT, custom, autoBackupCount = 3)
+                .startsWith("3 份自动快照 · ")
         )
 
         // 主题 / 深浅模式 / 快照份数 / 壁纸任意一项变化，摘要都实时变化

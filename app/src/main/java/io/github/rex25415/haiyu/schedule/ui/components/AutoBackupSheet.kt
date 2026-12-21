@@ -211,8 +211,9 @@ private fun AutoBackupCard(
     onRestore: () -> Unit,
     onDelete: () -> Unit
 ) {
+    // 整卡不再可点：恢复动作只由下方显式按钮承担（读屏每行 2 个动作：查看差异并恢复 / 删除），
+    // 避免「整卡 + 箭头描述 + 文字按钮」把同一个恢复动作重复朗读/多出焦点。
     Surface(
-        onClick = onRestore,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
@@ -269,7 +270,7 @@ private fun AutoBackupCard(
                 }
                 Icon(
                     Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "查看差异并恢复",
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )

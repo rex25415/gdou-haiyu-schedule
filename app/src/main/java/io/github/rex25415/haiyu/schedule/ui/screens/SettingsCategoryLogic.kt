@@ -57,11 +57,12 @@ fun isSettingsCategoryExpanded(currentExpandedKey: String?, category: SettingsCa
 fun settingsCategorySummary(
     category: SettingsCategory,
     settings: AppSettings,
-    autoBackupCount: Int = 0
+    autoBackupCount: Int = 0,
+    deviceLockSecure: Boolean = true
 ): String = when (category) {
     SettingsCategory.SCHEDULE_DISPLAY -> scheduleDisplaySummary(settings)
     SettingsCategory.REMINDERS -> remindersSummary(settings)
-    SettingsCategory.PRIVACY_SECURITY -> privacySecuritySummary(settings)
+    SettingsCategory.PRIVACY_SECURITY -> privacySecuritySummaryForDisplay(settings, deviceLockSecure)
     SettingsCategory.CAMPUS_TERM -> campusTermSummary(settings)
     SettingsCategory.APPEARANCE_BACKUP_ABOUT -> appearanceBackupAboutSummary(settings, autoBackupCount)
 }
@@ -103,6 +104,27 @@ internal fun privacySecuritySummary(settings: AppSettings): String {
     return "$appLock · $capture · $lockScreen · $grades"
 }
 
+/**
+ * 折叠态隐私摘要（带设备锁屏安全状态）：
+ * [privacySecuritySummary] 只读 settings，无法知道系统锁屏是否已被移除；而应用锁开启但设备没有
+ * 安全锁屏时实际处于 fail-open（不拦截进入，见 SecuritySettingsCard）。折叠摘要必须如实写
+ * 「应用锁待恢复（系统锁屏已移除）」，不能继续写「应用锁开」；宽限 0 与卡内「每次验证」统一口径。
+ * 其余 token（防截屏/锁屏隐私/成绩遮罩等）原样沿用 [privacySecuritySummary] 的结果。
+ */
+internal fun privacySecuritySummaryForDisplay(
+    settings: AppSettings,
+    deviceLockSecure: Boolean = true
+): String {
+    val base = privacySecuritySummary(settings)
+    if (!settings.appLockEnabled) return base
+    val lockToken = when {
+        !deviceLockSecure -> "应用锁待恢复（系统锁屏已移除）"
+        settings.appLockGraceMinutes == 0 -> "应用锁开（每次验证）"
+        else -> "应用锁开（宽限${settings.appLockGraceMinutes}分钟）"
+    }
+    return base.replaceFirst(Regex("^应用锁开（[^）]*）"), lockToken)
+}
+
 /** 学期与校区：校区 + 学期名称 + 总周数 + 开学第一周星期一（mm-dd）。 */
 internal fun campusTermSummary(settings: AppSettings): String {
     val startDate = settings.semesterStartDate
@@ -112,8 +134,8 @@ internal fun campusTermSummary(settings: AppSettings): String {
     return "$campusShort · ${settings.academicYearLabel} · ${settings.totalWeeks}周 · $monthDay 开学"
 }
 
-/** 外观、备份与关于：主题色 + 深浅模式 + 自动快照份数 + 是否自定义壁纸。 */
+/** 外观、备份与关于：自动快照份数（数据安全状态最重要，放最前）+ 主题色 + 深浅模式 + 是否自定义壁纸。 */
 internal fun appearanceBackupAboutSummary(settings: AppSettings, autoBackupCount: Int): String {
     val wallpaper = if (settings.scheduleBgFileName.isNotBlank()) "自定义壁纸" else "默认背景"
-    return "${settings.themePalette.label} · ${settings.darkMode.label} · ${autoBackupCount.coerceAtLeast(0)} 份自动快照 · $wallpaper"
+    return "${autoBackupCount.coerceAtLeast(0)} 份自动快照 · ${settings.themePalette.label} · ${settings.darkMode.label} · $wallpaper"
 }

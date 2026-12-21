@@ -1059,7 +1059,11 @@ fun EmptyClassroomPane(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(HaiyuEditorial.CardRadius))
-                        .clickable(role = Role.Button, onClick = onGoToWebLogin)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "去登录教务",
+                            onClick = onGoToWebLogin
+                        )
                 ) {
                     Row(
                         modifier = Modifier
@@ -1094,7 +1098,7 @@ fun EmptyClassroomPane(
                         }
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = "去登录",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.rex25415.haiyu.schedule.data.AutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.BackupContentSummary
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
@@ -92,6 +93,65 @@ internal fun buildFullBackupRestoreMessage(
         if (settingsOnlyWarning != null) {
             append(settingsOnlyWarning).append('\n')
         }
-        append("建议先导出当前全量备份；确认后会先保存操作前快照，可在「设置 → 桌面小组件与数据备份」撤销上一次批量覆盖。")
+        append("建议先导出当前全量备份；确认后会先保存操作前快照，可在「设置 → 外观、备份与关于 → 桌面小组件与数据备份」撤销上一次批量覆盖。")
     }
 }
+
+/** 「加载示例课表」二次确认的三段文案；[isDestructive] 为 true 时表示会覆盖真实学业数据。 */
+internal data class DemoLoadConfirmCopy(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val isDestructive: Boolean
+)
+
+/** 纯判断：当前是否已有任何学业数据（决定「加载示例」用非破坏性文案还是强警示）。 */
+internal fun hasAnyAcademicData(snapshot: AppDataSnapshot): Boolean =
+    snapshot.courses.isNotEmpty() || snapshot.practiceCourses.isNotEmpty() ||
+        snapshot.grades.isNotEmpty() || snapshot.levelExams.isNotEmpty() ||
+        snapshot.exams.isNotEmpty() || snapshot.tasks.isNotEmpty()
+
+/** 示例态判定：loadDemoData 固定把 academicYearLabel 写成「<校区>示例课表」（与变更历史/档案同一约定）。 */
+internal fun isDemoSchedule(snapshot: AppDataSnapshot): Boolean =
+    snapshot.settings.academicYearLabel.contains("示例课表")
+
+/**
+ * 空态（无课程/成绩/考试/DDL 等任何学业数据）加载示例时，用非破坏性文案：
+ * 没有数据可覆盖、也没有操作前快照可撤销，不应再问「用示例数据覆盖当前数据？」或要求先导出备份。
+ * 一旦已有真实数据，保持原有强警示（会替换课程/成绩/考试/DDL 并重置学期）。
+ */
+internal fun demoLoadConfirmCopy(snapshot: AppDataSnapshot): DemoLoadConfirmCopy {
+    return if (!hasAnyAcademicData(snapshot)) {
+        DemoLoadConfirmCopy(
+            title = "加载示例课表体验？",
+            message = "将载入示例课程、成绩、考场与作业 DDL 供离线浏览，并把学期设为示例（20 周）。" +
+                "示例只保存在本机，不联网、不上传，不会影响任何真实数据。\n\n" +
+                "之后可直接登录教务同步自己的课表，或在「设置 → 外观、备份与关于 → 桌面小组件与数据备份」清空示例。",
+            confirmLabel = "加载示例",
+            isDestructive = false
+        )
+    } else {
+        DemoLoadConfirmCopy(
+            title = "用示例数据覆盖当前数据？",
+            message = "加载示例课表会替换现有的课程、成绩、考试与作业 DDL，并重置学期设置。" +
+                "建议先返回「设置 → 外观、备份与关于 → 桌面小组件与数据备份」导出全量备份；确认后会自动保存操作前快照，" +
+                "可在「设置 → 外观、备份与关于 → 桌面小组件与数据备份」撤销上一次批量覆盖。",
+            confirmLabel = "仍要加载示例",
+            isDestructive = true
+        )
+    }
+}
+
+/** 退出示例前的二次确认文案（只清空示例数据，回到首次使用的欢迎页）。 */
+internal data class DemoExitConfirmCopy(
+    val title: String,
+    val message: String,
+    val confirmLabel: String
+)
+
+internal fun demoExitConfirmCopy(): DemoExitConfirmCopy = DemoExitConfirmCopy(
+    title = "退出示例并返回欢迎页？",
+    message = "将清空当前示例课表、示例成绩、示例考场与示例作业 DDL，并回到首次使用的欢迎页。" +
+        "只影响本机示例数据，不会联网、不会上传；之后可重新加载示例或直接登录教务同步自己的课表。",
+    confirmLabel = "退出示例"
+)

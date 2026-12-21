@@ -57,7 +57,7 @@ class HaiyuAppSupportTest {
         assertFalse(text.contains("仅含个性化设置"))
         assertTrue(
             text.endsWith(
-                "建议先导出当前全量备份；确认后会先保存操作前快照，可在「设置 → 桌面小组件与数据备份」撤销上一次批量覆盖。"
+                "建议先导出当前全量备份；确认后会先保存操作前快照，可在「设置 → 外观、备份与关于 → 桌面小组件与数据备份」撤销上一次批量覆盖。"
             )
         )
     }

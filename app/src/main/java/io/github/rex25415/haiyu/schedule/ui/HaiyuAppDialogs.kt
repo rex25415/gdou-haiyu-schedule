@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -376,6 +377,40 @@ internal fun HaiyuLegacyInstallDialog(
                     }
                 }
             ) { Text(if (hasMigrated) "稍后再说" else "先打开旧版") }
+        }
+    )
+}
+
+/**
+ * 退出教务账号 / 清除登录缓存的二次确认（设置「关于」与教务页溢出菜单共用）：
+ * - 只清登录态与网页缓存；本机课表、成绩、DDL 等学业数据不受影响；
+ * - 取消无副作用；确认键用错误色，文案不再说「彻底」。
+ */
+@Composable
+internal fun HaiyuLogoutConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("退出教务账号并清除登录缓存？") },
+        text = {
+            Text(
+                "将清除本机保存的教务登录态、Cookie 与网页缓存；课表、成绩、作业 DDL 等本地数据不受影响。\n\n" +
+                    "下次同步教务时需要重新登录，校外使用 WebVPN 可能需要企业微信扫码或二次验证。"
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                )
+            ) { Text("退出并清除") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
 }
