@@ -1,7 +1,9 @@
 # 海屿空间 · 后端架构说明（2026-12-20 后端攻坚后）
 
-> 代码基线：v3.9.1（`0137587`）→ 本分支 `backend-overhaul/2026-12-20`。**本轮未发布、未改版本号（仍 391 / 3.9.1）**。
+> 代码基线：v3.9.1（`0137587`）→ 本分支 `backend-overhaul/2026-12-20`。**本文档记录的是该轮未发布时点的快照**（后来该轮已作为 v3.9.2 发布）。
 > 本文描述改造后的实际代码结构；行数为 `Measure-Object -Line` 口径（同一口径下 `GdouNativeSyncEngine.kt` 3515 → 2627 行，-25.3%）。
+>
+> **后续变更（2026-12-21，v3.10.0）**：本文描述的 IR-02「部分修复/延期」（构造期同步 `safetySnapshotStore.readInfo()`、主快照读取与迁移写回在主线程）已在 v3.10.0 关闭——新增 `HaiyuApplication` / `AppStartup` / `AppBootLoader` / `BootPrefs` 与 loading/error 壳，主快照、迁移写回、安全快照摘要全部在启动 IO 读取；`RepositoryBackupCoordinator` 的安全摘要改由 `initialSafetyInfo` 传入，`ensureDailyAutoBackupIfNeeded` 的目录扫描/哈希移出 `stateLock`；`RepositoryBackupOps` 仍负责每日快照提交与 revision 复核。v3.10.0 的完整变更、验证与已知边界见 `CHANGELOG.md` 的 v3.10.0 条目。
 
 ## 1. 总览
 
