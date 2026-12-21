@@ -26,6 +26,23 @@ object GdouSyncScript {
     const val URL_DIRECT_CAS_WFW =
         "https://authserver.gdou.edu.cn/authserver/login?service=https%3A%2F%2Fwfw.gdou.edu.cn%2F"
 
+    /**
+     * 纯函数：Cookie 头里是否确实有非空的 CASTGC（精确匹配 Cookie 名，大小写不敏感）。
+     *
+     * WebView 侧查询 CASTGC 必须传完整登录路径 [URL_AUTH_SERVER]（不能传站点根 `/`）：
+     * 学校 CAS 签发的 CASTGC 是 `Path=/authserver`，`CookieManager.getCookie("https://authserver.gdou.edu.cn/")`
+     * 因路径不匹配取不到它，会把刚完成统一认证的会话误判为无 TGC，进而让用户重复登录。
+     * 原生引擎同样查询 `casLoginEndpoint` 对应的 `/authserver/login`。
+     */
+    fun hasDirectCasTgcInCookieHeader(cookieHeader: String?): Boolean =
+        cookieHeader.orEmpty().split(';').any { part ->
+            val eq = part.indexOf('=')
+            if (eq <= 0) return@any false
+            val name = part.substring(0, eq).trim()
+            val value = part.substring(eq + 1).trim().trim('"')
+            name.equals("CASTGC", ignoreCase = true) && value.isNotEmpty()
+        }
+
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 

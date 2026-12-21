@@ -269,10 +269,10 @@ fun EphemeralGdouWebSheet(
     }
 
     fun hasDirectCasTgcCookie(): Boolean = try {
-        CookieManager.getInstance()
-            .getCookie("https://authserver.gdou.edu.cn/")
-            .orEmpty()
-            .contains("CASTGC=", ignoreCase = true)
+        // CASTGC 的 Path=/authserver，必须查 /authserver/login；查询站点根 "/" 因路径不匹配会误判无 TGC，
+        // 把已过统一认证的用户再次丢回登录页（企业微信仅拿到网关 ticket、没有 CASTGC 时仍须继续转发）。
+        val cookieHeader = CookieManager.getInstance().getCookie(GdouSyncScript.URL_AUTH_SERVER)
+        GdouSyncScript.hasDirectCasTgcInCookieHeader(cookieHeader)
     } catch (_: Throwable) {
         false
     }
@@ -591,7 +591,7 @@ fun EphemeralGdouWebSheet(
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Text(
-                            text = "你的学号密码没错，但学校 WebVPN 通常仅对已开通校园网的学号放行。\n• 在校内连一下校园网点「切校园网直连」刷新一次，整学期课表即可永久离线保存；\n• 在校外也可直接导入同班同学的分享码免登录看课，或试企微扫码：",
+                            text = "你的学号密码没错，学校 WebVPN 提示「未在本地用户库注册」表示这个账号当前未获校外访问权限。\n• 未订阅校园网也可以先直接尝试统一认证，是否可用以学校网关是否收录该账号为准；\n• 可回校连校园网后点「切校园网直连」同步，或导入同班分享码；也可按学校最新说明咨询 / 办理适用的 VPN 服务（是否收费、如何办理以学校为准）。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )

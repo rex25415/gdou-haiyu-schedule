@@ -455,6 +455,57 @@ class GdouSyncScriptTest {
     }
 
     @Test
+    fun directCasTgcProbeUsesAuthserverPathAndOnlyAcceptsRealNonEmptyCookie() {
+        // WebView 的 CookieManager 查询 URL 必须匹配 CASTGC 的 Path=/authserver，不能用站点根 "/"。
+        val probe = java.net.URI(GdouSyncScript.URL_AUTH_SERVER)
+        assertEquals("https", probe.scheme)
+        assertEquals("authserver.gdou.edu.cn", probe.host)
+        assertEquals("/authserver/login", probe.path)
+        assertTrue("查询路径必须位于 /authserver 下", probe.path.startsWith("/authserver"))
+
+        assertTrue(GdouSyncScript.hasDirectCasTgcInCookieHeader("route=r; CASTGC=TGT-STUDENT-OK; JSESSIONID=j"))
+        assertTrue(GdouSyncScript.hasDirectCasTgcInCookieHeader("castgc=tgt-case-insensitive"))
+        assertTrue(GdouSyncScript.hasDirectCasTgcInCookieHeader("CASTGC=\"TGT-QUOTED\""))
+        listOf(
+            null,
+            "",
+            "route=r; JSESSIONID=j",
+            "wengine_vpn_ticket=gateway-only",
+            "CASTGC=",
+            "CASTGC=   ",
+            "CASTGC=\"\"",
+            "XCASTGC=TGT-NOT-TGC",
+            "OTHER=CASTGC=TGT-NOT-A-COOKIE-NAME",
+            "CASTGC",
+        ).forEach { header ->
+            assertFalse("不应把空值/伪 Cookie 当 CASTGC：$header", GdouSyncScript.hasDirectCasTgcInCookieHeader(header))
+        }
+
+        // 同一落地页：真实存在非空 CASTGC 才立即交还原生引擎；仅企微网关 ticket 仍留在弹窗内转发。
+        val portalUrl = "https://webvpn.gdou.edu.cn/"
+        val realTgc = GdouSyncScript.hasDirectCasTgcInCookieHeader("CASTGC=TGT-REAL")
+        val gatewayOnly = GdouSyncScript.hasDirectCasTgcInCookieHeader("wengine_vpn_ticket=gateway-only")
+        assertEquals(
+            GdouSyncScript.WebVpnPortalLandingAction.HANDOFF,
+            GdouSyncScript.resolveWebVpnPortalLandingAction(
+                url = portalUrl,
+                hasDirectCasTgc = realTgc,
+                hasWebVpnTicket = true,
+                hasForwardedIntoVpnJw = false
+            )
+        )
+        assertEquals(
+            GdouSyncScript.WebVpnPortalLandingAction.FORWARD_TO_PROXIED_JW,
+            GdouSyncScript.resolveWebVpnPortalLandingAction(
+                url = portalUrl,
+                hasDirectCasTgc = gatewayOnly,
+                hasWebVpnTicket = true,
+                hasForwardedIntoVpnJw = false
+            )
+        )
+    }
+
+    @Test
     fun probeCacheInvalidatesImmediatelyWhenNetworkSignatureChanges() {
         val campusSig = NetworkChannelProbe.formatNetworkSignature("101", hasWifiOrEthernet = true, hasCellular = false, hasVpn = false)
         val cellularSig = NetworkChannelProbe.formatNetworkSignature("102", hasWifiOrEthernet = false, hasCellular = true, hasVpn = false)
