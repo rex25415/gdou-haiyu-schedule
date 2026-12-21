@@ -13,6 +13,19 @@ internal data class LockScreenPublicContent(
 )
 
 /**
+ * 锁屏脱敏策略（纯函数，fail-closed）：
+ * - `lockScreenPrivacy` 开启 → 脱敏；
+ * - `appLockEnabled` 开启 → 同样脱敏（通知详情本身就是锁屏后的隐私面，不要求用户先手动打开锁屏隐私）；
+ * - 设置未知/读取异常（[settingsKnown]=false）→ 脱敏。
+ * 只有三者都不成立（已知设置、两项都关）才允许锁屏显示完整详情。
+ */
+internal fun shouldRedactLockScreenNotification(
+    lockScreenPrivacy: Boolean,
+    appLockEnabled: Boolean,
+    settingsKnown: Boolean = true
+): Boolean = !settingsKnown || lockScreenPrivacy || appLockEnabled
+
+/**
  * 锁屏通知隐私的纯逻辑部分：
  * 不接收、不拼接任何课程名/教师/教室/座位号/DDL 标题/简报正文，只按类型返回固定通用文案，
  * 从结构上保证锁屏 publicVersion 不可能带入私密内容。解锁后的原通知仍由完整内容构建。

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 冷启动窗口 / Compose 首帧前的纸色底（与 Coastal Editorial 默认 Mint Light 背景一致） -->
+    <color name="haiyu_window_bg">#F4EFE4</color>
     <color name="widget_title">#0B4F4A</color>
     <color name="widget_accent">#0E8A7D</color>
     <color name="widget_text_primary">#132A27</color>

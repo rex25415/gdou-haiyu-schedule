@@ -147,4 +147,112 @@ class ArchitectureGuardTest {
             sync.contains("HaiyuAppActions.bulkAcademicOpInFlight.get()")
         )
     }
+
+    @Test
+    fun bootIsAsynchronousOnIoAndNeverExposesEmptySnapshotToMainThread() {
+        val manifest = readMain("AndroidManifest.xml")
+        assertTrue("manifest 必须注册 HaiyuApplication", manifest.contains("android:name=\".HaiyuApplication\""))
+        val application = readMain("java/io/github/rex25415/haiyu/schedule/HaiyuApplication.kt")
+        assertTrue("Application.onCreate 只调度 AppStartup.start", application.contains("AppStartup.start("))
+        assertFalse(
+            "Application.onCreate 不得同步 loadInitialSnapshot/readInfo",
+            application.contains("loadInitialSnapshot") || application.contains("readInfo(")
+        )
+        val repo = readMain("java/io/github/rex25415/haiyu/schedule/data/AppRepository.kt")
+        assertFalse("AppRepository 不得再同步调用 loadInitialSnapshot()", repo.contains("loadInitialSnapshot"))
+        assertTrue("AppRepository 构造必须接收已加载快照", repo.contains("initialSnapshot: AppDataSnapshot"))
+        assertTrue(
+            "Ready 前主线程 getInstance 必须抛错（不返回空/默认快照），后台线程等待启动落定",
+            repo.contains("Looper.getMainLooper()") && repo.contains("IllegalStateException") && repo.contains("awaitReadyBlocking()")
+        )
+        val backupOps = readMain("java/io/github/rex25415/haiyu/schedule/data/RepositoryBackupOps.kt")
+        assertFalse(
+            "安全快照摘要不得在构造期同步 readInfo()",
+            backupOps.contains("MutableStateFlow(safetySnapshotStore.readInfo())")
+        )
+        assertTrue("安全快照摘要经 initialSafetyInfo 传入", backupOps.contains("initialSafetyInfo: SafetySnapshotInfo? = null"))
+        val bootLoader = readMain("java/io/github/rex25415/haiyu/schedule/data/AppBootLoader.kt")
+        assertTrue(
+            "主快照读取/迁移写回与安全摘要读取集中在 AppBootLoader（在 IO 调用）",
+            bootLoader.contains("loadInitialSnapshot()") && bootLoader.contains("readInfo()")
+        )
+        val startup = readMain("java/io/github/rex25415/haiyu/schedule/data/AppStartup.kt")
+        assertTrue(startup.contains("Dispatchers.IO"))
+        assertTrue(startup.contains("awaitReadyBlocking") && startup.contains("awaitReady("))
+        assertTrue("启动失败状态必须存在", startup.contains("AppBootState.Failed"))
+        val main = readMain("java/io/github/rex25415/haiyu/schedule/MainActivity.kt")
+        assertFalse("MainActivity 不得再直接 getInstance（含 onStart/onStop）", main.contains("AppRepository.getInstance"))
+        assertTrue(
+            "MainActivity 必须按 bootState 渲染壳/错误壳/Ready 内容",
+            main.contains("AppStartup.bootState") && main.contains("is AppBootState.Loading ->") &&
+                main.contains("is AppBootState.Failed ->") && main.contains("is AppBootState.Ready ->") &&
+                main.contains("HaiyuBootShell(") && main.contains("HaiyuBootErrorShell(")
+        )
+        assertTrue("onStop 只在 Ready 后 flush", main.contains("AppStartup.readyOrNull()?.flushBlocking(2000L)"))
+        assertTrue("onStart 只在 Ready 后 retryPersistNow", main.contains("AppStartup.readyOrNull()?.retryPersistNow()"))
+        // 锁屏遮罩主题：HaiyuTheme 必须在 MainActivity gate 里包住 AppLockGuard（此前遮罩用 M3 默认浅底/紫）。
+        val readyStart = main.indexOf("private fun HaiyuReadyContent(")
+        assertTrue("找不到 HaiyuReadyContent", readyStart >= 0)
+        val readyBody = main.substring(readyStart)
+        val themeIdx = readyBody.indexOf("HaiyuTheme(")
+        val guardIdx = readyBody.indexOf("AppLockGuard(")
+        assertTrue("HaiyuTheme 必须是 AppLockGuard 的外层（theme=$themeIdx guard=$guardIdx）", themeIdx in 0 until guardIdx)
+        // 壳阶段不得出现任何数据读取/AppLockGuard/HaiyuApp 组合。
+        val loadingBranch = main.substring(main.indexOf("is AppBootState.Loading ->"), main.indexOf("is AppBootState.Failed ->"))
+        assertFalse("Loading 分支只能画壳", loadingBranch.contains("AppLockGuard") || loadingBranch.contains("HaiyuApp("))
+    }
+
+    @Test
+    fun coldStartWindowUsesEditorialPaperColorsAndSplashBackground() {
+        val themes = readMain("res/values/themes.xml")
+        val themesV28 = readMain("res/values-v28/themes.xml")
+        val themesV31 = readMain("res/values-v31/themes.xml")
+        assertTrue(themes.contains("android:windowBackground\">@color/haiyu_window_bg"))
+        assertTrue("v28 样式覆盖同一主题，也必须带 windowBackground", themesV28.contains("android:windowBackground\">@color/haiyu_window_bg"))
+        assertTrue(themesV31.contains("android:windowBackground\">@color/haiyu_window_bg"))
+        assertTrue(themesV31.contains("android:windowSplashScreenBackground\">@color/haiyu_window_bg"))
+        assertTrue(readMain("res/values/colors.xml").contains("name=\"haiyu_window_bg\">#F4EFE4"))
+        assertTrue(readMain("res/values-night/colors.xml").contains("name=\"haiyu_window_bg\">#0B1714"))
+    }
+
+    @Test
+    fun notificationPrivacyIsFailClosedCoversAppLockAndReceiverAwaitsBoot() {
+        val scheduler = readMain("java/io/github/rex25415/haiyu/schedule/reminder/ClassReminderScheduler.kt")
+        val privacyStart = scheduler.indexOf("private fun isLockScreenPrivacyEnabled(")
+        assertTrue("找不到 isLockScreenPrivacyEnabled", privacyStart >= 0)
+        val body = scheduler.substring(privacyStart, minOf(scheduler.length, privacyStart + 900))
+        assertTrue("启动未就绪必须先脱敏", body.contains("AppStartup.readyOrNull() ?: return true"))
+        assertTrue("应用锁开启时同样脱敏", body.contains("appLockEnabled = settings.appLockEnabled"))
+        assertTrue(
+            "读取异常必须 fail-closed 返回 true",
+            Regex("""catch \(_: Throwable\) \{\s+true\s+\}""").containsMatchIn(body)
+        )
+        assertFalse("隐私函数不得再有任何 return false", body.contains("return false"))
+        val helpers = readMain("java/io/github/rex25415/haiyu/schedule/reminder/ReminderPrivacyHelpers.kt")
+        assertTrue(
+            "纯函数策略：未知/锁屏隐私/应用锁任一成立即脱敏",
+            helpers.contains("shouldRedactLockScreenNotification") &&
+                helpers.contains("!settingsKnown || lockScreenPrivacy || appLockEnabled")
+        )
+        val receiver = readMain("java/io/github/rex25415/haiyu/schedule/reminder/ClassReminderReceiver.kt")
+        assertTrue("接收器读仓库前必须在 IO 协程 awaitReady", receiver.contains("AppStartup.awaitReady(appContext"))
+    }
+
+    @Test
+    fun dailyBackupScanAndContentHashStayOutsideStateLock() {
+        val ops = readMain("java/io/github/rex25415/haiyu/schedule/data/RepositoryBackupOps.kt")
+        val fnStart = ops.indexOf("fun ensureDailyAutoBackupIfNeeded(")
+        assertTrue("找不到 ensureDailyAutoBackupIfNeeded", fnStart >= 0)
+        val body = ops.substring(fnStart, minOf(ops.length, fnStart + 3000))
+        val scanIdx = body.indexOf("val scan = cachedOrNull ?: withAutoStore { autoBackupStore.scan() }")
+        val hashIdx = body.indexOf("val currentHash = autoBackupStore.contentHashOf(current)")
+        val hookIdx = body.indexOf("onAfterDailyBackupScan?.invoke()")
+        val saveIdx = body.indexOf("autoBackupStore.saveOnScan(")
+        assertTrue(
+            "scan / 内容哈希必须在加锁提交（saveOnScan）之前，且由测试钩子隔开（$scanIdx,$hashIdx,$hookIdx,$saveIdx）",
+            scanIdx in 0 until hashIdx && hashIdx < hookIdx && hookIdx < saveIdx
+        )
+        assertTrue("锁内必须复核 revision 与当前状态", body.contains("autoBackupRevision != startRevision || currentState() != current"))
+        assertTrue("已缓存初始 scan 时不应再扫目录", body.contains("cachedInitialScan?.takeIf { cachedInitialScanRevision == autoBackupRevision }"))
+    }
 }

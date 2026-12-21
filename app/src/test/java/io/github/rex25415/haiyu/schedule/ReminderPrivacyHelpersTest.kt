@@ -10,6 +10,7 @@ import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
 import io.github.rex25415.haiyu.schedule.reminder.lockScreenPublicContent
 import io.github.rex25415.haiyu.schedule.reminder.nextDailyBriefingTriggerMs
 import io.github.rex25415.haiyu.schedule.reminder.nextDailyBriefingTriggerMsForMinuteOfDay
+import io.github.rex25415.haiyu.schedule.reminder.shouldRedactLockScreenNotification
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +19,37 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 class ReminderPrivacyHelpersTest {
+
+    @Test
+    fun lockScreenRedactionIsFailClosedAndAlsoCoversAppLock() {
+        // lockScreenPrivacy / appLockEnabled / settingsKnown → 是否必须脱敏
+        val table = listOf(
+            Triple(false, false, true) to false,
+            Triple(true, false, true) to true,
+            Triple(false, true, true) to true,   // 应用锁开启即脱敏（即使没单独开锁屏隐私）
+            Triple(true, true, true) to true,
+            Triple(false, false, false) to true, // 设置未知/读取异常 → fail-closed
+            Triple(true, false, false) to true,
+            Triple(false, true, false) to true
+        )
+        for ((input, expected) in table) {
+            val (lockScreenPrivacy, appLockEnabled, known) = input
+            assertEquals(
+                "privacy=$lockScreenPrivacy appLock=$appLockEnabled known=$known",
+                expected,
+                shouldRedactLockScreenNotification(
+                    lockScreenPrivacy = lockScreenPrivacy,
+                    appLockEnabled = appLockEnabled,
+                    settingsKnown = known
+                )
+            )
+        }
+        assertEquals(
+            "默认参数必须把未知视作已知（仅靠 settingsKnown 显式 false 表示未知）",
+            false,
+            shouldRedactLockScreenNotification(lockScreenPrivacy = false, appLockEnabled = false)
+        )
+    }
 
     @Test
     fun lockScreenPublicContentIsGenericAndContainsNoSensitiveFields() {

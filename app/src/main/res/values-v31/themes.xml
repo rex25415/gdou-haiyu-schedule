@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ 系统闪屏：底色与启动窗口/Compose loading 壳的纸色一致（默认图标沿用 launcher icon）。 -->
+    <style name="Theme.HaiyuSchedule" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowBackground">@color/haiyu_window_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/haiyu_window_bg</item>
+    </style>
+</resources>

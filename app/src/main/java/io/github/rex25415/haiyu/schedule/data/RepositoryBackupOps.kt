@@ -17,9 +17,10 @@ import java.util.concurrent.ThreadFactory
  * 都在 AppRepository 传入的同一把 [stateLock] 内通过 [currentState] 重读、再经 [persist] 写入，
  * 保证与设置/壁纸/同步等其它写者互斥；[persist] 内部仍走 AppRepository 的单线程持久化队列。
  *
- * 启动性能：[autoBackupInfo] 的初始值不再在构造线程同步扫描 `auto_backups/`（最多 12 份完整快照）；
- * 构造只调度一次后台加载（或注入的 [initialAutoBackupLoader]），扫描完成后在 [stateLock] 内用版本号
- * （[autoBackupRevision]）校验再发布，避免把更早开始的扫描结果覆盖到期间已经更新过的列表上。
+ * 启动性能（IR-02）：[autoBackupInfo] 与 [safetySnapshotInfo] 都不再在构造线程同步读盘——
+ * 安全快照摘要由启动 IO 读完经 [initialSafetyInfo] 传入；自动快照目录（最多 12 份完整快照）仍只调度一次后台加载
+ * （或注入的 [initialAutoBackupLoader]），扫描完成后在 [stateLock] 内用版本号（[autoBackupRevision]）校验再发布，
+ * 避免把更早开始的扫描结果覆盖到期间已经更新过的列表上。
  * 本类只新增一个 daemon 加载线程（可用 [loadExecutor] 替换），不直接写主数据文件。
  */
 internal class RepositoryBackupCoordinator(
@@ -42,9 +43,13 @@ internal class RepositoryBackupCoordinator(
     /** 仅测试注入：替换初始自动快照加载器（默认：旧单槽迁移 + 全量列表）。 */
     private val initialAutoBackupLoader: (() -> List<AutoBackupInfo>)? = null,
     /** 仅测试注入：撤销快照在锁外读取/迁移之后、加锁提交之前调用，用于复现并发替换快照的竞态。 */
-    private val onAfterSafetySnapshotRead: (() -> Unit)? = null
+    private val onAfterSafetySnapshotRead: (() -> Unit)? = null,
+    /** IR-02：启动 IO 已读出的安全快照摘要（best-effort，可为 null）；构造期不再同步 `readInfo()`。 */
+    initialSafetyInfo: SafetySnapshotInfo? = null,
+    /** 仅测试注入：每日备份的锁外 scan/hash 之后、加锁提交之前调用（用于验证锁语义与并发复核）。 */
+    private val onAfterDailyBackupScan: (() -> Unit)? = null
 ) {
-    private val _safetySnapshotInfo = MutableStateFlow(safetySnapshotStore.readInfo())
+    private val _safetySnapshotInfo = MutableStateFlow(initialSafetyInfo)
 
     /** 最近一次批量覆盖前的自动快照信息；为 null 表示没有可撤销的快照。 */
     val safetySnapshotInfo: StateFlow<SafetySnapshotInfo?> = _safetySnapshotInfo.asStateFlow()
@@ -59,6 +64,17 @@ internal class RepositoryBackupCoordinator(
 
     /** 仅在 [stateLock] 内读写：每次发布新列表就 +1，使更早开始的初始加载结果失效。 */
     private var autoBackupRevision: Long = 0L
+
+    /**
+     * 初始懒加载扫描结果（单次复用）：仅当发布后 [autoBackupRevision] 未变且尚未被消费时，供启动后的首次
+     * 「每日自动备份」判断复用，避免刚解码完 12 份又立刻全量再解码一遍。由 [stateLock] 保护。
+     */
+    private var cachedInitialScan: AutoBackupScan? = null
+    private var cachedInitialScanRevision: Long = -1L
+
+    /** 加载线程把刚完成的扫描交给发布临界区（在 [stateLock] 内取走）；不跨线程共享其它状态。 */
+    @Volatile
+    private var pendingInitialScan: AutoBackupScan? = null
 
     private val loaderExecutor: Executor = loadExecutor ?: Executors.newSingleThreadExecutor(
         ThreadFactory { runnable ->
@@ -76,6 +92,9 @@ internal class RepositoryBackupCoordinator(
     private fun publishAutoBackupsLocked(infos: List<AutoBackupInfo>) {
         _autoBackupInfo.value = infos
         autoBackupRevision += 1L
+        // 列表已变化：初始懒加载那次的 scan 缓存不再可信，及时释放（直到下次进入每日判断时重新扫描）。
+        cachedInitialScan = null
+        cachedInitialScanRevision = -1L
     }
 
     private fun scheduleInitialAutoBackupLoad() {
@@ -94,9 +113,15 @@ internal class RepositoryBackupCoordinator(
                     synchronized(stateLock) {
                         if (autoBackupRevision == startRevision) {
                             _autoBackupInfo.value = infos
+                            // 暂存本次扫描结果供每日备份复用；若期间已有新发布（revision 变了）则作废。
+                            pendingInitialScan?.let { scan ->
+                                cachedInitialScan = scan
+                                cachedInitialScanRevision = autoBackupRevision
+                            }
                         }
                     }
                 }
+                pendingInitialScan = null
             }
         } catch (e: Exception) {
             log.warn("调度自动快照后台加载失败", e)
@@ -107,7 +132,10 @@ internal class RepositoryBackupCoordinator(
         return withAutoStore {
             // 旧单槽 haiyu_safety_snapshot.json 迁移：仅当新目录为空且旧快照有效时保存一份「旧版自动快照」（幂等）
             autoBackupStore.migrateLegacySafetySnapshotIfNeeded(System.currentTimeMillis())
-            autoBackupStore.listInfo()
+            // 单次 scan：既生成初始列表，也把完整扫描结果（含各份 hash）留给每日备份复用。
+            val scan = autoBackupStore.scan()
+            pendingInitialScan = scan
+            scan.infos
         }
     }
 
@@ -282,26 +310,62 @@ internal class RepositoryBackupCoordinator(
      * 整个流程只扫描一次目录：`scan()` 的结果同时用于判断是否已存在今日每日备份/最新哈希，
      * 以及 `saveOnScan` 的去重/裁剪/新列表，避免旧实现 3 遍全量解码。
      */
+    /*
+     * 启动期耐久/性能（WP-A）：目录扫描（最多 12 份完整快照解码）与当前快照的序列化哈希都是重活，
+     * 不再放进 `synchronized(stateLock)`——否则首帧后这段几十到数百 ms 里，主线程任何设置/课程写入
+     * （AppRepository.persist 同样要 stateLock）都会被阻塞。
+     *
+     * 锁语义：
+     * - 锁外：快照当前值、取目录扫描结果（优先复用初始懒加载那一次 scan，单次消费）、计算内容哈希；
+     * - 锁内：仅复核 autoBackupRevision 未变且当前状态未变，再 saveOnScan + publish（与其它写者互斥）；
+     * - 复核失败（期间有保存/删除/恢复/状态变更）→ 至多重试一轮；仍竞态则放弃本次，下一个冷启动再试。
+     */
     fun ensureDailyAutoBackupIfNeeded(nowMs: Long = System.currentTimeMillis()): AutoBackupInfo? {
         return try {
-            synchronized(stateLock) {
+            if (nowMs <= 0L) return null
+            for (attempt in 0 until 2) {
+                var startRevision = 0L
+                val cachedOrNull = synchronized(stateLock) {
+                    val reusable = cachedInitialScan?.takeIf { cachedInitialScanRevision == autoBackupRevision }
+                    if (reusable != null) cachedInitialScan = null
+                    startRevision = autoBackupRevision
+                    reusable
+                }
                 val current = currentState()
-                if (!current.hasRecoverableBackupContent()) return@synchronized null
-                val scan = withAutoStore { autoBackupStore.scan() }
-                val currentHash = withAutoStore { autoBackupStore.contentHashOf(current) }
-                if (!shouldCreateDailyAutoBackup(scan.infos, nowMs, currentHash)) return@synchronized null
-                val result = withAutoStore {
-                    autoBackupStore.saveOnScan(
-                        scan = scan,
-                        snapshot = current,
-                        reason = AUTO_BACKUP_REASON_DAILY,
-                        nowMs = nowMs,
-                        contentHash = currentHash
-                    )
-                } ?: return@synchronized null
-                publishAutoBackupsLocked(result.all)
-                result.saved
+                if (!current.hasRecoverableBackupContent()) return null
+                val scan = cachedOrNull ?: withAutoStore { autoBackupStore.scan() }
+                // 今天已有「每日自动备份」→ 无需再算整份快照哈希。
+                if (scan.infos.any {
+                        it.reason == AUTO_BACKUP_REASON_DAILY && sameAutoBackupLocalDay(it.savedAtMs, nowMs)
+                    }
+                ) {
+                    return null
+                }
+                val currentHash = autoBackupStore.contentHashOf(current)
+                if (!shouldCreateDailyAutoBackup(scan.infos, nowMs, currentHash)) return null
+                // 仅测试注入：此时 stateLock 必须未被持有（scan/hash 在锁外）。
+                onAfterDailyBackupScan?.invoke()
+                var raced = false
+                val saved = synchronized(stateLock) {
+                    if (autoBackupRevision != startRevision || currentState() != current) {
+                        raced = true
+                        null
+                    } else {
+                        withAutoStore {
+                            autoBackupStore.saveOnScan(
+                                scan = scan,
+                                snapshot = current,
+                                reason = AUTO_BACKUP_REASON_DAILY,
+                                nowMs = nowMs,
+                                contentHash = currentHash
+                            )
+                        }?.also { publishAutoBackupsLocked(it.all) }?.saved
+                    }
+                }
+                if (!raced) return saved
+                // 竞态：若复用过的初始 scan 已失效，下一轮会现扫一次目录；否则下一轮仍会重新从目录扫描（不复用缓存）。
             }
+            null
         } catch (e: Exception) {
             log.warn("每日自动备份失败", e)
             null

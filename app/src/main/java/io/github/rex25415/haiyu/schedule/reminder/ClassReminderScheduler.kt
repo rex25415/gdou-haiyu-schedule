@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import java.time.LocalDateTime
@@ -601,10 +602,16 @@ object ClassReminderScheduler {
     }
 
     private fun isLockScreenPrivacyEnabled(context: Context): Boolean {
+        // 启动未就绪 / 读取异常 → 未知，一律按「需要脱敏」处理（fail-closed），绝不因此 fail-open。
+        val repo = AppStartup.readyOrNull() ?: return true
         return try {
-            AppRepository.getInstance(context).state.value.settings.lockScreenPrivacy
+            val settings = repo.state.value.settings
+            shouldRedactLockScreenNotification(
+                lockScreenPrivacy = settings.lockScreenPrivacy,
+                appLockEnabled = settings.appLockEnabled
+            )
         } catch (_: Throwable) {
-            false
+            true
         }
     }
 

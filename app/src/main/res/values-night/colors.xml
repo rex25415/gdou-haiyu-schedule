@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 冷启动窗口 / Compose 首帧前的夜潮纸色底（与 Mint Dark 背景一致） -->
+    <color name="haiyu_window_bg">#0B1714</color>
     <color name="widget_title">#D7F4EE</color>
     <color name="widget_accent">#6CE0CF</color>
     <color name="widget_text_primary">#ECF7F5</color>

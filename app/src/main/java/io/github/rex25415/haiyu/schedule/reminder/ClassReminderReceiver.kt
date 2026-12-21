@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.widget.CountdownWidgetProvider
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,8 @@ import java.time.LocalDateTime
  * `AppRepository` 冷初始化（读盘 + 解码自动快照）、重排 4 组闹钟、刷新 4 个小组件。
  * 现在统一 `goAsync()` 后把动作交给 IO 协程执行，主线程只读出 action 与展示载荷，
  * 并在 `finally` 中保证 `PendingResult.finish()`，异常也不会让接收器崩溃。
+ * 冷进程被广播拉起时，先在这里（IO 协程）等待 Application 级启动加载落定（有界 3s）再读仓库；
+ * 超时/失败=跳过本次动作并保留旧闹钟/旧小组件，绝不按空或默认快照取消闹钟、发无脱敏通知。
  * 多个广播按到达顺序用 [workMutex] 串行处理，避免并发排闹钟互相覆盖。
  */
 class ClassReminderReceiver : BroadcastReceiver() {
@@ -49,6 +52,9 @@ class ClassReminderReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         receiverScope.launch {
             try {
+                if (AppStartup.awaitReady(appContext, AppStartup.SYSTEM_ENTRY_WAIT_TIMEOUT_MS) == null) {
+                    return@launch
+                }
                 workMutex.withLock { handleAction(appContext, action, payload) }
             } catch (_: Throwable) {
                 // 广播接收器不能因为单个动作失败而崩溃；无论成功/异常都在 finally 里 finish。

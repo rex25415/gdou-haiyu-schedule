@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule.data
 
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.BackupContentSummary
@@ -25,9 +26,21 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.Executors
 
-class AppRepository(context: Context) {
+/**
+ * 本地状态仓库。
+ *
+ * IR-02：构造期不再做任何磁盘读/解码/写回——主快照（含旧 schema 迁移）、安全快照摘要由 [AppStartup] 的
+ * IO 协程经 [AppBootLoader] 读完后，以 [initialSnapshot]/[initialSafetyInfo] 传入；构造本身只建内存对象。
+ */
+class AppRepository internal constructor(
+    context: Context,
+    initialSnapshot: AppDataSnapshot,
+    initialSafetyInfo: SafetySnapshotInfo? = null
+) {
 
     private val appContext = context.applicationContext
+    /** 首帧前使用的 5 标量设置镜像（独立小 SP）；只在 persist/Ready 自愈时写，值未变不落盘。 */
+    private val bootPrefs = BootPrefs(appContext)
     private val storage = RepositoryStorage(appContext.filesDir)
 
     /** 单线程持久化 executor 的线程引用：供 [PersistQueue] 识别“调用方自己就是持久化线程”，避免 flushBlocking 自等。 */
@@ -77,7 +90,8 @@ class AppRepository(context: Context) {
         stateLock = stateLock,
         currentState = { _state.value },
         persist = { persist(it) },
-        resetTermSwitchSuppression = { suppressNextExamHistoryForTermSwitch = false }
+        resetTermSwitchSuppression = { suppressNextExamHistoryForTermSwitch = false },
+        initialSafetyInfo = initialSafetyInfo
     )
 
     /** 最近一次批量覆盖前的自动快照信息；为 null 表示没有可撤销的快照。 */
@@ -103,8 +117,13 @@ class AppRepository(context: Context) {
         persist = { persist(it) }
     )
 
-    private val _state = MutableStateFlow(storage.loadInitialSnapshot())
+    private val _state = MutableStateFlow(initialSnapshot)
     val state: StateFlow<AppDataSnapshot> = _state.asStateFlow()
+
+    init {
+        // 首次 Ready 时自愈首帧镜像（如升级后首次补齐）；之后每次 persist 都会同步。
+        bootPrefs.syncFrom(initialSnapshot)
+    }
 
     private fun persist(snapshot: AppDataSnapshot) {
         // 所有调用方都应已持有 stateLock（可重入）；这里再同步一次作为防御，保证状态更新与异步落盘入队原子。
@@ -112,6 +131,8 @@ class AppRepository(context: Context) {
             // Immediate 0ms state update on main thread; PersistQueue coalesces rapid bursts on the dedicated ordered IO thread.
             _state.value = snapshot
             persistQueue.enqueue(snapshot)
+            // 主题/防截屏/应用锁开关等 5 个首帧标量镜像（值未变时不写；apply 异步）。
+            bootPrefs.syncFrom(snapshot)
         }
     }
 
@@ -868,10 +889,27 @@ class AppRepository(context: Context) {
         @Volatile
         private var instance: AppRepository? = null
 
+        /** 仅供 [AppStartup] 在 IO 构造完成后安装；安装先于 bootState=Ready 发布。 */
+        internal fun installInstance(repository: AppRepository) {
+            instance = repository
+        }
+
+        internal fun instanceOrNull(): AppRepository? = instance
+
+        /**
+         * 兼容旧调用：
+         * - Ready 后立即返回单例（UI 组合期、主线程回调、叶子组件）；
+         * - Ready 前的后台线程（小组件/接收器 goAsync+IO、协程 IO 线程）会等待启动落定（有上限 3s）；
+         * - Ready 前的主线程直接抛错——**绝不返回空/默认快照**，避免取消闹钟、渲染「待同步」或覆盖数据。
+         */
         fun getInstance(context: Context): AppRepository {
-            return instance ?: synchronized(this) {
-                instance ?: AppRepository(context).also { instance = it }
+            instance?.let { return it }
+            val appContext = context.applicationContext
+            AppStartup.start(appContext)
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                AppStartup.awaitReadyBlocking()?.let { return it }
             }
+            throw IllegalStateException("AppRepository 尚未就绪：请在 AppStartup Ready 之后访问（启动壳阶段不能读取仓库）")
         }
     }
 }

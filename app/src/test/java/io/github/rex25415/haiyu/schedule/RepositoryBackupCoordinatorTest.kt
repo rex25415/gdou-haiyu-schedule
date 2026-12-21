@@ -420,4 +420,153 @@ class RepositoryBackupCoordinatorTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun constructorDoesNotReadSafetySnapshotAndAcceptsPreloadedSafetyInfo() {
+        val dir = tempDir()
+        try {
+            val saved = safetyStore(dir).save(snapshotWithCourse("旧状态"), "清空本地学术数据", 111L)
+            assertNotNull(saved)
+            assertNotNull(safetyStore(dir).readInfo())
+
+            val executor = ManualExecutor()
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { snapshotWithCourse("当前") },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = backupStore(dir),
+                loadExecutor = executor
+            )
+            // IR-02：构造期与初始后台加载都不再同步 readInfo()；未显式传入时首值为 null。
+            assertNull(coordinator.safetySnapshotInfo.value)
+            executor.runAll()
+            assertNull(coordinator.safetySnapshotInfo.value)
+
+            // 启动 IO 已读出的摘要经 initialSafetyInfo 传入 → 立即可用（不等后台线程）。
+            val preloaded = safetyStore(dir).readInfo()
+            val withInitial = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { snapshotWithCourse("当前") },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = backupStore(dir),
+                loadExecutor = ManualExecutor(),
+                initialSafetyInfo = preloaded
+            )
+            assertEquals("清空本地学术数据", withInitial.safetySnapshotInfo.value?.reason)
+            assertEquals(preloaded, withInitial.safetySnapshotInfo.value)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dailyBackupReusesInitialLazyScanWithoutRescanningDirectory() {
+        val dir = tempDir()
+        try {
+            val seed = backupStore(dir)
+            assertNotNull(seed.save(snapshotWithCourse("旧A"), "旧1", 1000L))
+            assertNotNull(seed.save(snapshotWithCourse("旧B"), "旧2", 2000L))
+
+            val counting = backupStore(dir)
+            val executor = ManualExecutor()
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { snapshotWithCourse("当前状态") },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = counting,
+                loadExecutor = executor
+            )
+            executor.runAll()
+            assertEquals(listOf("旧2", "旧1"), coordinator.autoBackupInfo.value.map { it.reason })
+            val scansAfterInitialLoad = counting.directoryScanCount
+            val readsAfterInitialLoad = counting.envelopeReadCount
+
+            val daily = coordinator.ensureDailyAutoBackupIfNeeded(10_000L)
+
+            assertNotNull(daily)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, daily!!.reason)
+            // 初始懒加载的 scan 结果被单次复用：每日备份判断没有再扫目录/再解码已有快照。
+            assertEquals(scansAfterInitialLoad, counting.directoryScanCount)
+            assertEquals(readsAfterInitialLoad, counting.envelopeReadCount)
+            assertEquals(3, coordinator.autoBackupInfo.value.size)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, coordinator.autoBackupInfo.value.first().reason)
+
+            // 缓存已被消费（单次）：第二次（内容变化后的）每日判断必须重新扫目录拿最新列表。
+            val beforeSecond = counting.directoryScanCount
+            assertNull(coordinator.ensureDailyAutoBackupIfNeeded(11_000L))
+            assertEquals(beforeSecond + 1, counting.directoryScanCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dailyBackupReleasesStateLockDuringScanAndRevalidatesAfterConcurrentMutation() {
+        val dir = tempDir()
+        try {
+            val seed = backupStore(dir)
+            seed.save(snapshotWithCourse("旧A"), "旧1", 1000L)
+            seed.save(snapshotWithCourse("旧B"), "旧2", 2000L)
+            val oldId = seed.listInfo().first { it.reason == "旧2" }.id
+
+            val stateLock = Any()
+            val scanReached = CountDownLatch(1)
+            val releaseScan = CountDownLatch(1)
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = stateLock,
+                currentState = { snapshotWithCourse("当前状态") },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = backupStore(dir),
+                loadExecutor = ManualExecutor(),
+                onAfterDailyBackupScan = {
+                    scanReached.countDown()
+                    releaseScan.await(5, TimeUnit.SECONDS)
+                }
+            )
+            val holder = arrayOfNulls<AutoBackupInfo>(1)
+            val dailyThread = Thread { holder[0] = coordinator.ensureDailyAutoBackupIfNeeded(10_000L) }
+            dailyThread.start()
+            assertTrue("scan/hash 钩子未到达", scanReached.await(5, TimeUnit.SECONDS))
+
+            // 钩子阻塞期间：stateLock 必须未被每日备份任务持有 → 其它线程可立即获取（旧实现会阻塞）。
+            val lockAcquired = CountDownLatch(1)
+            val probe = Thread { synchronized(stateLock) { lockAcquired.countDown() } }
+            probe.start()
+            assertTrue("scan/hash 期间 stateLock 必须空闲", lockAcquired.await(500, TimeUnit.MILLISECONDS))
+            probe.join(1000L)
+
+            // 并发的真正写者（删除一份自动快照，同样在 stateLock 内）现在可以立即完成，推进 revision。
+            assertTrue(coordinator.deleteAutoBackup(oldId))
+
+            releaseScan.countDown()
+            dailyThread.join(5_000L)
+            assertFalse("每日备份线程不应超时未结束", dailyThread.isAlive)
+
+            val daily = holder[0]
+            assertNotNull("竞态后应重新扫描并在锁内复核提交", daily)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, daily!!.reason)
+            val all = coordinator.autoBackupInfo.value
+            assertEquals(1, all.count { it.reason == AUTO_BACKUP_REASON_DAILY })
+            assertTrue(all.none { it.id == oldId })
+            assertEquals(2, all.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
