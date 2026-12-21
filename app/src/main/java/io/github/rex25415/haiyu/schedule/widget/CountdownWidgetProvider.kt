@@ -12,10 +12,7 @@ import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
-import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.temporal.ChronoUnit
 
 /**
  * 桌面小组件 2：「海屿考试与 DDL 倒计时」（自动深浅色适配，聚合展示最近 3 条考试与待办截止倒计时）
@@ -35,9 +32,8 @@ class CountdownWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_REFRESH || intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
-            // 自定义刷新与系统 APPWIDGET_UPDATE（加桌/重启/launcher 刷新）都走 goAsync + IO，
-            // 避免主线程 AppRepository 冷初始化与全部小组件渲染；其余系统动作仍交回父类。
+        // 只接管系统受保护的 APPWIDGET_UPDATE；刷新按钮的自定义 action 由非导出 WidgetRefreshReceiver 处理。
+        if (intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
             val appContext = context.applicationContext
             WidgetAsyncRunner.launch(goAsync()) {
                 refreshAllWidgets(appContext)
@@ -48,16 +44,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
     }
 
-    private data class CountdownRow(
-        val isPinned: Boolean,
-        val sortDays: Long,
-        val badgeText: String,
-        val titleText: String,
-        val subText: String
-    )
-
     companion object {
-        const val ACTION_REFRESH = "io.github.rex25415.haiyu.schedule.ACTION_COUNTDOWN_WIDGET_REFRESH"
 
         fun hasAnyWidget(context: Context): Boolean {
             val manager = AppWidgetManager.getInstance(context)
@@ -80,9 +67,8 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val snapshot = AppRepository.getInstance(context).state.value
-            val today = LocalDate.now()
+            val settings = snapshot.settings
             val now = LocalDateTime.now()
-            val views = RemoteViews(context.packageName, R.layout.widget_countdown)
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -93,10 +79,24 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+
+            // 应用锁开启且“跟随应用锁”：整体替换为独立占位布局，不写入考试/DDL 任何字段。
+            if (shouldRedactWidgetDetails(settings.appLockEnabled, settings.widgetFollowsAppLock)) {
+                val privacy = RemoteViews(context.packageName, R.layout.widget_countdown_privacy)
+                val copy = buildWidgetPrivacyModel(WidgetKind.COUNTDOWN)
+                privacy.setTextViewText(R.id.privacy_badge, copy.badge)
+                privacy.setTextViewText(R.id.privacy_title, copy.title)
+                privacy.setTextViewText(R.id.privacy_hint, copy.hint)
+                privacy.setOnClickPendingIntent(R.id.privacy_root, launchPi)
+                appWidgetManager.updateAppWidget(appWidgetId, privacy)
+                return
+            }
+
+            val views = RemoteViews(context.packageName, R.layout.widget_countdown)
             views.setOnClickPendingIntent(R.id.cd_widget_root, launchPi)
 
-            val refreshIntent = Intent(context, CountdownWidgetProvider::class.java).apply {
-                action = ACTION_REFRESH
+            val refreshIntent = Intent(context, WidgetRefreshReceiver::class.java).apply {
+                action = WidgetRefreshReceiver.ACTION_REFRESH_ALL_WIDGETS
             }
             val refreshPi = PendingIntent.getBroadcast(
                 context,
@@ -106,68 +106,8 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.cd_widget_refresh, refreshPi)
 
-            val items = mutableListOf<CountdownRow>()
-
-            // 1. Upcoming exams
-            snapshot.exams.forEach { ex ->
-                val dt = GdouTimeRules.parseExamStartDateTime(ex.examTimeRaw) ?: return@forEach
-                if (dt.isBefore(now)) return@forEach
-                val days = ChronoUnit.DAYS.between(today, dt.toLocalDate())
-                val badge = when {
-                    days <= 0L -> "今日考"
-                    days == 1L -> "明天考"
-                    else -> "剩${days}天"
-                }
-                val sub = buildString {
-                    append(ex.examTimeRaw.ifBlank { dt.toLocalDate().toString() })
-                    if (ex.location.isNotBlank()) append(" · ${ex.location}")
-                    if (ex.seatNumber.isNotBlank()) append(" ${ex.seatNumber}座")
-                }
-                val typeTag = when {
-                    ex.isPinned -> "置顶"
-                    ex.examType.contains("放假") || ex.examType.contains("倒数") -> "倒数"
-                    else -> "考试"
-                }
-                items.add(
-                    CountdownRow(
-                        isPinned = ex.isPinned,
-                        sortDays = days,
-                        badgeText = badge,
-                        titleText = "$typeTag｜${ex.courseName}",
-                        subText = sub
-                    )
-                )
-            }
-
-            // 2. Pending homework DDLs
-            snapshot.tasks.filter { !it.isDone && it.dueDate.isNotBlank() }.forEach { t ->
-                val due = try { LocalDate.parse(t.dueDate.trim()) } catch (_: Exception) { null } ?: return@forEach
-                val days = ChronoUnit.DAYS.between(today, due)
-                val badge = when {
-                    days < 0L -> "逾期${-days}天"
-                    days == 0L -> "今天交"
-                    days == 1L -> "明天交"
-                    else -> "剩${days}天"
-                }
-                val sub = buildString {
-                    if (t.courseName.isNotBlank()) append("${t.courseName} · ")
-                    append("截止 ${t.dueDate}")
-                }
-                items.add(
-                    CountdownRow(
-                        isPinned = false,
-                        sortDays = days,
-                        badgeText = badge,
-                        titleText = "DDL｜${t.title}",
-                        subText = sub
-                    )
-                )
-            }
-
-            val sorted = items.sortedWith(
-                compareByDescending<CountdownRow> { it.isPinned }.thenBy { it.sortDays }
-            )
-            views.setTextViewText(R.id.cd_widget_badge, "共 ${sorted.size} 项")
+            val model = buildCountdownWidgetModel(snapshot, now)
+            views.setTextViewText(R.id.cd_widget_badge, model.totalLabel)
 
             val rowIds = listOf(
                 Triple(R.id.cd_row_1, R.id.cd_badge_1, Pair(R.id.cd_title_1, R.id.cd_sub_1)),
@@ -175,13 +115,13 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                 Triple(R.id.cd_row_3, R.id.cd_badge_3, Pair(R.id.cd_title_3, R.id.cd_sub_3))
             )
 
-            if (sorted.isEmpty()) {
+            if (model.rows.isEmpty()) {
                 views.setViewVisibility(R.id.cd_widget_empty, View.VISIBLE)
                 rowIds.forEach { views.setViewVisibility(it.first, View.GONE) }
             } else {
                 views.setViewVisibility(R.id.cd_widget_empty, View.GONE)
                 rowIds.forEachIndexed { idx, (rowId, badgeId, textPair) ->
-                    val row = sorted.getOrNull(idx)
+                    val row = model.visibleRows.getOrNull(idx)
                     if (row == null) {
                         views.setViewVisibility(rowId, View.GONE)
                     } else {

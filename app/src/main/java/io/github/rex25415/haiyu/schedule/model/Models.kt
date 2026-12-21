@@ -292,6 +292,13 @@ data class AppSettings(
     val screenCaptureProtected: Boolean = false,
     /** 锁屏通知隐私：开启后锁屏上的通知隐藏课程/成绩等详情 */
     val lockScreenPrivacy: Boolean = false,
+    /**
+     * 桌面小组件跟随应用锁：默认开启。为 true 且 appLockEnabled 为 true 时，四款桌面小组件只渲染
+     * 占位布局（“详情已隐藏”），不向 RemoteViews 写入任何课程/教师/教室/考试/DDL 详情；
+     * 关闭后即使开着应用锁，桌面小组件也始终显示完整详情（给“要应用锁也要小组件”的用户出口）。
+     * 旧快照没有该字段时按默认 true 解析，无需迁移写回。
+     */
+    val widgetFollowsAppLock: Boolean = true,
     /** 每日课程简报的发送时刻（当天分钟数）；默认 420 = 07:00 */
     val dailyBriefingMinuteOfDay: Int = 420,
     /** 已读公告的稳定键（公告已读/新公告红点标记用），只保存 key 不保存公告正文 */

@@ -7,9 +7,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * 小组件刷新广播的异步执行器：
- * 四个 provider 对自定义 `ACTION_REFRESH` 原先都在主线程同步读仓库并刷新全部实例；
- * 现改为 `goAsync()` + IO 执行，`finally` 里必定 `finish()`，异常也不会让广播接收器崩溃。
+ * 小组件刷新广播的异步执行器（WP-B 后入口收敛为两类）：
+ * - 四个 provider 只接管系统受保护的 `APPWIDGET_UPDATE`（加桌/重启/launcher 周期刷新）；
+ * - 刷新按钮的本地重绘走非导出 [WidgetRefreshReceiver]。
+ * 两者都通过 `goAsync()` + IO 执行，主线程只读出 action；`finally` 里必定 `finish()`，
+ * 异常也不会让广播接收器崩溃。自定义刷新 action 不再被任何导出组件接受。
  */
 internal object WidgetAsyncRunner {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

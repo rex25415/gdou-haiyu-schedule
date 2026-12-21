@@ -266,6 +266,24 @@ fun SecuritySettingsCard(
                 onUpdateSettings { it.copy(lockScreenPrivacy = enabled) }
             }
         )
+
+        SecurityDivider()
+
+        SettingSwitchRow(
+            title = "桌面小组件跟随应用锁",
+            subtitle = when {
+                settings.widgetFollowsAppLock && settings.appLockEnabled ->
+                    "应用锁已开启：四款桌面小组件仅显示“详情已隐藏”，不显示课程、教师、教室、考试与 DDL；点按仍会要求验证。"
+                settings.widgetFollowsAppLock ->
+                    "开启后，应用锁开启时四款桌面小组件只显示占位，不显示课程、考试与 DDL 详情。"
+                else ->
+                    "已关闭：即使开启应用锁，桌面小组件仍显示课程、考试与 DDL 完整详情。"
+            },
+            checked = settings.widgetFollowsAppLock,
+            onCheckedChange = { enabled ->
+                onUpdateSettings { it.copy(widgetFollowsAppLock = enabled) }
+            }
+        )
     }
 }
 
