@@ -102,12 +102,135 @@ class ArchitectureGuardTest {
             "CompactSquareWidgetProvider"
         ).forEach { provider ->
             val text = readMain("java/io/github/rex25415/haiyu/schedule/widget/$provider.kt")
-            assertTrue("$provider 的自定义刷新广播应走 goAsync", text.contains("WidgetAsyncRunner.launch(goAsync())"))
+            assertTrue("$provider 的系统 APPWIDGET_UPDATE 刷新应走 goAsync", text.contains("WidgetAsyncRunner.launch(goAsync())"))
             assertTrue(
                 "$provider 的系统 APPWIDGET_UPDATE（加桌/重启入口）也必须走 goAsync + IO，不能落回主线程 onUpdate",
                 text.contains("intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE")
             )
+            assertFalse(
+                "$provider 的 onReceive 不应再接受自定义 ACTION_REFRESH（任意应用可显式广播触发）",
+                text.contains("intent.action == ACTION_REFRESH")
+            )
+            assertTrue(
+                "$provider 只应有一个 action 判断（只接管受保护的 APPWIDGET_UPDATE）",
+                Regex("""intent\.action\s*==""").findAll(text).count() == 1
+            )
+            listOf(
+                "ACTION_WIDGET_REFRESH\"",
+                "ACTION_COUNTDOWN_WIDGET_REFRESH",
+                "ACTION_NEXT_CLASS_WIDGET_REFRESH",
+                "ACTION_COMPACT_SQUARE_WIDGET_REFRESH"
+            ).forEach { oldAction ->
+                assertFalse("$provider 不应保留旧刷新 action：$oldAction", text.contains(oldAction))
+            }
+            assertTrue(
+                "$provider 的刷新按钮 PendingIntent 应指向非导出 WidgetRefreshReceiver",
+                text.contains("WidgetRefreshReceiver::class.java") &&
+                    text.contains("WidgetRefreshReceiver.ACTION_REFRESH_ALL_WIDGETS")
+            )
         }
+        val refresh = readMain("java/io/github/rex25415/haiyu/schedule/widget/WidgetRefreshReceiver.kt")
+        assertTrue("WidgetRefreshReceiver 必须走 goAsync + IO", refresh.contains("WidgetAsyncRunner.launch(goAsync())"))
+        assertTrue(
+            "WidgetRefreshReceiver 只做本地刷新 + 续排下一次上下课/零点刷新",
+            refresh.contains("refreshAllWidgets") && refresh.contains("scheduleMidnightWidgetRefresh")
+        )
+    }
+
+    @Test
+    fun widgetProvidersStayExportedForSystemUpdatesOnlyAndRefreshReceiverIsNotExported() {
+        val manifest = readMain("AndroidManifest.xml")
+        listOf(
+            "TodayScheduleWidgetProvider",
+            "CountdownWidgetProvider",
+            "NextClassWidgetProvider",
+            "CompactSquareWidgetProvider"
+        ).forEach { name ->
+            val block = Regex("""<receiver\s+android:name="\.widget\.$name"[\s\S]*?</receiver>""")
+                .find(manifest)?.value.orEmpty()
+            assertTrue("$name 的 manifest receiver 块必须存在", block.isNotEmpty())
+            assertTrue(
+                "$name 必须保持 exported=true 才能收到系统 APPWIDGET_UPDATE（launcher/加桌/重启路径）",
+                block.contains("android:exported=\"true\"")
+            )
+            assertTrue(
+                "$name 的 filter 必须保留 APPWIDGET_UPDATE",
+                block.contains("android.appwidget.action.APPWIDGET_UPDATE")
+            )
+            assertTrue(
+                "$name 的 filter 只应有 APPWIDGET_UPDATE 一个 action",
+                Regex("""<action\s""").findAll(block).count() == 1
+            )
+            assertFalse(
+                "$name 的 filter 不应再声明自定义 action",
+                block.contains("io.github.rex25415.haiyu.schedule.ACTION_")
+            )
+            assertTrue("$name 必须保留 appwidget.provider meta-data", block.contains("android.appwidget.provider"))
+        }
+        val refreshBlock = Regex("""<receiver\s+android:name="\.widget\.WidgetRefreshReceiver"[\s\S]*?/>""")
+            .find(manifest)?.value.orEmpty()
+        assertTrue("manifest 必须声明 WidgetRefreshReceiver", refreshBlock.isNotEmpty())
+        assertTrue("WidgetRefreshReceiver 必须 exported=false", refreshBlock.contains("android:exported=\"false\""))
+        assertFalse("WidgetRefreshReceiver 不应声明 intent-filter", refreshBlock.contains("intent-filter"))
+    }
+
+    @Test
+    fun widgetsRenderPrivacyPlaceholderWithoutDetailFieldsWhenAppLockFollowed() {
+        mapOf(
+            "TodayScheduleWidgetProvider" to "widget_today_privacy",
+            "CountdownWidgetProvider" to "widget_countdown_privacy",
+            "NextClassWidgetProvider" to "widget_next_class_privacy",
+            "CompactSquareWidgetProvider" to "widget_compact_square_privacy"
+        ).forEach { (provider, privacyLayout) ->
+            val text = readMain("java/io/github/rex25415/haiyu/schedule/widget/$provider.kt")
+            assertTrue(
+                "$provider 必须按 shouldRedactWidgetDetails(settings.appLockEnabled, settings.widgetFollowsAppLock) 分支",
+                text.contains("shouldRedactWidgetDetails(settings.appLockEnabled, settings.widgetFollowsAppLock)")
+            )
+            assertTrue("$provider 必须使用独立占位布局 $privacyLayout", text.contains("R.layout.$privacyLayout"))
+            assertTrue(
+                "$provider 必须用 buildWidgetPrivacyModel 填充占位文案",
+                text.contains("buildWidgetPrivacyModel(WidgetKind.")
+            )
+            assertTrue(
+                "$provider 的占位态点按仍进入 App（由应用锁拦截）",
+                text.contains("R.id.privacy_root, launchPi")
+            )
+            val privacyXml = readMain("res/layout/$privacyLayout.xml")
+            listOf("privacy_root", "privacy_title", "privacy_hint", "privacy_badge").forEach { id ->
+                assertTrue("$privacyLayout 必须包含 @+id/$id", privacyXml.contains("@+id/$id"))
+            }
+            // 占位布局里不得存在任何详情字段 id（从结构上杜绝课程/考试/DDL 文本写入）
+            listOf(
+                "widget_name_", "widget_loc_", "widget_time_",
+                "cd_title_", "cd_sub_", "cd_badge_",
+                "nc_title", "nc_subtitle",
+                "cs_course_name", "cs_location", "cs_time_text"
+            ).forEach { detailId ->
+                assertFalse("$privacyLayout 不应包含详情字段 id：$detailId", privacyXml.contains(detailId))
+            }
+        }
+    }
+
+    @Test
+    fun widgetExamInProgressUsesEndTimeFromPureRenderModels() {
+        val models = readMain("java/io/github/rex25415/haiyu/schedule/widget/WidgetRenderModels.kt")
+        assertTrue("WidgetRenderModels 必须用结束时间判定考试阶段", models.contains("parseExamEndDateTime"))
+        assertTrue("WidgetRenderModels 必须暴露 examPhase", models.contains("internal fun examPhase("))
+        val today = readMain("java/io/github/rex25415/haiyu/schedule/widget/TodayScheduleWidgetProvider.kt")
+        val countdown = readMain("java/io/github/rex25415/haiyu/schedule/widget/CountdownWidgetProvider.kt")
+        assertTrue(
+            "Today provider 只做绑定，必须调用 buildTodayWidgetModel(snapshot, now)",
+            today.contains("buildTodayWidgetModel(snapshot, now)")
+        )
+        assertTrue(
+            "Countdown provider 只做绑定，必须调用 buildCountdownWidgetModel(snapshot, now)",
+            countdown.contains("buildCountdownWidgetModel(snapshot, now)")
+        )
+        assertFalse("Today provider 不应再内联考试时间解析", today.contains("parseExamStartDateTime"))
+        assertFalse("Countdown provider 不应再内联考试时间解析", countdown.contains("parseExamStartDateTime"))
+        assertTrue("Today provider 的 now 只应取一次", today.contains("val now = LocalDateTime.now()"))
+        assertTrue("Countdown provider 的 now 只应取一次", countdown.contains("val now = LocalDateTime.now()"))
     }
 
     @Test

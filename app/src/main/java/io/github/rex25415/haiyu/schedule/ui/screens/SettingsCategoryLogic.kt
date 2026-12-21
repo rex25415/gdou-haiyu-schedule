@@ -18,7 +18,7 @@ enum class SettingsCategory(
     SCHEDULE_DISPLAY("schedule_display", "课表显示"),
     REMINDERS("reminders", "提醒与简报"),
     // 目录行标题刻意不与 SecuritySettingsCard 自带的「隐私与安全」标题重名：
-    // 展开后组内依次是「成绩隐私遮罩」与卡内「隐私与安全」（应用锁/防截屏/锁屏隐私），
+    // 展开后组内依次是「成绩隐私遮罩」与卡内「隐私与安全」（应用锁/防截屏/锁屏隐私/小组件跟随），
     // 读屏不会读到一个页面两个同名 heading（审查 L-3）。
     PRIVACY_SECURITY("privacy_security", "应用锁与隐私保护"),
     CAMPUS_TERM("campus_term", "学期与校区"),
@@ -90,12 +90,22 @@ internal fun remindersSummary(settings: AppSettings): String {
     return "$reminder · $briefing"
 }
 
-/** 应用锁与隐私保护：应用锁（含宽限）/防截屏/锁屏通知隐私 + 成绩隐私遮罩。 */
+/**
+ * 应用锁与隐私保护：应用锁（含宽限）/桌面小组件状态/防截屏/锁屏通知隐私 + 成绩隐私遮罩。
+ *
+ * 1.3× 两行预算（≤28em，见 SettingsCategorySummaryTest 的 worstCase 用例）下没有空间再加一个
+ * 第五个独立 token，因此把小组件状态与“应用锁开”折叠进同一段：
+ * - 应用锁开：`应用锁开5分钟·组件隐藏`（跟随开关打开，桌面小组件不显示详情）/ `…·组件常显`（用户显式关闭跟随）；
+ * - 应用锁关：`应用锁关 · 小组件跟随`（跟随开关打开，等开锁后生效）/ `应用锁关 · 小组件常显`。
+ * 这样最坏组合（开锁+宽限5+防截屏+锁屏隐私+成绩遮罩）约 27.84em，仍在 28em 预算内。
+ */
 internal fun privacySecuritySummary(settings: AppSettings): String {
     val appLock = if (settings.appLockEnabled) {
-        "应用锁开（宽限${settings.appLockGraceMinutes}分钟）"
+        val widgetWhenLocked = if (settings.widgetFollowsAppLock) "组件隐藏" else "组件常显"
+        "应用锁开${settings.appLockGraceMinutes}分钟·$widgetWhenLocked"
     } else {
-        "应用锁关"
+        val widgetWhenUnlocked = if (settings.widgetFollowsAppLock) "小组件跟随" else "小组件常显"
+        "应用锁关 · $widgetWhenUnlocked"
     }
     val capture = if (settings.screenCaptureProtected) "防截屏开" else "防截屏关"
     val lockScreen = if (settings.lockScreenPrivacy) "锁屏隐私开" else "锁屏隐私关"

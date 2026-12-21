@@ -77,7 +77,6 @@
             android:label="@string/widget_today_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="io.github.rex25415.haiyu.schedule.ACTION_WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -91,7 +90,6 @@
             android:label="@string/widget_countdown_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="io.github.rex25415.haiyu.schedule.ACTION_COUNTDOWN_WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -105,7 +103,6 @@
             android:label="@string/widget_next_class_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="io.github.rex25415.haiyu.schedule.ACTION_NEXT_CLASS_WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -119,12 +116,18 @@
             android:label="@string/widget_compact_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="io.github.rex25415.haiyu.schedule.ACTION_COMPACT_SQUARE_WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/compact_square_widget_info" />
         </receiver>
+
+        <!-- Widget refresh button only: non-exported, no intent-filter. PendingIntents are created
+             by this app and delivered with this app's identity, so only our own refresh buttons can
+             reach it; any other app's explicit broadcast is rejected ("not exported"). -->
+        <receiver
+            android:name=".widget.WidgetRefreshReceiver"
+            android:exported="false" />
 
     </application>
 </manifest>

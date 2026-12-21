@@ -32,6 +32,8 @@ class FoundationSchemaTest {
         assertEquals(1, settings.appLockGraceMinutes)
         assertFalse(settings.screenCaptureProtected)
         assertFalse(settings.lockScreenPrivacy)
+        // 桌面小组件默认跟随应用锁隐藏详情（安全默认）；用户可显式关闭。
+        assertTrue(settings.widgetFollowsAppLock)
         assertEquals(420, settings.dailyBriefingMinuteOfDay)
         assertTrue(settings.lastSeenNoticeKeys.isEmpty())
         // 既有字段不受影响
@@ -71,6 +73,7 @@ class FoundationSchemaTest {
         assertEquals(1, decoded.settings.appLockGraceMinutes)
         assertFalse(decoded.settings.screenCaptureProtected)
         assertFalse(decoded.settings.lockScreenPrivacy)
+        assertTrue("旧 JSON 没有 widgetFollowsAppLock 时按默认 true 解析", decoded.settings.widgetFollowsAppLock)
         assertEquals(420, decoded.settings.dailyBriefingMinuteOfDay)
         assertTrue(decoded.settings.lastSeenNoticeKeys.isEmpty())
 
@@ -225,6 +228,7 @@ class FoundationSchemaTest {
                 appLockGraceMinutes = 5,
                 screenCaptureProtected = true,
                 lockScreenPrivacy = true,
+                widgetFollowsAppLock = false,
                 dailyBriefingEnabled = true,
                 dailyBriefingMinuteOfDay = 1290,
                 lastSeenNoticeKeys = listOf("2025-2026|notice-a", "2025-2026|notice-b")
@@ -240,6 +244,7 @@ class FoundationSchemaTest {
         assertEquals(5, restored.settings.appLockGraceMinutes)
         assertTrue(restored.settings.screenCaptureProtected)
         assertTrue(restored.settings.lockScreenPrivacy)
+        assertFalse("显式关闭的 widgetFollowsAppLock 应随 JSON 往返保留", restored.settings.widgetFollowsAppLock)
         assertEquals(1290, restored.settings.dailyBriefingMinuteOfDay)
         assertEquals(listOf("2025-2026|notice-a", "2025-2026|notice-b"), restored.settings.lastSeenNoticeKeys)
         // 未开启时也正常

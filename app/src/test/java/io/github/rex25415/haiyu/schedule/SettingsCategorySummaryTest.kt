@@ -209,16 +209,16 @@ class SettingsCategorySummaryTest {
     }
 
     @Test
-    fun privacySecuritySummary_reflectsAppLockGrace_capture_lockScreen_andGradeShield() {
+    fun privacySecuritySummary_reflectsAppLockGrace_widgetFollow_capture_lockScreen_andGradeShield() {
         val defaults = AppSettings()
         assertEquals(
-            "应用锁关 · 防截屏关 · 锁屏隐私关 · 成绩遮罩关",
+            "应用锁关 · 小组件跟随 · 防截屏关 · 锁屏隐私关 · 成绩遮罩关",
             summary(SettingsCategory.PRIVACY_SECURITY, defaults)
         )
 
         val privacyShieldOn = defaults.copy(privacyShieldGrades = true)
         assertEquals(
-            "应用锁关 · 防截屏关 · 锁屏隐私关 · 成绩遮罩开",
+            "应用锁关 · 小组件跟随 · 防截屏关 · 锁屏隐私关 · 成绩遮罩开",
             summary(SettingsCategory.PRIVACY_SECURITY, privacyShieldOn)
         )
 
@@ -229,14 +229,41 @@ class SettingsCategorySummaryTest {
             lockScreenPrivacy = true
         )
         assertEquals(
-            "应用锁开（宽限5分钟） · 防截屏开 · 锁屏隐私开 · 成绩遮罩开",
+            "应用锁开5分钟·组件隐藏 · 防截屏开 · 锁屏隐私开 · 成绩遮罩开",
             summary(SettingsCategory.PRIVACY_SECURITY, allStrict)
+        )
+
+        // 桌面小组件跟随开关：默认跟随应用锁；应用锁开启时折叠为“组件隐藏/组件常显”保持 1.3× 两行预算。
+        val followOff = defaults.copy(widgetFollowsAppLock = false)
+        assertTrue(
+            "关闭跟随后应显示小组件常显：${summary(SettingsCategory.PRIVACY_SECURITY, followOff)}",
+            summary(SettingsCategory.PRIVACY_SECURITY, followOff).contains("小组件常显")
+        )
+        assertFalse(summary(SettingsCategory.PRIVACY_SECURITY, followOff).contains("小组件跟随"))
+        val lockOnly = defaults.copy(appLockEnabled = true)
+        assertTrue(
+            "应用锁开启且跟随时应显示组件隐藏：${summary(SettingsCategory.PRIVACY_SECURITY, lockOnly)}",
+            summary(SettingsCategory.PRIVACY_SECURITY, lockOnly).contains("组件隐藏")
+        )
+        assertNotEquals(
+            "应用锁开启时切“跟随”开关必须改变摘要（组件隐藏 ↔ 组件常显）",
+            summary(SettingsCategory.PRIVACY_SECURITY, lockOnly),
+            summary(SettingsCategory.PRIVACY_SECURITY, lockOnly.copy(widgetFollowsAppLock = false))
+        )
+        assertTrue(
+            "应用锁开启+关闭跟随时应显示组件常显：${summary(SettingsCategory.PRIVACY_SECURITY, lockOnly.copy(widgetFollowsAppLock = false))}",
+            summary(SettingsCategory.PRIVACY_SECURITY, lockOnly.copy(widgetFollowsAppLock = false)).contains("组件常显")
+        )
+        assertNotEquals(
+            "应用锁关闭时切“跟随”开关也必须改变摘要（小组件跟随 ↔ 小组件常显）",
+            summary(SettingsCategory.PRIVACY_SECURITY, defaults),
+            summary(SettingsCategory.PRIVACY_SECURITY, followOff)
         )
 
         // 宽限时间 0/1/5 都要实时反映
         listOf(0, 1, 5).forEach { grace ->
             val s = summary(SettingsCategory.PRIVACY_SECURITY, defaults.copy(appLockEnabled = true, appLockGraceMinutes = grace))
-            assertTrue("宽限 $grace 分钟应出现在摘要: $s", s.contains("宽限${grace}分钟"))
+            assertTrue("$grace 分钟宽限应出现在摘要: $s", s.contains("${grace}分钟"))
         }
 
         // 每个隐私开关单独改动都应改变摘要

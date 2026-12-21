@@ -31,9 +31,8 @@ class CompactSquareWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_REFRESH || intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
-            // 自定义刷新与系统 APPWIDGET_UPDATE（加桌/重启/launcher 刷新）都走 goAsync + IO，
-            // 避免主线程 AppRepository 冷初始化与全部小组件渲染；其余系统动作仍交回父类。
+        // 只接管系统受保护的 APPWIDGET_UPDATE；刷新按钮的自定义 action 由非导出 WidgetRefreshReceiver 处理。
+        if (intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
             val appContext = context.applicationContext
             WidgetAsyncRunner.launch(goAsync()) {
                 refreshAllWidgets(appContext)
@@ -45,7 +44,6 @@ class CompactSquareWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        const val ACTION_REFRESH = "io.github.rex25415.haiyu.schedule.ACTION_COMPACT_SQUARE_WIDGET_REFRESH"
 
         fun hasAnyWidget(context: Context): Boolean {
             val manager = AppWidgetManager.getInstance(context)
@@ -68,8 +66,7 @@ class CompactSquareWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val snapshot = AppRepository.getInstance(context).state.value
-            val summary = WidgetScheduleHelper.resolveFocusClassSummary(snapshot)
-            val views = RemoteViews(context.packageName, R.layout.widget_compact_square)
+            val settings = snapshot.settings
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -80,10 +77,25 @@ class CompactSquareWidgetProvider : AppWidgetProvider() {
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+
+            // 应用锁开启且“跟随应用锁”：整体替换为独立占位布局，不写入课程名/地点/时间任何字段。
+            if (shouldRedactWidgetDetails(settings.appLockEnabled, settings.widgetFollowsAppLock)) {
+                val privacy = RemoteViews(context.packageName, R.layout.widget_compact_square_privacy)
+                val copy = buildWidgetPrivacyModel(WidgetKind.COMPACT_SQUARE)
+                privacy.setTextViewText(R.id.privacy_badge, copy.badge)
+                privacy.setTextViewText(R.id.privacy_title, copy.title)
+                privacy.setTextViewText(R.id.privacy_hint, copy.hint)
+                privacy.setOnClickPendingIntent(R.id.privacy_root, launchPi)
+                appWidgetManager.updateAppWidget(appWidgetId, privacy)
+                return
+            }
+
+            val summary = WidgetScheduleHelper.resolveFocusClassSummary(snapshot)
+            val views = RemoteViews(context.packageName, R.layout.widget_compact_square)
             views.setOnClickPendingIntent(R.id.cs_widget_root, launchPi)
 
-            val refreshIntent = Intent(context, CompactSquareWidgetProvider::class.java).apply {
-                action = ACTION_REFRESH
+            val refreshIntent = Intent(context, WidgetRefreshReceiver::class.java).apply {
+                action = WidgetRefreshReceiver.ACTION_REFRESH_ALL_WIDGETS
             }
             val refreshPi = PendingIntent.getBroadcast(
                 context,
