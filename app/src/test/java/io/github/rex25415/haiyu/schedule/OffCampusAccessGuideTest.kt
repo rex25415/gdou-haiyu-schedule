@@ -24,7 +24,7 @@ class OffCampusAccessGuideTest {
         assertTrue(all.contains("未订阅校园网也可以先直接尝试统一认证"))
         assertTrue(all.contains("不保证一定可用"))
         assertTrue(all.contains("当前未获 WebVPN 校外访问权限"))
-        assertTrue(all.contains("不是学号密码错误"))
+        assertTrue(all.contains("不是密码错"))
         // 官方入口、被拒后的诚实说明与校内其他路径
         assertTrue(all.contains("海大校园网"))
         assertTrue(all.contains("GDOU.NET"))

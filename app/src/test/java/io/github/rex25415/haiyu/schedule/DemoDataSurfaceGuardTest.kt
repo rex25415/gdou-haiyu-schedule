@@ -194,7 +194,8 @@ class DemoDataSurfaceGuardTest {
                 isDemoData = true
             )
         )
-        assertFalse(
+        // 默认参数（非示例）代表真实数据：30 天未同步仍必须提示；退出示例后恢复原口径。
+        assertTrue(
             AgendaBuilder.shouldShowStaleSyncWarning(
                 termPhase = TermWeekPhase.IN_TERM,
                 hasCourses = true,
