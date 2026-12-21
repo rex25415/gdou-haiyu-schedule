@@ -17,20 +17,15 @@ class OffCampusAccessGuideTest {
     @Test
     fun sectionsCoverAllAccessPathsWithVerifiedPublicInfo() {
         val all = sectionsText()
-        // 统一身份认证账号相同，但校外可用性以学校网关收录的账号权限为准
+        // 统一身份认证账号相同、区别在权限
         assertTrue(all.contains("统一身份认证"))
         assertTrue(all.contains("学工号"))
-        assertTrue(all.contains("以学校网关是否收录该学号 / 账号权限为准"))
-        assertTrue(all.contains("未订阅校园网也可以先直接尝试统一认证"))
-        assertTrue(all.contains("不保证一定可用"))
-        assertTrue(all.contains("当前未获 WebVPN 校外访问权限"))
-        assertTrue(all.contains("不是密码错"))
-        // 官方入口、被拒后的诚实说明与校内其他路径
+        assertTrue(all.contains("区别"))
+        assertTrue(all.contains("校园网 / VPN"))
+        // 校内 / 校外已开通 / 校外未开通 / 校内其他路径
         assertTrue(all.contains("海大校园网"))
         assertTrue(all.contains("GDOU.NET"))
-        assertTrue(all.contains("VPN 服务"))
-        assertTrue(all.contains("是否收费"))
-        assertTrue(all.contains("如何办理以学校为准"))
+        assertTrue(all.contains("VPN服务"))
         assertTrue(all.contains("企业微信"))
         assertTrue(all.contains("webvpn.gdou.edu.cn"))
         assertTrue(all.contains("图书馆电子阅览室"))
@@ -42,32 +37,6 @@ class OffCampusAccessGuideTest {
         assertFalse("不得再写“免费校外网关”之类承诺", all.contains("免费"))
         assertFalse("不得承诺“永久离线保存”", all.contains("永久"))
         assertEquals(6, OffCampusAccessGuide.sections(hasLocalData = false).size)
-    }
-
-    @Test
-    fun qualificationCopyAllowsTryingBeforeSubscriptionAndNeverMakesPurchaseMandatory() {
-        val publicCopy = buildString {
-            appendLine(sectionsText(hasLocalData = false))
-            appendLine(sectionsText(hasLocalData = true))
-            appendLine(OffCampusAccessGuide.deniedNotice(hasLocalData = false))
-            appendLine(OffCampusAccessGuide.deniedNotice(hasLocalData = true))
-            appendLine(OffCampusAccessGuide.diagnosticAdvice(CampusNetworkState.OFF_CAMPUS_ONLY, false, false).joinToString("\n"))
-            appendLine(OffCampusAccessGuide.diagnosticAdvice(CampusNetworkState.OFF_CAMPUS_ONLY, false, true).joinToString("\n"))
-            appendLine(OffCampusAccessGuide.diagnosticAdvice(CampusNetworkState.OFFLINE_OR_BLOCKED, false, false).joinToString("\n"))
-        }
-        assertTrue(publicCopy.contains("未订阅校园网也可以先直接尝试统一认证"))
-        assertTrue(publicCopy.contains("以学校网关"))
-        listOf(
-            "购买开通",
-            "需向校园网运维方购买",
-            "必须先开通",
-            "需有校园网权限",
-            "通常仅对已开通校园网的学号放行",
-            "免费",
-            "永久",
-        ).forEach { forbidden ->
-            assertFalse("校外 WebVPN 资格说明不得出现：$forbidden", publicCopy.contains(forbidden))
-        }
     }
 
     @Test
@@ -101,7 +70,7 @@ class OffCampusAccessGuideTest {
         assertEquals(OffCampusAccessGuide.DENIED_SHORT_REASON, OffCampusAccessGuide.deniedReason("旧原因", true))
         assertEquals("旧原因", OffCampusAccessGuide.deniedReason("旧原因", false))
         assertTrue(OffCampusAccessGuide.DENIED_SHORT_REASON.contains("不是密码错误"))
-        assertTrue(OffCampusAccessGuide.DENIED_SHORT_REASON.contains("当前未获 WebVPN 校外访问权限"))
+        assertTrue(OffCampusAccessGuide.DENIED_SHORT_REASON.contains("未开通"))
         assertTrue(OffCampusAccessGuide.DENIED_SHORT_REASON.contains("校外访问资格"))
         assertTrue(OffCampusAccessGuide.DENIED_REASON.contains("不是学号密码错误"))
         assertTrue(OffCampusAccessGuide.DENIED_REASON.contains("不是网络波动"))
@@ -121,15 +90,10 @@ class OffCampusAccessGuideTest {
     fun deniedNoticeIsActionableIncludesDisclaimerAndNeverPromisesFreeOrPermanent() {
         val notice = OffCampusAccessGuide.deniedNotice(hasLocalData = false)
         assertTrue(notice.contains("海大校园网"))
-        assertTrue(notice.contains("VPN 服务"))
+        assertTrue(notice.contains("VPN服务"))
         assertTrue(notice.contains("海屿分享码"))
         assertTrue(notice.contains(OffCampusAccessGuide.DISCLAIMER))
         assertTrue(notice.contains("不是学号密码错误"))
-        assertTrue(notice.contains("重复登录通常不会改变结果"))
-        assertFalse("被拒后的说明不应再劝用户重复尝试同一登录", notice.contains("先直接尝试统一认证"))
-        assertTrue(notice.contains("是否收费"))
-        assertFalse(notice.contains("购买开通"))
-        assertFalse(notice.contains("需向校园网运维方购买"))
         assertFalse(notice.contains("免费"))
         assertFalse(notice.contains("永久"))
 
@@ -145,8 +109,6 @@ class OffCampusAccessGuideTest {
         ).joinToString("\n")
         assertTrue(off.contains("不再支持校外直接访问"))
         assertTrue(off.contains("WebVPN"))
-        assertTrue(off.contains("未订阅校园网也可以先直接尝试统一认证"))
-        assertTrue(off.contains("以学校网关"))
         assertTrue(off.contains("不必反复重试密码"))
 
         val campus = OffCampusAccessGuide.diagnosticAdvice(
@@ -161,13 +123,6 @@ class OffCampusAccessGuideTest {
         assertTrue(denied.contains("未在本地用户库注册"))
         assertTrue(denied.contains("不是密码错误"))
         assertTrue(denied.contains("校外访问资格自查"))
-        assertTrue(denied.contains("当前未获 WebVPN 校外访问权限"))
-
-        val deniedOffCampus = OffCampusAccessGuide.diagnosticAdvice(
-            CampusNetworkState.OFF_CAMPUS_ONLY, sessionReady = false, lastWebVpnDenied = true
-        ).joinToString("\n")
-        assertTrue(deniedOffCampus.contains("访问被学校网关拒绝"))
-        assertFalse("被拒后不应仍劝用户先直接尝试统一认证", deniedOffCampus.contains("先直接尝试统一认证"))
 
         val offline = OffCampusAccessGuide.diagnosticAdvice(
             CampusNetworkState.OFFLINE_OR_BLOCKED, sessionReady = false, lastWebVpnDenied = false

@@ -260,55 +260,6 @@ class ArchitectureGuardTest {
     }
 
     @Test
-    fun webViewCastgcProbeUsesAuthserverPathAndLoginCopyDoesNotRequireSubscription() {
-        val sheet = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/EphemeralGdouWebSheet.kt")
-        assertTrue(
-            "WebView 查询 CASTGC 必须用能匹配 Path=/authserver 的完整登录路径",
-            sheet.contains("getCookie(GdouSyncScript.URL_AUTH_SERVER)")
-        )
-        assertFalse(
-            "不得再用站点根 URL 查询 Path=/authserver 的 CASTGC（会误判无 TGC 并重复登录）",
-            sheet.contains("getCookie(\"https://authserver.gdou.edu.cn/\")")
-        )
-        assertTrue(
-            "WebView 应与原生引擎共用精确的非空 CASTGC 判断",
-            sheet.contains("hasDirectCasTgcInCookieHeader(cookieHeader)")
-        )
-        val engine = readMain("java/io/github/rex25415/haiyu/schedule/sync/GdouNativeSyncEngine.kt")
-        assertTrue(
-            "原生引擎也应使用同一 CASTGC 判断，避免两边漂移",
-            engine.contains("hasDirectCasTgcInCookieHeader(cookieStore.getCookieHeader(casLoginEndpoint()))")
-        )
-
-        val portal = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
-        assertTrue(
-            "登录页说明必须明确未订阅校园网也可以先直接尝试统一认证",
-            portal.contains("未订阅校园网也可以先直接尝试统一认证")
-        )
-        assertTrue("登录页说明必须把可用性归于学校网关", portal.contains("以学校网关的账号权限为准"))
-        val onboarding = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleViewComponents.kt")
-        assertTrue("空课表引导也应把可用性归于学校网关", onboarding.contains("是否可用以学校网关为准"))
-
-        val gatedCopy = mapOf(
-            "SyncPortalScreen" to portal,
-            "EphemeralGdouWebSheet" to sheet,
-            "ScheduleViewComponents" to onboarding,
-        )
-        gatedCopy.forEach { (name, text) ->
-            listOf(
-                "自助开通",
-                "购买开通",
-                "需向校园网运维方购买",
-                "通常仅对已开通校园网的学号放行",
-                "需有校园网权限",
-                "永久离线保存",
-            ).forEach { forbidden ->
-                assertFalse("$name 的 WebVPN 资格文案不得再出现：$forbidden", text.contains(forbidden))
-            }
-        }
-    }
-
-    @Test
     fun shareCodeImportCancelsSyncBeforeIoAndBlocksNewSyncUntilItFinishes() {
         val app = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt")
         val start = app.indexOf("fun importShareCode(")

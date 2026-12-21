@@ -1439,7 +1439,7 @@ fun SyncPortalScreen(
                                                 text = if (activeChannel == SyncChannel.ON_CAMPUS) {
                                                     "校园网直连 · 校内宿舍/教学区推荐"
                                                 } else {
-                                                    "什么是校外 WebVPN？（是否可用以学校网关为准）"
+                                                    "什么是校外 WebVPN？（看账号是否开通校园网 / VPN 权限）"
                                                 },
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
@@ -1449,7 +1449,7 @@ fun SyncPortalScreen(
                                                 text = if (activeChannel == SyncChannel.ON_CAMPUS) {
                                                     "直连校内正方教务服务器，不经校外网关，响应最快；同步一次后数据会保存在本机，断网也能查看。"
                                                 } else {
-                                                    "学校官方 WebVPN 网关，统一身份认证账号与校内相同。是否可用，以学校网关的账号权限为准；未订阅校园网也可以先直接尝试统一认证（不保证可用）。若提示「未在本地用户库注册」，说明当前未获校外访问权限，不是学号密码错误：可回校用「校园网直连」同步后离线查看，或导入同班分享码；也可按学校最新说明咨询 VPN 服务（收费与办理以学校为准）。"
+                                                    "学校官方 WebVPN 网关：统一身份认证账号与校内相同，区别是账号是否开通校园网 / VPN 校外访问权限。已开通校园网的教职工和同学在校外可直接用统一认证或企业微信扫码登录；未开通校园网的同学可在「海大校园网」公众号 →「VPN服务」自助开通，或回校连一次校园网用「校园网直连」同步后离线查看，也可导入同班分享码。"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1461,7 +1461,7 @@ fun SyncPortalScreen(
                                                 modifier = Modifier.align(Alignment.Start)
                                             ) {
                                                 Text(
-                                                    text = "了解校外访问资格 · 自查账号的 WebVPN 校外权限 ›",
+                                                    text = "了解校外访问资格 · 自查是否已开通校园网 / VPN 权限 ›",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
@@ -1556,7 +1556,7 @@ fun SyncPortalScreen(
                                                     modifier = Modifier.align(Alignment.CenterHorizontally)
                                                 ) {
                                                     Text(
-                                                        text = "了解校外访问资格（账号的 WebVPN 校外权限）›",
+                                                        text = "了解校外访问资格（是否已开通校园网 / VPN 权限）›",
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.SemiBold
                                                     )

@@ -886,7 +886,7 @@ fun EmptyClassroomPane(
         s2: Int = queryEndSec
     ) {
         if (!isLoggedIntoJw) {
-            onShowMessage("请先在「教务中心」完成登录后查询全校空教室（校外需学校 WebVPN 账号权限）")
+            onShowMessage("请先在「教务中心」完成一次登录，即可免校园网实时查询全校空教室")
             onGoToWebLogin()
         } else {
             onExecuteQuery(

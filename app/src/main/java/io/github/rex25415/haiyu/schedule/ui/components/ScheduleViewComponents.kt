@@ -144,12 +144,12 @@ fun EmptyScheduleOnboarding(
     }
     val onboardingNetHint = when (detectedProbe) {
         CampusNetworkState.ON_CAMPUS_DIRECT_READY -> "已接入校园网 · 将直接连接校内教务极速同步"
-        CampusNetworkState.OFF_CAMPUS_ONLY -> "已识别校外网络 · 可尝试官方 WebVPN（是否可用以学校网关为准）"
+        CampusNetworkState.OFF_CAMPUS_ONLY -> "已识别校外网络 · 走官方 WebVPN（需有校园网权限；未开可用分享码）"
         CampusNetworkState.OFFLINE_OR_BLOCKED -> "暂未连通学校网络 · 请检查流量/校园网或用分享码导入"
         CampusNetworkState.PROBING, null -> if (initialCellularOnly) {
-            "当前为移动网络 · 可尝试官方 WebVPN（未订阅校园网也可先试统一认证）"
+            "当前为移动网络 · 走官方 WebVPN（未开校园网可用分享码导入）"
         } else {
-            "自动识别校园网直连与校外 WebVPN；是否可用以学校网关为准"
+            "自动识别校园网直连与校外 WebVPN；未开校园网可用同班分享码"
         }
     }
     val isLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
