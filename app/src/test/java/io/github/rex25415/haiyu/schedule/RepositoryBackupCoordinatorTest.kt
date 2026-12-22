@@ -656,4 +656,60 @@ class RepositoryBackupCoordinatorTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun demoModeBulkOpsKeepExistingUndoSlotWhileStillWritingAutoBackup() {
+        // Critic C3：示例态下导入分享码 / 恢复备份 / 时光机恢复传 writeUndoSlot=false，
+        // 保留「加载示例前」真实数据的单槽撤销快照；多版本自动快照仍照常另存。
+        val dir = tempDir()
+        try {
+            val safety = safetyStore(dir)
+            val backups = backupStore(dir)
+            val executor = ManualExecutor()
+            var current = snapshotWithCourse("真实课表")
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = { current = it },
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safety,
+                autoBackupStore = backups,
+                loadExecutor = executor
+            )
+
+            // 1) 加载示例前：真实数据写入单槽撤销快照。
+            coordinator.saveSafetySnapshot("加载示例课表")
+            val undoBefore = safety.readInfo()
+            assertNotNull(undoBefore)
+            assertEquals("加载示例课表", undoBefore!!.reason)
+
+            // 2) 进入示例态后执行批量操作：writeUndoSlot=false 不覆盖单槽。
+            current = AppDataSnapshot(
+                courses = listOf(course("demo", "示例课")),
+                settings = AppSettings(demoDataActive = true, importedShareBaseline = true),
+                schemaVersion = SNAPSHOT_SCHEMA_VERSION
+            )
+            coordinator.saveSafetySnapshot("导入同班分享码", writeUndoSlot = false)
+            coordinator.saveSafetySnapshot("恢复全量备份", writeUndoSlot = false)
+            coordinator.saveSafetySnapshot(AUTO_BACKUP_REASON_BEFORE_RESTORE, forceAutoBackup = true, writeUndoSlot = false)
+
+            val undoAfter = safety.readInfo()
+            assertNotNull("单槽撤销快照必须仍然存在", undoAfter)
+            assertEquals("示例态批量操作不得覆盖原撤销槽 reason", "加载示例课表", undoAfter!!.reason)
+            assertEquals("示例态批量操作不得覆盖原撤销槽内容", undoBefore.savedAtMs, undoAfter.savedAtMs)
+            val infos = coordinator.autoBackupInfo.value
+            assertTrue("多版本自动快照仍应记录导入操作", infos.any { it.reason == "导入同班分享码" })
+            // 相同内容的「恢复全量备份」会被多版本自动快照去重；强制另存的「从数据时光机恢复前」必须存在。
+            assertTrue("多版本自动快照仍应记录强制恢复前快照", infos.any { it.reason == AUTO_BACKUP_REASON_BEFORE_RESTORE })
+
+            // 3) 非示例态默认行为不变：写单槽。
+            current = snapshotWithCourse("退出示例后")
+            coordinator.saveSafetySnapshot("清空本地学术数据")
+            assertEquals("清空本地学术数据", safety.readInfo()?.reason)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

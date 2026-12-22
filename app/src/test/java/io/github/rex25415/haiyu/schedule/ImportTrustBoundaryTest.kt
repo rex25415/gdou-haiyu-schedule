@@ -45,11 +45,15 @@ class ImportTrustBoundaryTest {
         var state: AppDataSnapshot = initial
         var persistCount: Int = 0
         var safetySnapshotCount: Int = 0
+        var undoSlotWriteCount: Int = 0
         val coordinator: RepositoryTransferCoordinator = RepositoryTransferCoordinator(
             stateLock = Any(),
             currentState = { state },
             persist = { next -> state = next; persistCount += 1 },
-            saveSafetySnapshot = { safetySnapshotCount += 1 },
+            saveSafetySnapshot = { _, writeUndoSlot ->
+                safetySnapshotCount += 1
+                if (writeUndoSlot) undoSlotWriteCount += 1
+            },
             resetTermSwitchSuppression = {}
         )
     }
@@ -1045,5 +1049,26 @@ class ImportTrustBoundaryTest {
         snapshot.courses.forEach { course ->
             assertTrue(course.rescheduleMoveId.isBlank() || course.rescheduleMoveId in moveIds)
         }
+    }
+
+    @Test
+    fun demoModeImportsStillWriteAutoBackupButSkipSingleSlotUndoOverwrite() {
+        // Critic C3：示例态下导入分享码/恢复备份/时光机恢复只写多版本自动快照，不覆盖「加载示例前」的真实单槽撤销。
+        val demo = AppDataSnapshot(
+            courses = listOf(validCourse(id = "demo", name = "示例课")),
+            settings = AppSettings(demoDataActive = true)
+        )
+        val harness = CoordinatorHarness(demo)
+        val snapshot = validSnapshot(courses = listOf(validCourse(id = "c1", name = "船舶原理")))
+        harness.coordinator.importFullBackupJson(snapshotJson(snapshot)).getOrThrow()
+        assertEquals("自动快照编排仍被调用一次", 1, harness.safetySnapshotCount)
+        assertEquals("示例态下不得写单槽撤销快照", 0, harness.undoSlotWriteCount)
+        assertFalse("恢复后示例态清除", harness.state.settings.demoDataActive)
+
+        // 非示例态回归：仍写单槽撤销快照。
+        val real = CoordinatorHarness(AppDataSnapshot(courses = listOf(validCourse(id = "mine", name = "本机课程"))))
+        real.coordinator.importFullBackupJson(snapshotJson(snapshot)).getOrThrow()
+        assertEquals(1, real.safetySnapshotCount)
+        assertEquals(1, real.undoSlotWriteCount)
     }
 }

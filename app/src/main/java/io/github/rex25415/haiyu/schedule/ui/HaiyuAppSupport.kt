@@ -76,7 +76,12 @@ data class SyncCompletionResult(
     /** 成绩变化摘要（「成绩有更新：…」），无变化或首次同步该学期时为 null。 */
     val gradeDigest: String? = null,
     /** 本次实际同步模式："all" / "courses" / "grades" / "exams"。 */
-    val mode: String = "all"
+    val mode: String = "all",
+    /**
+     * 本次同步是否真正成功写入了真实课表（全量/指定学期同步里课表模块成功）。
+     * 全量同步可能「课表失败、成绩/考试成功」仍带摘要返回；此时脚注不得声称已应用作息规则/刷新小组件。
+     */
+    val coursesApplied: Boolean = true
 ) {
     /** 结果弹窗与完成提示共用的完整摘要：摘要文本 + 成绩变化摘要（各自非空才拼接）。 */
     val fullSummary: String
@@ -101,14 +106,20 @@ internal fun syncCompletedMessage(summaryText: String, gradeDigest: String?, det
 
 /**
  * 同步结果弹窗底部脚注（纯函数，按本次实际同步模式说明落库结果）：
- * - 全量 `all` / 仅课表 `courses`：真实课表落库会应用当前校区作息并刷新桌面小组件（沿用原文案）；
- * - 仅成绩 `grades`：只保存成绩、绩点与等级考，不声称已应用作息规则或刷新小组件；
+ * - 全量 `all` / 仅课表 `courses`：仅当 [coursesApplied] 为 true（真实课表已落库）才说明已应用当前校区作息
+ *   并刷新桌面小组件；部分成功（课表模块失败）改为准确说明数据已保存、课表未更新；
+ * - 仅成绩 `grades`：只保存成绩与绩点（等级考是否更新以结果 bullet 的「等级考未获取」提示为准），
+ *   不声称已应用作息规则或刷新小组件；
  * - 仅考试 `exams`：只保存考试安排，同样不改课表/作息/小组件；
  * - 其他未知模式：仅说明数据已保存，不超出实际能力承诺。
  */
-internal fun syncCompletionFooter(mode: String, campusLabel: String): String = when (mode) {
-    "all", "courses" -> "已自动应用「$campusLabel」作息规则并刷新桌面小组件。"
-    "grades" -> "成绩、绩点与等级考已保存到本机；课表与作息规则未改动。"
+internal fun syncCompletionFooter(mode: String, campusLabel: String, coursesApplied: Boolean = true): String = when (mode) {
+    "all", "courses" -> if (coursesApplied) {
+        "已自动应用「$campusLabel」作息规则并刷新桌面小组件。"
+    } else {
+        "本次同步的数据已保存到本机；课表未更新，作息规则与桌面小组件未改动。"
+    }
+    "grades" -> "成绩与绩点已保存到本机；课表与作息规则未改动。"
     "exams" -> "考试安排已保存到本机；课表与作息规则未改动。"
     else -> "本次同步的数据已保存到本机。"
 }

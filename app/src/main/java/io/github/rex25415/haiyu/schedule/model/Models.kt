@@ -466,6 +466,7 @@ private fun AppSettings.isInferredDefaultTerm(): Boolean {
  * - `lastSync*`（含 `lastCoursesSyncEpochMs`）、`lastUpdateCheckEpochMs`、`ignoredUpdateVersion`、`lastSeenNoticeKeys`：
  *   同步/检查更新/已读公告自动写入的状态（新装即使没有任何学业数据，首帧自动检查更新也会写 lastUpdateCheckEpochMs）；
  * - `preferOffCampusChannel/preferLegacyWfw/preferDesktopUa`：同步通道探测/登录流程会自动调整的运行态偏好；
+ * - `importedShareBaseline`：一次性的「刚导入分享码、尚未被自己真实课表同步替换」运行态标记；
  * - `scheduleBgFileName`：设备本地壁纸引用，恢复时一律保留当前值，备份里的文件名不产生恢复效果；
  * - `legacyCleanupDismissed`、`dismissedScheduleTips`：一次性引导/提示的关闭标记，不是用户实质设置。
  */
@@ -483,6 +484,7 @@ private fun AppSettings.withoutNonSubstantiveBackupFields(): AppSettings {
         preferOffCampusChannel = baseline.preferOffCampusChannel,
         preferLegacyWfw = baseline.preferLegacyWfw,
         preferDesktopUa = baseline.preferDesktopUa,
+        importedShareBaseline = baseline.importedShareBaseline,
         scheduleBgFileName = baseline.scheduleBgFileName,
         legacyCleanupDismissed = baseline.legacyCleanupDismissed,
         dismissedScheduleTips = baseline.dismissedScheduleTips,

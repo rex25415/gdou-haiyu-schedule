@@ -191,6 +191,8 @@ fun SyncPortalScreen(
     /** 根层暂存的同步结果摘要：切走教务 Tab 后完成的长同步回来仍可弹出同一套结果对话框。 */
     pendingSyncCompletion: SyncCompletionResult? = null,
     onPendingSyncCompletionChanged: (SyncCompletionResult?) -> Unit = {},
+    /** 退出当前教务账号时同时取消根层在途同步（避免退出后旧同步继续收尾并提示取消/写结果）。 */
+    onCancelHostSync: () -> Unit = {},
     onShowMessage: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenCampusServices: () -> Unit = {},
     onOpenShareCode: () -> Unit = {},
@@ -559,7 +561,12 @@ fun SyncPortalScreen(
                     // 活跃：结果交给根层状态弹出完整结果对话框（含成绩变化）；非活跃：完整摘要 + 成绩变化摘要 toast。
                     syncCompletedMessage(res.summaryText, gradeDigest, isScreenActive)?.let(onShowMessage)
                     onPendingSyncCompletionChanged(
-                        SyncCompletionResult(summaryText = res.summaryText, gradeDigest = gradeDigest, mode = mode)
+                        SyncCompletionResult(
+                            summaryText = res.summaryText,
+                            gradeDigest = gradeDigest,
+                            mode = mode,
+                            coursesApplied = false
+                        )
                     )
                 } else {
                     onShowMessage(res.errorText ?: "成绩同步失败")
@@ -1880,6 +1887,8 @@ fun SyncPortalScreen(
                 verifyGate.invalidate()
                 verifyJob?.cancel()
                 verifyJob = null
+                // 退出登录同时取消根层在途同步（若有）：旧同步不得在退出后继续收尾写摘要/提示取消。
+                onCancelHostSync()
                 emptyQueryGate.invalidate()
                 emptyQueryJob?.cancel()
                 emptyQueryJob = null
@@ -2164,7 +2173,8 @@ fun SyncPortalScreen(
                                         SyncCompletionResult(
                                             summaryText = outcome.summaryText,
                                             gradeDigest = gradeDigest,
-                                            mode = resultMode
+                                            mode = resultMode,
+                                            coursesApplied = outcome.coursesResult is NativeCallResult.Success
                                         )
                                     )
                                 } else {
@@ -2206,7 +2216,7 @@ fun SyncPortalScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = syncCompletionFooter(completion.mode, settings.campus.label),
+                        text = syncCompletionFooter(completion.mode, settings.campus.label, completion.coursesApplied),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )

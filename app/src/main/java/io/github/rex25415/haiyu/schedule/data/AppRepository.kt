@@ -106,7 +106,9 @@ class AppRepository internal constructor(
         stateLock = stateLock,
         currentState = { _state.value },
         persist = { persist(it) },
-        saveSafetySnapshot = { reason -> backupCoordinator.saveSafetySnapshot(reason) },
+        saveSafetySnapshot = { reason, writeUndoSlot ->
+            backupCoordinator.saveSafetySnapshot(reason, writeUndoSlot = writeUndoSlot)
+        },
         resetTermSwitchSuppression = { suppressNextExamHistoryForTermSwitch = false }
     )
 

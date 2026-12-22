@@ -49,6 +49,9 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -354,13 +357,18 @@ internal fun RemindersCategoryBody(
     onOpenOemGuide: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     // 下次简报的「今天/明天」与预览内容只在「提醒与简报」展开时按 30 秒粒度对齐时钟，
-    // 跨过设定时刻或午夜后标签自动切换；该协程随本组收起而取消，不是后台轮询。
+    // 跨过设定时刻或午夜后标签自动切换；退后台（非 RESUMED）暂停、回前台立即对齐一次，
+    // 该协程随本组收起或页面离开 RESUMED 而取消，不是后台轮询。
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             nowMs = System.currentTimeMillis()
+            while (true) {
+                delay(30_000L)
+                nowMs = System.currentTimeMillis()
+            }
         }
     }
     var showBriefingPreview by remember { mutableStateOf(false) }

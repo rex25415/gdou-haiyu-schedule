@@ -452,6 +452,10 @@ class RepositoryAndMigrationTest {
         assertTrue("跨学期首次同步也不得把导入课表归档", afterFirst.archivedTimetables.isEmpty())
         assertFalse("首次同步提交后基线标记必须清零", afterFirst.settings.importedShareBaseline)
         assertFalse(afterFirst.settings.demoDataActive)
+        // 第 10 轮合并回归：真实课表同步必须同时推进总同步时刻与课表新鲜度时刻（applySyncedCoursesSettings 接线）。
+        assertEquals("首次课表同步推进总同步时刻", 100_000L, afterFirst.settings.lastSyncEpochMs)
+        assertEquals("09-01 09:00", afterFirst.settings.lastSyncTime)
+        assertEquals("首次课表同步推进课表新鲜度时刻", 100_000L, afterFirst.settings.lastCoursesSyncEpochMs)
         assertEquals("2025-2026", afterFirst.settings.lastSyncYearCode)
         assertEquals("1", afterFirst.settings.lastSyncSemesterCode)
         assertEquals(listOf("自己的课A", "自己的课B"), afterFirst.courses.map { it.name })
@@ -475,6 +479,8 @@ class RepositoryAndMigrationTest {
             nowLabel = "09-02 09:00"
         )
         assertEquals("标记清零后第二次同步的真实变化必须正常记录", 1, second.snapshot.syncEvents.size)
+        assertEquals("第二次课表同步推进课表新鲜度时刻", 200_000L, second.snapshot.settings.lastCoursesSyncEpochMs)
+        assertEquals(200_000L, second.snapshot.settings.lastSyncEpochMs)
         val event = second.snapshot.syncEvents.single()
         assertEquals(SyncEventKinds.COURSE, event.kind)
         assertEquals(1, event.changes.size)

@@ -753,6 +753,7 @@ fun HaiyuApp(
                                     onGradeSkipReasonChanged = { reason -> lastGradeSkipReason = reason },
                                     pendingSyncCompletion = pendingSyncCompletion,
                                     onPendingSyncCompletionChanged = { pendingSyncCompletion = it },
+                                    onCancelHostSync = { cancelHostSync() },
                                     onShowMessage = { msg ->
                                         extractGradeSkipReason(msg)?.let { lastGradeSkipReason = it }
                                         showToast(msg)

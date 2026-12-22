@@ -148,19 +148,24 @@ internal class RepositoryBackupCoordinator(
      * [forceAutoBackup] = true 时忽略「与最新快照内容相同」去重（用于需固定 reason 的「从数据时光机恢复前」备份）。
      * [protectedIds] 透传给 AutoBackupStore 的裁剪逻辑（D3）：这些 id 的快照即使不是最新也不会被淘汰
      * （恢复目标快照本身必须保留）。
+     * [writeUndoSlot] = false 时不覆盖旧单槽 SafetySnapshotStore（仅写多版本 AutoBackupStore）：
+     * 处于示例态时导入分享码/恢复备份/时光机恢复不该把「加载示例前」的真实数据撤销槽换成示例数据。
      *
      * 自动快照保存走一次目录扫描的 `saveWithList`，直接用返回的列表刷新 [autoBackupInfo]（不再额外 listInfo 再解码一轮）。
      */
     fun saveSafetySnapshot(
         reason: String,
         forceAutoBackup: Boolean = false,
-        protectedIds: Set<String> = emptySet()
+        protectedIds: Set<String> = emptySet(),
+        writeUndoSlot: Boolean = true
     ) {
         synchronized(stateLock) {
             try {
                 val current = currentState()
                 val nowMs = System.currentTimeMillis()
-                safetySnapshotStore.save(current, reason, nowMs)?.let { _safetySnapshotInfo.value = it }
+                if (writeUndoSlot) {
+                    safetySnapshotStore.save(current, reason, nowMs)?.let { _safetySnapshotInfo.value = it }
+                }
                 val result = withAutoStore {
                     autoBackupStore.saveWithList(
                         current,
@@ -260,7 +265,8 @@ internal class RepositoryBackupCoordinator(
                 saveSafetySnapshot(
                     AUTO_BACKUP_REASON_BEFORE_RESTORE,
                     forceAutoBackup = true,
-                    protectedIds = setOf(envelope.id)
+                    protectedIds = setOf(envelope.id),
+                    writeUndoSlot = shouldSaveUndoSnapshotBeforeBulkOverwrite(current)
                 )
                 resetTermSwitchSuppression()
                 persist(next)

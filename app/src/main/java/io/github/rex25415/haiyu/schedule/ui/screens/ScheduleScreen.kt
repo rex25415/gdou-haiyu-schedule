@@ -25,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -287,15 +288,17 @@ fun ScheduleScreen(
     val selectedWeek = selectedWeekState.coerceIn(1, totalWeeks)
     var selectedDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
     // U1 日视图跨天跟随：只有原本停在「旧的今天」时才跟随新的今天；用户手动选的星期不被打扰。
-    // 进程重建时 lastAlignedToday 直接以当前 today 初始化，不会把 rememberSaveable 恢复的选中日冲掉。
-    var lastAlignedToday by remember { mutableStateOf(today) }
+    // 「上次对齐的今天」也必须 rememberSaveable：切走课表 Tab / 进程重建后恢复时，如果只看当前 today
+    // 会把恢复出来的旧选中日当成「用户手动选的别天」而错过跨天对齐。保存 epochDay（Long）即可。
+    var lastAlignedTodayEpochDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     LaunchedEffect(today) {
-        val previousToday = lastAlignedToday
-        lastAlignedToday = today
-        if (previousToday != today) {
+        val todayEpochDay = today.toEpochDay()
+        val previousEpochDay = lastAlignedTodayEpochDay
+        lastAlignedTodayEpochDay = todayEpochDay
+        if (previousEpochDay != todayEpochDay) {
             selectedDayOfWeek = alignedDayAfterDateChange(
                 selectedDay = selectedDayOfWeek,
-                previousTodayDow = previousToday.dayOfWeek.value,
+                previousTodayDow = LocalDate.ofEpochDay(previousEpochDay).dayOfWeek.value,
                 newTodayDow = today.dayOfWeek.value
             )
         }

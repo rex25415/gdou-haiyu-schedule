@@ -23,7 +23,7 @@ internal class RepositoryTransferCoordinator(
     private val stateLock: Any,
     private val currentState: () -> AppDataSnapshot,
     private val persist: (AppDataSnapshot) -> Unit,
-    private val saveSafetySnapshot: (String) -> Unit,
+    private val saveSafetySnapshot: (String, Boolean) -> Unit,
     private val resetTermSwitchSuppression: () -> Unit
 ) {
     /**
@@ -142,7 +142,8 @@ internal class RepositoryTransferCoordinator(
                 // 与撤销/数据时光机共用同一恢复策略：保留当前壁纸引用、抬升版本号、
                 // 旧备份缺历史档案时保留本机档案、备份带档案时跟随备份恢复。
                 val restored = RestorePolicy.plan(current, migrated)
-                saveSafetySnapshot("恢复全量备份")
+                // 示例态下恢复全量备份不覆盖「加载示例前」的单槽撤销快照；多版本自动快照仍照常另存。
+                saveSafetySnapshot("恢复全量备份", shouldSaveUndoSnapshotBeforeBulkOverwrite(current))
                 resetTermSwitchSuppression()
                 persist(restored)
                 Result.success(
@@ -201,7 +202,8 @@ internal class RepositoryTransferCoordinator(
         return synchronized(stateLock) {
             val current = currentState()
             val next = applyScheduleShareBundle(current, bundle)
-            saveSafetySnapshot("导入同班分享码")
+            // 示例态下导入分享码不覆盖「加载示例前」的单槽撤销快照；多版本自动快照仍照常另存。
+            saveSafetySnapshot("导入同班分享码", shouldSaveUndoSnapshotBeforeBulkOverwrite(current))
             resetTermSwitchSuppression()
             persist(next)
             Result.success(next.courses.size)

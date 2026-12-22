@@ -153,6 +153,17 @@ class HaiyuAppSupportTest {
         assertTrue(syncCompletionFooter("all", "海滨校区").contains("「海滨校区」"))
         assertTrue(syncCompletionFooter("courses", "阳江校区").contains("「阳江校区」"))
 
+        // 全量同步部分成功（课表模块失败、成绩/考试成功）：不得声称已应用作息规则/刷新小组件（Critic C2）。
+        val partial = syncCompletionFooter("all", campus, coursesApplied = false)
+        assertTrue("课表未落库时必须如实说明课表未更新：$partial", partial.contains("课表未更新"))
+        assertTrue("仍应说明本次已保存的数据：$partial", partial.contains("已保存到本机"))
+        assertFalse("课表失败不得写已自动应用作息规则：$partial", partial.contains("已自动应用"))
+        assertFalse("课表失败不得写刷新桌面小组件：$partial", partial.contains("刷新桌面小组件"))
+        assertFalse("课表失败脚注不应展示校区名：$partial", partial.contains(campus))
+        val partialCourses = syncCompletionFooter("courses", campus, coursesApplied = false)
+        assertTrue(partialCourses.contains("课表未更新"))
+        assertFalse(partialCourses.contains("已自动应用"))
+
         // 仅成绩：成绩已保存类文案，不得宣称已应用作息规则或刷新小组件。
         val grades = syncCompletionFooter("grades", campus)
         assertTrue("仅成绩脚注应说明成绩已保存：$grades", grades.contains("成绩") && grades.contains("已保存到本机"))
