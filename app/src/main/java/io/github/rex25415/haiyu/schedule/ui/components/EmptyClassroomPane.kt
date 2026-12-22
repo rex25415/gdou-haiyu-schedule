@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,6 +94,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.AppThemePalette
@@ -783,20 +787,61 @@ fun EmptyClassroomPane(
      */
     queryError: String? = null
 ) {
-    val actualWeek = remember(settings.semesterStartDate, settings.totalWeeks) {
-        GdouTimeRules.calculateCurrentWeek(settings.semesterStartDate, settings.totalWeeks)
+    // 顺手 2：默认日期 / 周次 / 校区随真实日期对齐。today 在 ON_RESUME 时刷新（跨天、跨周从后台回来即生效）；
+    // actualWeek 的计算以 today + 学期起点 + 总周数为键，不再只算一次。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val newDay = LocalDate.now()
+                if (newDay != today) today = newDay
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    val defaults = remember(settings.campus, settings.semesterStartDate, settings.totalWeeks, today) {
+        emptyRoomDefaultsFor(
+            campus = settings.campus,
+            semesterStartDate = settings.semesterStartDate,
+            totalWeeks = settings.totalWeeks,
+            today = today
+        )
+    }
+    val actualWeek = defaults.week
     val initialSlot = remember(settings.campus) {
         inferSmartSlotPair(settings.campus, LocalTime.now())
     }
-    val todayDow = remember { LocalDate.now().dayOfWeek.value }
+    val todayDow = defaults.dayOfWeek
     val focusManager = LocalFocusManager.current
 
-    var queryCampus by remember { mutableStateOf(settings.campus) }
-    var queryWeek by remember(actualWeek) { mutableIntStateOf(actualWeek) }
-    var queryDay by remember { mutableIntStateOf(todayDow) }
+    var queryCampus by remember { mutableStateOf(defaults.campus) }
+    var queryWeek by remember { mutableIntStateOf(defaults.week) }
+    var queryDay by remember { mutableIntStateOf(defaults.dayOfWeek) }
     var queryStartSec by remember { mutableIntStateOf(initialSlot.first) }
     var queryEndSec by remember { mutableIntStateOf(initialSlot.second) }
+    // 默认值变化（跨天 / 跨周 / 设置里换校区 / 改学期起点）后，只让「用户没手动改过」的维度跟随新默认；
+    // 用户手动选过的校区、周次、星期保持不动，不被覆盖。
+    var lastEmptyRoomDefaults by remember { mutableStateOf(defaults) }
+    LaunchedEffect(defaults) {
+        val previousDefaults = lastEmptyRoomDefaults
+        lastEmptyRoomDefaults = defaults
+        if (previousDefaults != defaults) {
+            val aligned = realignEmptyRoomDefaults(
+                selected = EmptyRoomDefaultSelection(
+                    campus = queryCampus,
+                    week = queryWeek,
+                    dayOfWeek = queryDay
+                ),
+                previousDefaults = previousDefaults,
+                newDefaults = defaults
+            )
+            queryCampus = aligned.campus
+            queryWeek = aligned.week
+            queryDay = aligned.dayOfWeek
+        }
+    }
     var queryBuilding by remember { mutableStateOf("") }
     var onlySelfStudy by remember { mutableStateOf(true) }
     var sizeFilter by remember { mutableStateOf(RoomSizeFilter.ALL) }
@@ -1168,16 +1213,24 @@ fun EmptyClassroomPane(
                             text = "此刻",
                             leadingIcon = Icons.Rounded.AccessTime,
                             onClick = {
+                                // 「此刻」始终按真实当前时刻重算（即使前台跨天尚未触发 ON_RESUME），并同步 today 状态。
+                                val nowDate = LocalDate.now()
                                 val nowSlot = inferSmartSlotPair(queryCampus, LocalTime.now())
-                                val nowDay = LocalDate.now().dayOfWeek.value
-                                queryWeek = actualWeek
+                                val nowDay = nowDate.dayOfWeek.value
+                                val nowWeek = GdouTimeRules.calculateCurrentWeek(
+                                    settings.semesterStartDate,
+                                    settings.totalWeeks,
+                                    nowDate
+                                )
+                                if (nowDate != today) today = nowDate
+                                queryWeek = nowWeek
                                 queryDay = nowDay
                                 queryStartSec = nowSlot.first
                                 queryEndSec = nowSlot.second
-                                onShowMessage("已对齐第${actualWeek}周 · ${GdouTimeRules.dayOfWeekLabel(nowDay)} ${nowSlot.first}-${nowSlot.second}节")
+                                onShowMessage("已对齐第${nowWeek}周 · ${GdouTimeRules.dayOfWeekLabel(nowDay)} ${nowSlot.first}-${nowSlot.second}节")
                                 if (showFilterSheet) closeFilterSheet()
                                 if (isLoggedIntoJw) {
-                                    triggerFullCampusQuery(queryCampus, actualWeek, nowDay, nowSlot.first, nowSlot.second)
+                                    triggerFullCampusQuery(queryCampus, nowWeek, nowDay, nowSlot.first, nowSlot.second)
                                 }
                             }
                         )
