@@ -414,7 +414,6 @@ class ArchitectureGuardTest {
     }
 
     @Test
-}
     fun levelExamAuthorityFlagFlowsFromEngineThroughActionsAndDomScrapeStaysConservative() {
         // 1) 引擎 4 处成绩成功返回都必须带出 lv.authoritative（不再丢弃标志）。
         val engine = readMain("java/io/github/rex25415/haiyu/schedule/sync/GdouNativeSyncEngine.kt")
@@ -632,3 +631,4 @@ class ArchitectureGuardTest {
         )
         assertTrue("必须存在统一的超限文案 helper", validation.contains("internal fun backupImportTooLargeMessage("))
     }
+}
