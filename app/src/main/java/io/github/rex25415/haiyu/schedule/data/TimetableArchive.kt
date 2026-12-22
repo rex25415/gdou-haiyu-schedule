@@ -14,10 +14,12 @@ private fun isDemoTimetableLabel(label: String): Boolean = label.contains("示�
 /**
  * 旧快照是否包含值得留存的历史学期内容：
  * - 至少有一门教务基线课程、或实践环节、或非示例的教务考试（纯手工课/纯手工考试不算）；
- * - 示例课表（loadDemoData 写入的 `…示例课表` 标签）一律不档案。
+ * - 示例课表（S1：持久化标记 `demoDataActive`，并保留 `…示例课表` 旧 label 兜底）一律不档案；
+ * - 分享码导入的同班课表基线（D1：`importedShareBaseline`）不是本机旧学期教务数据，一律不档案。
  */
 internal fun AppDataSnapshot.hasArchivableTimetable(): Boolean {
-    if (isDemoTimetableLabel(settings.academicYearLabel)) return false
+    if (settings.demoDataActive || isDemoTimetableLabel(settings.academicYearLabel)) return false
+    if (settings.importedShareBaseline) return false
     val hasSyncedCourse = courses.any { !it.isManual }
     val hasPractice = practiceCourses.isNotEmpty()
     val hasSyncedExam = exams.any { !it.isManual && !it.isDemo }

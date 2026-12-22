@@ -431,16 +431,26 @@ internal fun didTermSwitch(previous: AppSettings, next: AppSettings): Boolean {
     return prevAnchor.isNotEmpty() && nextAnchor.isNotEmpty() && prevAnchor != nextAnchor
 }
 
-/** 示例课表的学年标签由 AppRepository.loadDemoData 固定写成 `…示例课表`。 */
+/** 旧版示例课表的学年标签由 AppRepository.loadDemoData 固定写成 `…示例课表`（无 demoDataActive 字段的旧快照兜底）。 */
 private fun isDemoScheduleLabel(label: String): Boolean = label.contains("示例课表")
 
 /**
- * 是否属于“首次同步 / 从示例课表切到真实课表”：这两种情况下不应把整张课表记成变更。
+ * 示例课表判定（S1）：以持久化标记 `demoDataActive` 为准（用户可在示例中把学期名改成任意文本）；
+ * 保留旧 label 兜底，兼容 v3.10 之前没有 flag 的示例快照。
+ */
+private fun isDemoSchedule(settings: AppSettings): Boolean =
+    settings.demoDataActive || isDemoScheduleLabel(settings.academicYearLabel)
+
+/**
+ * 是否属于“首次同步 / 从示例课表切到真实课表 / 从分享码导入的同班课表基线切到自己的教务课表”：
+ * 这些情况下不应把整张课表记成变更。
  * 只含手工课（没有教务基线）也视为首次获得教务课表。
  */
 internal fun isFirstCourseSync(previous: AppDataSnapshot): Boolean {
     val hadSyncedBaseline = previous.courses.any { !it.isManual }
-    return !hadSyncedBaseline || isDemoScheduleLabel(previous.settings.academicYearLabel)
+    return !hadSyncedBaseline ||
+        previous.settings.importedShareBaseline ||
+        isDemoSchedule(previous.settings)
 }
 
 /** 课表同步是否为一次学期切换（首次同步不算）。供仓库层决定是否抑制紧随其后的考试历史。 */

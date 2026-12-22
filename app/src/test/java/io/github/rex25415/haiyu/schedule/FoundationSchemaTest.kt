@@ -275,4 +275,48 @@ class FoundationSchemaTest {
         assertEquals(420, migrated.settings.dailyBriefingMinuteOfDay)
         assertTrue(migrated.settings.lastSeenNoticeKeys.isEmpty())
     }
+
+    @Test
+    fun importedShareBaselineDefaultsFalseRoundTripsAndSurvivesMigrationWithoutSchemaBump() {
+        // D1：新增的运行态标记按「缺省 false、不改变既有数据语义」约定加入，不抬 settingsVersion/schemaVersion。
+        assertFalse(AppSettings().importedShareBaseline)
+        assertEquals(4, SNAPSHOT_SETTINGS_VERSION)
+        assertEquals(1, SNAPSHOT_SCHEMA_VERSION)
+
+        // 旧 JSON 没有 importedShareBaseline 字段：按默认 false 解析，迁移后仍为 false 且版本照旧补齐。
+        val legacy = json.decodeFromString(
+            AppDataSnapshot.serializer(),
+            """{"courses":[],"settings":{"settingsVersion":3,"academicYearLabel":"2025-2026 第一学期"}}"""
+        )
+        assertFalse(legacy.settings.importedShareBaseline)
+        val migratedLegacy = migrateAppSnapshot(legacy)
+        assertEquals(1, migratedLegacy.schemaVersion)
+        assertEquals(4, migratedLegacy.settings.settingsVersion)
+        assertFalse(migratedLegacy.settings.importedShareBaseline)
+
+        // 显式 true 随 JSON 往返保留；已是当前 schema 的快照迁移是恒等变换。
+        val flagged = AppDataSnapshot(
+            courses = listOf(
+                CourseItem(
+                    id = "c1", name = "海洋科学导论", dayOfWeek = 1, startSection = 1, endSection = 2, weeks = listOf(1, 2)
+                )
+            ),
+            settings = AppSettings(settingsVersion = 4, importedShareBaseline = true),
+            schemaVersion = 1
+        )
+        val restored = json.decodeFromString(
+            AppDataSnapshot.serializer(),
+            json.encodeToString(AppDataSnapshot.serializer(), flagged)
+        )
+        assertTrue(restored.settings.importedShareBaseline)
+        assertEquals(flagged, restored)
+        assertEquals(flagged, migrateAppSnapshot(flagged))
+
+        // 仍是旧 settingsVersion 的快照即使已带该字段（升级/恢复中间态），迁移只抬版本号，不清掉该值。
+        val legacyWithFlag = flagged.copy(settings = flagged.settings.copy(settingsVersion = 3), schemaVersion = 0)
+        val migratedFlag = migrateAppSnapshot(legacyWithFlag)
+        assertTrue(migratedFlag.settings.importedShareBaseline)
+        assertEquals(4, migratedFlag.settings.settingsVersion)
+        assertEquals(1, migratedFlag.schemaVersion)
+    }
 }

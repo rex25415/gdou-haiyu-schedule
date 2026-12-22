@@ -2,7 +2,12 @@ package io.github.rex25415.haiyu.schedule.data
 
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.model.GradeItem
+import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
+import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 import java.util.UUID
 
 /** 同步课表时按「同名同节次」优先、同名笔记/考勤兜底继承用户本地字段（笔记、考勤、课程备注等）。 */
@@ -136,9 +141,145 @@ internal fun applyScheduleShareBundle(
             academicYearLabel = normalized.academicYearLabel.ifBlank { current.settings.academicYearLabel },
             courseWeekMoves = importedMoves,
             // 导入的是真实同学的课表（非示例态）；清掉任何残留的示例标记，避免出现「退出示例」误清导入数据。
-            demoDataActive = false
+            demoDataActive = false,
+            // D1：导入的是别人的课表基线而非本机教务同步结果。首次真实同步时视为「首次同步」：
+            // 不把「同学课表 → 自己课表」的差异记成调课动态，跨学期也不把导入课表归档；
+            // 首次同步成功落库时由 replaceSyncedCourses 在同一 persist 内清回 false。
+            importedShareBaseline = true
         ),
         // 导入的是别人的课表，不是本机同步历史；清空旧的“调课动态”，避免把两段无关课表的差异混进历史
         syncEvents = emptyList()
     )
+}
+
+/**
+ * 批量覆盖（加载示例 / 清空学术数据）前是否应写单槽撤销快照：
+ * 处于示例态时不写——保留「加载示例」之前留下的真实数据撤销槽，避免再次加载示例或「退出示例」清空时
+ * 用示例数据覆盖它。非示例态保持原行为（每次批量覆盖前正常滚动写入）。
+ */
+internal fun shouldSaveUndoSnapshotBeforeBulkOverwrite(current: AppDataSnapshot): Boolean =
+    !current.settings.demoDataActive
+
+/** [planReplaceSyncedCourses] 的纯计算结果：下一次快照、检测到的校区，以及是否抑制紧随其后的考试历史。 */
+internal data class ReplaceSyncedCoursesPlan(
+    val snapshot: AppDataSnapshot,
+    val detectedCampus: GdouCampus?,
+    val suppressExamHistoryForTermSwitch: Boolean
+)
+
+/**
+ * 纯函数：计算一次成功课表同步后要持久化的完整快照（与 `AppRepository.replaceSyncedCourses` 的全部状态语义一致）。
+ * 不读写磁盘、不读取系统时钟（`nowLabel` / `syncEpochMs` 由调用方传入），便于 JVM 单测串起
+ * 「导入分享码 → 首次同步 → 第二次同步」的连续状态。
+ *
+ * - 调课动态 / 历史学期的判定读取 [current]（同步前状态）：导入基线后的首次同步不会产生
+ *   「同学课表 → 自己课表」差异事件，也不会把导入课表归档；
+ * - 本次生成的 settings 把 `demoDataActive` 与 `importedShareBaseline` 一起清为 false（同一快照/同一 persist），
+ *   因此下一次同步起恢复真实的差异检测与学期归档；
+ * - 手工课原样保留，单周调课副本按最新教务基线重建，示例任务/成绩/考试在真实同步后清理。
+ */
+internal fun planReplaceSyncedCourses(
+    current: AppDataSnapshot,
+    courses: List<CourseItem>,
+    semesterStartDate: String?,
+    totalWeeks: Int?,
+    academicYearLabel: String?,
+    yearCode: String?,
+    semesterCode: String?,
+    detectedCampusId: String?,
+    practiceCourses: List<PracticeCourseItem>,
+    syncEpochMs: Long,
+    nowLabel: String
+): ReplaceSyncedCoursesPlan {
+    // 只保留用户自己添加的 manual 课；周次覆盖生成的单周副本会按最新教务基线重建
+    val manualCourses = current.courses.filter { it.isManual && it.rescheduleMoveId.isBlank() }
+    // Preserve user's local notes & attendance counts across re-syncs!
+    val mergedCourses = mergeSyncedCourseMetadata(current.courses, courses)
+    val detectedCampus = GdouCampus.fromIdOrNull(detectedCampusId)
+    val nextSettings = current.settings.copy(
+        campus = detectedCampus ?: current.settings.campus,
+        semesterStartDate = semesterStartDate?.takeIf { it.isNotBlank() } ?: current.settings.semesterStartDate,
+        totalWeeks = (totalWeeks ?: current.settings.totalWeeks).coerceIn(1, 30),
+        academicYearLabel = academicYearLabel?.takeIf { it.isNotBlank() } ?: current.settings.academicYearLabel,
+        lastSyncYearCode = yearCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncYearCode,
+        lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode,
+        lastSyncTime = nowLabel,
+        lastSyncEpochMs = syncEpochMs,
+        // 成功同步到真实教务课表后，示例标记必须清除（P1-3：即使教务返回缺学期名也不能残留示例态）；
+        // 分享码导入基线标记也只应影响紧接着的首次同步（D1），在同一快照里清回 false。
+        demoDataActive = false,
+        importedShareBaseline = false
+    )
+    // 覆盖记录绑定学年/学期：只应用当前学期的记录，其他学期的原样保留（切回去仍可重建，不再被裁剪）
+    val termScope = nextSettings.termScope()
+    val (applicableMoves, otherTermMoves) = partitionCourseWeekMovesForTerm(
+        current.settings.courseWeekMoves,
+        termScope
+    )
+    val moveApplied = applyCourseWeekMoves(mergedCourses, applicableMoves)
+    val coloredCourses = assignStableCourseColors(moveApplied.syncedCourses + moveApplied.generatedCourses)
+    val retainedMoves = otherTermMoves + moveApplied.activeMoves + moveApplied.inactiveMoves
+    val nextCourses = coloredCourses + manualCourses
+    // 「调课动态」：比较提交前的 effective 课表与本次提交后的新 effective 课表（覆盖副本与手工课不参与噪音检测）
+    val suppressExamHistory = isTermSwitchForCourses(current, nextSettings)
+    val courseHistoryEvent = buildCourseSyncHistoryEvent(
+        previous = current,
+        nextCourses = nextCourses,
+        nextSettings = nextSettings,
+        epochMs = syncEpochMs,
+        nextPracticeCount = practiceCourses.size
+    )
+    val nextSyncEvents = if (courseHistoryEvent != null) {
+        appendSyncHistoryEvent(current.syncEvents, courseHistoryEvent)
+    } else current.syncEvents
+    // 「历史学期课表」：真实切学期且旧课表有非示例/非纯手工内容时，先把旧学期 effective 课表留档再覆盖
+    val archiveOnTermSwitch = buildArchiveOnTermSwitch(
+        previous = current,
+        nextSettings = nextSettings,
+        nowMs = syncEpochMs
+    )
+    val nextArchivedTimetables = if (archiveOnTermSwitch != null) {
+        upsertArchivedTimetable(current.archivedTimetables, archiveOnTermSwitch)
+    } else current.archivedTimetables
+    // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
+    val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
+    val cleanedGrades = current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) }
+    val cleanedExams = current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) }
+    return ReplaceSyncedCoursesPlan(
+        snapshot = current.copy(
+            courses = nextCourses,
+            practiceCourses = practiceCourses,
+            tasks = cleanedTasks,
+            grades = cleanedGrades,
+            exams = cleanedExams,
+            settings = nextSettings.copy(courseWeekMoves = retainedMoves),
+            syncEvents = nextSyncEvents,
+            archivedTimetables = nextArchivedTimetables
+        ),
+        detectedCampus = detectedCampus,
+        suppressExamHistoryForTermSwitch = suppressExamHistory
+    )
+}
+
+/** 真实课表同步后清理残留的示例任务（从 AppRepository 抽出为纯函数，供同步计划与单测复用）。 */
+internal fun isLegacyOrFlaggedDemoTask(t: TodoTaskItem): Boolean {
+    if (t.isDemo) return true
+    return t.note.startsWith("示例：") ||
+        (t.title == "高数第 5 章课后习题" && t.courseName == "高等数学A(上)") ||
+        (t.title == "数据结构实验报告（链表与栈）" && t.courseName == "数据结构与算法实验")
+}
+
+/** 真实课表同步后清理残留的示例成绩。 */
+internal fun isLegacyOrFlaggedDemoGrade(g: GradeItem): Boolean {
+    if (g.isDemo) return true
+    if (g.isSimulated) return false
+    return (g.courseName == "线性代数" && g.teacher == "王启明" && g.score == "91") ||
+        (g.courseName == "C语言程序设计" && g.teacher == "林海涛" && g.score == "95") ||
+        (g.courseName == "大学物理B" && g.teacher == "赵志远" && g.score == "84")
+}
+
+/** 真实课表同步后清理残留的示例考试。 */
+internal fun isLegacyOrFlaggedDemoExam(e: ExamItem): Boolean {
+    if (e.isDemo) return true
+    return e.courseName.contains("[示例]")
 }

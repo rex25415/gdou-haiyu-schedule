@@ -3,12 +3,17 @@ package io.github.rex25415.haiyu.schedule
 import io.github.rex25415.haiyu.schedule.data.CourseTermScope
 import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SCHEMA_VERSION
 import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
+import io.github.rex25415.haiyu.schedule.data.SyncChangeKinds
+import io.github.rex25415.haiyu.schedule.data.SyncEventKinds
 import io.github.rex25415.haiyu.schedule.data.applyCourseWeekMoves
 import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.buildShareableScheduleBundle
 import io.github.rex25415.haiyu.schedule.data.createFreshSnapshot
+import io.github.rex25415.haiyu.schedule.data.hasArchivableTimetable
 import io.github.rex25415.haiyu.schedule.data.mergeSyncedCourseMetadata
 import io.github.rex25415.haiyu.schedule.data.partitionCourseWeekMovesForTerm
+import io.github.rex25415.haiyu.schedule.data.planReplaceSyncedCourses
+import io.github.rex25415.haiyu.schedule.data.shouldSaveUndoSnapshotBeforeBulkOverwrite
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
@@ -375,5 +380,232 @@ class RepositoryAndMigrationTest {
         assertTrue(empty.hasNoAcademicData)
         assertFalse(empty.isSettingsOnly)
         assertFalse(empty.isRecoverable)
+    }
+
+    // ==================== D1：分享码导入基线 / S1 示例态判定（经纯同步计划串联） ====================
+
+    private fun termCourse(
+        id: String,
+        name: String,
+        location: String = "合成楼101",
+        day: Int = 1,
+        start: Int = 1,
+        end: Int = 2,
+        weeks: List<Int> = (1..16).toList(),
+        teacher: String = "合成老师",
+        isManual: Boolean = false
+    ) = CourseItem(
+        id = id, name = name, teacher = teacher, location = location,
+        dayOfWeek = day, startSection = start, endSection = end, weeks = weeks, isManual = isManual
+    )
+
+    @Test
+    fun importedShareBaselineFirstTermSwitchSyncIsSilentAndNextSyncRecordsRealChange() {
+        val oldTerm = AppSettings(
+            semesterStartDate = "2024-09-02",
+            totalWeeks = 20,
+            academicYearLabel = "2024-2025 第一学期",
+            lastSyncYearCode = "2024-2025",
+            lastSyncSemesterCode = "1"
+        )
+        val prior = AppDataSnapshot(
+            courses = listOf(termCourse("mine-old", "我的旧学期课", location = "旧楼101")),
+            settings = oldTerm
+        )
+        val bundle = ScheduleShareBundle(
+            campus = GdouCampus.HUGUANG,
+            semesterStartDate = "2025-09-01",
+            totalWeeks = 20,
+            academicYearLabel = "2025-2026 第一学期",
+            courses = listOf(
+                termCourse("", "同学课A", location = "同学楼101", day = 2, start = 3, end = 4),
+                termCourse("", "同学课B", location = "同学楼202", day = 4, start = 5, end = 6)
+            )
+        )
+        val imported = applyScheduleShareBundle(prior, bundle)
+        assertTrue(imported.settings.importedShareBaseline)
+        assertFalse(imported.settings.demoDataActive)
+        assertTrue(imported.syncEvents.isEmpty())
+        // 导入不改接收方旧的教务学期代码 → 首次同步新学期会被 didTermSwitch 判为切学期。
+        assertEquals("2024-2025", imported.settings.lastSyncYearCode)
+        assertFalse("导入的同班课表不能作为旧学期归档", imported.hasArchivableTimetable())
+
+        val ownCourses = listOf(
+            termCourse("own-1", "自己的课A", location = "自己楼101", day = 1, start = 1, end = 2, teacher = "自己老师"),
+            termCourse("own-2", "自己的课B", location = "自己楼202", day = 3, start = 5, end = 6, teacher = "自己老师")
+        )
+        val first = planReplaceSyncedCourses(
+            current = imported,
+            courses = ownCourses,
+            semesterStartDate = "2025-09-01",
+            totalWeeks = 20,
+            academicYearLabel = "2025-2026 第一学期",
+            yearCode = "2025-2026",
+            semesterCode = "1",
+            detectedCampusId = null,
+            practiceCourses = emptyList(),
+            syncEpochMs = 100_000L,
+            nowLabel = "09-01 09:00"
+        )
+        val afterFirst = first.snapshot
+        assertTrue("导入后首次真实同步不得产生「同学课表→自己课表」差异事件", afterFirst.syncEvents.isEmpty())
+        assertTrue("跨学期首次同步也不得把导入课表归档", afterFirst.archivedTimetables.isEmpty())
+        assertFalse("首次同步提交后基线标记必须清零", afterFirst.settings.importedShareBaseline)
+        assertFalse(afterFirst.settings.demoDataActive)
+        assertEquals("2025-2026", afterFirst.settings.lastSyncYearCode)
+        assertEquals("1", afterFirst.settings.lastSyncSemesterCode)
+        assertEquals(listOf("自己的课A", "自己的课B"), afterFirst.courses.map { it.name })
+        assertFalse("导入基线首次同步不作为普通切学期去抑制后续考试历史", first.suppressExamHistoryForTermSwitch)
+
+        val secondCourses = listOf(
+            ownCourses[0].copy(id = "own-1-new", location = "自己楼101-新"),
+            ownCourses[1].copy(id = "own-2-new")
+        )
+        val second = planReplaceSyncedCourses(
+            current = afterFirst,
+            courses = secondCourses,
+            semesterStartDate = "2025-09-01",
+            totalWeeks = 20,
+            academicYearLabel = "2025-2026 第一学期",
+            yearCode = "2025-2026",
+            semesterCode = "1",
+            detectedCampusId = null,
+            practiceCourses = emptyList(),
+            syncEpochMs = 200_000L,
+            nowLabel = "09-02 09:00"
+        )
+        assertEquals("标记清零后第二次同步的真实变化必须正常记录", 1, second.snapshot.syncEvents.size)
+        val event = second.snapshot.syncEvents.single()
+        assertEquals(SyncEventKinds.COURSE, event.kind)
+        assertEquals(1, event.changes.size)
+        assertEquals(SyncChangeKinds.COURSE_LOCATION, event.changes.single().kind)
+        assertEquals("自己的课A", event.changes.single().title)
+        assertEquals("上课地点：自己楼101 → 自己楼101-新", event.changes.single().detail)
+        assertTrue(second.snapshot.archivedTimetables.isEmpty())
+        assertEquals(listOf("自己的课A", "自己的课B"), second.snapshot.courses.map { it.name })
+        assertFalse(second.snapshot.settings.importedShareBaseline)
+    }
+
+    @Test
+    fun importedShareBaselineSameTermFirstSyncIsSilentAndNextSyncRecordsRealChange() {
+        val term = AppSettings(
+            semesterStartDate = "2025-09-01",
+            totalWeeks = 20,
+            academicYearLabel = "2025-2026 第一学期",
+            lastSyncYearCode = "2025-2026",
+            lastSyncSemesterCode = "1"
+        )
+        val prior = AppDataSnapshot(courses = listOf(termCourse("mine", "我的课", location = "旧楼")), settings = term)
+        val bundle = ScheduleShareBundle(
+            campus = GdouCampus.HUGUANG,
+            semesterStartDate = "2025-09-01",
+            totalWeeks = 20,
+            academicYearLabel = "2025-2026 第一学期",
+            courses = listOf(termCourse("", "同学课", location = "同学楼", day = 2, start = 3, end = 4))
+        )
+        val imported = applyScheduleShareBundle(prior, bundle)
+        val own = listOf(termCourse("own-src", "自己的课", location = "自己楼101", day = 2, start = 3, end = 4, weeks = (1..12).toList()))
+        val first = planReplaceSyncedCourses(
+            imported, own, "2025-09-01", 20, "2025-2026 第一学期", "2025-2026", "1",
+            null, emptyList(), 50_000L, "09-01 09:00"
+        )
+        assertTrue(first.snapshot.syncEvents.isEmpty())
+        assertTrue(first.snapshot.archivedTimetables.isEmpty())
+        assertFalse(first.suppressExamHistoryForTermSwitch)
+        assertFalse(first.snapshot.settings.importedShareBaseline)
+
+        // 再同步一次无变化（随机 id 换新）不产生事件。
+        val unchanged = planReplaceSyncedCourses(
+            first.snapshot, listOf(own.single().copy(id = "own-new-id")), "2025-09-01", 20,
+            "2025-2026 第一学期", "2025-2026", "1", null, emptyList(), 60_000L, "09-02 09:00"
+        )
+        assertTrue(unchanged.snapshot.syncEvents.isEmpty())
+
+        // 第二次真实改动（周次 1-12 → 1-16）正常记录一条周次变化。
+        val changed = planReplaceSyncedCourses(
+            unchanged.snapshot, listOf(own.single().copy(id = "own-again", weeks = (1..16).toList())), "2025-09-01", 20,
+            "2025-2026 第一学期", "2025-2026", "1", null, emptyList(), 70_000L, "09-03 09:00"
+        )
+        assertEquals(1, changed.snapshot.syncEvents.size)
+        val event = changed.snapshot.syncEvents.single()
+        assertEquals(SyncEventKinds.COURSE, event.kind)
+        assertEquals(SyncChangeKinds.COURSE_WEEKS, event.changes.single().kind)
+    }
+
+    @Test
+    fun demoDataWithRenamedTermLabelDoesNotLeakIntoHistoryOrArchiveAfterRealSync() {
+        val demoSettings = AppSettings(
+            semesterStartDate = "2026-08-31",
+            totalWeeks = 20,
+            academicYearLabel = "2026-2027 第一学期", // 用户在示例态里把学期名改成了真实名称
+            lastSyncYearCode = "2026-2027",
+            lastSyncSemesterCode = "1",
+            demoDataActive = true
+        )
+        val demo = AppDataSnapshot(
+            courses = listOf(termCourse("demo-1", "高等数学A(上)", location = "示例楼101", teacher = "示例老师")),
+            settings = demoSettings
+        )
+        val realCourses = listOf(termCourse("real-1", "真实课A", location = "真实楼101", day = 2, start = 3, end = 4, teacher = "真实老师"))
+
+        val sameTerm = planReplaceSyncedCourses(
+            demo, realCourses, "2026-08-31", 20, "2026-2027 第一学期", "2026-2027", "1",
+            null, emptyList(), 300_000L, "09-01 08:00"
+        )
+        assertTrue("示例中改学期名后首次真实同步不得把示例课记为差异", sameTerm.snapshot.syncEvents.isEmpty())
+        assertTrue("示例态不得被归档", sameTerm.snapshot.archivedTimetables.isEmpty())
+        assertFalse(sameTerm.snapshot.settings.demoDataActive)
+        assertEquals(listOf("真实课A"), sameTerm.snapshot.courses.map { it.name })
+
+        // 示例中改学期名 + 跨学期：既不能产生差异事件，也不能把示例课表归档成旧学期。
+        val nextTerm = planReplaceSyncedCourses(
+            demo, realCourses, "2027-02-22", 20, "2026-2027 第二学期", "2026-2027", "2",
+            null, emptyList(), 301_000L, "02-22 08:00"
+        )
+        assertTrue("示例中改学期名且跨学期不得产生差异事件", nextTerm.snapshot.syncEvents.isEmpty())
+        assertTrue("示例中改学期名且跨学期不得归档", nextTerm.snapshot.archivedTimetables.isEmpty())
+    }
+
+    @Test
+    fun regularRealTermSwitchStillRecordsTermEventAndArchivesOldTimetable() {
+        val prevSettings = AppSettings(
+            semesterStartDate = "2024-09-02",
+            totalWeeks = 20,
+            academicYearLabel = "2024-2025 第一学期",
+            lastSyncYearCode = "2024-2025",
+            lastSyncSemesterCode = "1"
+        )
+        val current = AppDataSnapshot(courses = listOf(termCourse("old", "旧学期课")), settings = prevSettings)
+        val nextCourses = listOf(termCourse("new", "新学期课", day = 3, start = 5, end = 6))
+        val plan = planReplaceSyncedCourses(
+            current, nextCourses, "2025-02-24", 20, "2024-2025 第二学期", "2024-2025", "2",
+            null, emptyList(), 400_000L, "02-24 09:00"
+        )
+        assertEquals(1, plan.snapshot.syncEvents.size)
+        assertEquals(SyncEventKinds.TERM, plan.snapshot.syncEvents.single().kind)
+        assertTrue(plan.suppressExamHistoryForTermSwitch)
+        assertEquals(1, plan.snapshot.archivedTimetables.size)
+        val archive = plan.snapshot.archivedTimetables.single()
+        assertEquals("2024-2025", archive.yearCode)
+        assertEquals("1", archive.semesterCode)
+        assertEquals(listOf("旧学期课"), archive.courses.map { it.name })
+        assertEquals(listOf("新学期课"), plan.snapshot.courses.map { it.name })
+        assertFalse(plan.snapshot.settings.importedShareBaseline)
+    }
+
+    @Test
+    fun demoStateSkipsUndoSnapshotBeforeBulkOverwriteWhileRealStateKeepsIt() {
+        assertTrue(
+            "真实数据/清空前的批量覆盖仍写单槽撤销快照",
+            shouldSaveUndoSnapshotBeforeBulkOverwrite(AppDataSnapshot())
+        )
+        assertFalse(
+            "示例态（退出示例/再次加载示例）不得覆盖真实数据撤销槽",
+            shouldSaveUndoSnapshotBeforeBulkOverwrite(AppDataSnapshot(settings = AppSettings(demoDataActive = true)))
+        )
+        assertTrue(
+            "非示例态（含分享码导入基线）保持原行为",
+            shouldSaveUndoSnapshotBeforeBulkOverwrite(AppDataSnapshot(settings = AppSettings(importedShareBaseline = true)))
+        )
     }
 }
