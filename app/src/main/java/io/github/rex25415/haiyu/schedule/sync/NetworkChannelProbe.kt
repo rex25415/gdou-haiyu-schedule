@@ -61,6 +61,9 @@ object NetworkChannelProbe {
     ): Boolean {
         if (cachedResult == null || cachedSignature != currentSignature) return false
         if (ignoreBlocked && cachedResult.state == CampusNetworkState.OFFLINE_OR_BLOCKED) return false
+        // 时钟回拨（nowMs 早于缓存写入时刻，如手动调早时间/自动校时回拨）时绝不能把旧探测当新鲜：
+        // 否则 45 秒 TTL 会变成“直到时钟追上”，期间不重探、选错初始通道且不自动恢复校园网直连。
+        if (nowMs < cachedAtMs) return false
         return nowMs - cachedAtMs < maxAgeMs
     }
 

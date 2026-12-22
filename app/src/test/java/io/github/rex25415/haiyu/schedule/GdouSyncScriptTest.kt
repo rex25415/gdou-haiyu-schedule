@@ -544,4 +544,36 @@ class GdouSyncScriptTest {
             )
         )
     }
+
+    @Test
+    fun probeCacheRejectsClockRollbackAndHonorsTtlBoundaries() {
+        val sig = NetworkChannelProbe.formatNetworkSignature("101", hasWifiOrEthernet = true, hasCellular = false, hasVpn = false)
+        val campusRes = io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult(
+            state = io.github.rex25415.haiyu.schedule.sync.CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            isOnWifi = true,
+            jwLatencyMs = 35L
+        )
+        val cachedAt = 1_000_000L
+        fun validAt(nowMs: Long, maxAgeMs: Long = 45_000L): Boolean =
+            NetworkChannelProbe.isCacheValidForNetwork(
+                cachedResult = campusRes,
+                cachedAtMs = cachedAt,
+                cachedSignature = sig,
+                currentSignature = sig,
+                nowMs = nowMs,
+                maxAgeMs = maxAgeMs
+            )
+
+        // 正常 TTL 边界：写入前 1ms 视为回拨/非法（缓存尚不存在），恰在写入时刻与 TTL 内有效，
+        // 到达 maxAgeMs（不再严格小于）即过期。
+        assertFalse("nowMs 早于 cachedAtMs 必须判为无效（防时钟回拨）", validAt(cachedAt - 1))
+        assertFalse("大幅回拨同样判为无效", validAt(cachedAt - 10 * 60_000L))
+        assertTrue("nowMs == cachedAtMs 在 TTL 内（0 < maxAge）", validAt(cachedAt))
+        assertTrue("回拨前仍在 TTL 内", validAt(cachedAt + 44_999L))
+        assertFalse("到达 maxAgeMs 边界即过期", validAt(cachedAt + 45_000L))
+        assertFalse("超过 TTL 过期", validAt(cachedAt + 90_000L))
+        // 非法/负的 maxAge 不豁免回拨判定
+        assertFalse(validAt(cachedAt - 1L, maxAgeMs = -1L))
+        assertFalse(validAt(cachedAt, maxAgeMs = 0L))
+    }
 }
