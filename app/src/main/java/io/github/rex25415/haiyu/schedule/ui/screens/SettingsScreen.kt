@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -68,6 +69,7 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
+import io.github.rex25415.haiyu.schedule.reminder.DAILY_BRIEFING_CHANNEL_ID
 import io.github.rex25415.haiyu.schedule.ui.isDeviceSecureNow
 import io.github.rex25415.haiyu.schedule.ui.demoLoadConfirmCopy
 import io.github.rex25415.haiyu.schedule.ui.components.AboutUpdateWorkbenchSheet
@@ -153,6 +155,15 @@ fun SettingsScreen(
     var notificationsEnabled by remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
+    // F4：应用级通知开关只说明「海屿空间」整体能不能发通知；用户还可能在系统设置里单独关闭
+    // 「上课、考试与作业 DDL 提醒」或「每日课程简报」通知类别，所以 ON_RESUME 时同时读取两个频道的
+    // importance（频道尚未创建时 getNotificationChannel 返回 null，按「不阻止」处理）。
+    var classReminderChannelImportance by remember {
+        mutableStateOf(readNotificationChannelImportance(context, ClassReminderScheduler.CHANNEL_ID))
+    }
+    var dailyBriefingChannelImportance by remember {
+        mutableStateOf(readNotificationChannelImportance(context, DAILY_BRIEFING_CHANNEL_ID))
+    }
     // 折叠摘要要如实反映应用锁是否真的在保护：设备没有安全锁屏时应用锁处于 fail-open（不拦截）。
     var deviceLockSecure by remember { mutableStateOf(isDeviceSecureNow(context)) }
     DisposableEffect(lifecycleOwner) {
@@ -160,6 +171,10 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 exactAlarmGranted = ClassReminderScheduler.canScheduleExactAlarms(context)
                 notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                classReminderChannelImportance =
+                    readNotificationChannelImportance(context, ClassReminderScheduler.CHANNEL_ID)
+                dailyBriefingChannelImportance =
+                    readNotificationChannelImportance(context, DAILY_BRIEFING_CHANNEL_ID)
                 deviceLockSecure = isDeviceSecureNow(context)
             }
         }
@@ -473,9 +488,12 @@ fun SettingsScreen(
                                             onUpdateSettings = onUpdateSettings
                                         )
                                         SettingsCategory.REMINDERS -> RemindersCategoryBody(
+                                            snapshot = snapshot,
                                             settings = settings,
                                             exactAlarmGranted = exactAlarmGranted,
                                             notificationsEnabled = notificationsEnabled,
+                                            classReminderChannelImportance = classReminderChannelImportance,
+                                            dailyBriefingChannelImportance = dailyBriefingChannelImportance,
                                             onUpdateSettings = onUpdateSettings,
                                             onToggleReminder = onToggleReminder,
                                             onToggleDailyBriefing = onToggleDailyBriefing,
@@ -752,4 +770,14 @@ fun SettingsScreen(
             onDismiss = { showShareAppDialog = false }
         )
     }
+}
+
+/**
+ * 读取某个通知频道当前的 importance（API 26+）；频道尚未创建、或个别 ROM 读取异常时返回 null，
+ * 按「不阻止」处理（宁可漏报也不误报红字）。返回 0 即 IMPORTANCE_NONE，表示该通知类别被系统关闭。
+ */
+private fun readNotificationChannelImportance(context: Context, channelId: String): Int? = try {
+    NotificationManagerCompat.from(context).getNotificationChannel(channelId)?.importance
+} catch (_: Exception) {
+    null
 }
