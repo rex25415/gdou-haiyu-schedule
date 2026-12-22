@@ -15,14 +15,18 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppSignatureVerifier
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.SignatureTrustState
+import io.github.rex25415.haiyu.schedule.update.buildApkPartFileName
+import io.github.rex25415.haiyu.schedule.update.newApkPartFileName
 import io.github.rex25415.haiyu.schedule.update.shouldPresentUpdate
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.time.LocalDateTime
 
 class AppUpdateManagerTest {
@@ -927,5 +931,54 @@ class AppUpdateManagerTest {
         // 忽略的是别的版本，或从未忽略过 → 正常展示。
         assertTrue(shouldPresentUpdate(release, ignoredVersion = "3.9.2", manual = false))
         assertTrue(shouldPresentUpdate(release, ignoredVersion = "", manual = false))
+    }
+
+    // ---------------- Y5：每次下载尝试唯一 .part 文件名 ----------------
+
+    @Test
+    fun apkPartFileNamesAreUniquePerAttemptAndStayInsideUpdateDir() {
+        val safeName = "HaiyuSchedule-GDOU-v3.10.0.apk"
+        val names = (1..64).map { newApkPartFileName(safeName) }
+
+        assertEquals("每次线路尝试的临时文件名必须互不相同", names.size, names.toSet().size)
+        names.forEach { name ->
+            assertTrue("临时文件仍以 .part 结尾: $name", name.endsWith(".part"))
+            assertTrue("临时文件保留目标 APK 文件名作前缀: $name", name.startsWith("$safeName."))
+            assertFalse("临时文件名不得夹带路径分隔符: $name", name.contains('/') || name.contains('\\'))
+            assertNotEquals("临时文件绝不能复用最终目标文件名", safeName, name)
+        }
+    }
+
+    @Test
+    fun buildApkPartFileNamePreservesPartSuffixAndSanitizesAttemptToken() {
+        assertEquals("App.apk.token_with_space.part", buildApkPartFileName("App.apk", "token/with space"))
+        assertEquals("App.apk.0.part", buildApkPartFileName("App.apk", ""))
+    }
+
+    @Test
+    fun oldAttemptPartCleanupNeverDeletesNewAttemptPartOrPublishedTarget() {
+        val safeName = "HaiyuSchedule-GDOU-v3.10.0.apk"
+        val dir = File(System.getProperty("java.io.tmpdir"), "haiyu-part-isolation-${System.nanoTime()}")
+        assertTrue(dir.mkdirs())
+        try {
+            val target = File(dir, safeName)
+            val oldPart = File(dir, newApkPartFileName(safeName))
+            val newPart = File(dir, newApkPartFileName(safeName))
+            assertNotEquals("旧任务与新任务必须写不同的 .part", oldPart.name, newPart.name)
+
+            target.writeText("verified-target")
+            oldPart.writeText("old-attempt")
+            newPart.writeText("new-attempt")
+
+            // 模拟旧任务（已取消）晚到的清理：只删自己的临时文件。
+            assertTrue(oldPart.delete())
+            assertFalse("旧任务自己的临时文件应被删除", oldPart.exists())
+            assertTrue("新任务正在写入的 .part 不得被旧任务误删", newPart.exists())
+            assertEquals("new-attempt", newPart.readText())
+            assertTrue("最终目标 APK 不受旧任务清理影响", target.exists())
+            assertEquals("verified-target", target.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

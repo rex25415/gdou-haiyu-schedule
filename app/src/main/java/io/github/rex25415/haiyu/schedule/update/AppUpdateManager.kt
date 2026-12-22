@@ -681,7 +681,6 @@ object AppUpdateManager {
         val safeName = release.apkFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
             .ifBlank { "HaiyuSchedule-v${release.versionName}.apk" }
         val targetFile = File(updateDir, safeName)
-        val partFile = File(updateDir, "$safeName.part")
 
         // Reuse already downloaded verified APK if present
         if (targetFile.exists() && targetFile.length() > 100_000L) {
@@ -689,6 +688,7 @@ object AppUpdateManager {
             if (expected == null || sha256OfFile(targetFile).equals(expected, ignoreCase = true)) {
                 val archiveCheck = verifyDownloadedApk(context, targetFile)
                 if (archiveCheck.trusted) {
+                    if (!isActive) throw CancellationException("下载已取消")
                     onProgress(ApkDownloadProgress(targetFile.length(), targetFile.length()))
                     return@withContext ApkDownloadResult.Success(targetFile, sha256Verified = expected != null)
                 }
@@ -707,7 +707,9 @@ object AppUpdateManager {
         var lastError = "网络连接不稳定"
         for (route in routes) {
             if (!isActive) throw CancellationException("下载已取消")
-            partFile.delete()
+            // 每次线路尝试使用唯一临时文件：旧任务（可能阻塞在 input.read）晚到的清理只能删自己的 .part，
+            // 不会 unlink 新任务正在写入的临时文件；成功后仍按原逻辑重命名到同一个最终 APK 路径。
+            val partFile = File(updateDir, newApkPartFileName(safeName))
             onProgress(ApkDownloadProgress(0L, release.apkSizeBytes, route.label))
             try {
                 val conn = openFollowingRedirects(route.url)
@@ -722,6 +724,7 @@ object AppUpdateManager {
                         lastError = "${route.label} 返回异常网页内容"
                         continue
                     }
+                    if (!isActive) throw CancellationException("下载已取消")
                     val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
                     var downloaded = 0L
                     val digest = MessageDigest.getInstance("SHA-256")
@@ -732,7 +735,6 @@ object AppUpdateManager {
                         FileOutputStream(partFile).use { output ->
                             while (true) {
                                 if (!isActive) {
-                                    partFile.delete()
                                     throw CancellationException("下载已取消")
                                 }
                                 val read = input.read(buffer)
@@ -750,8 +752,11 @@ object AppUpdateManager {
                         }
                     }
 
+                    // 末次阻塞 read 可能恰好读到 EOF 后取消才生效：在落盘/改名/验签前再检查一次，
+                    // 避免已取消的旧任务完成旧下载并改名覆盖新任务正在使用的目标文件。
+                    if (!isActive) throw CancellationException("下载已取消")
+
                     if (downloaded < 100_000L) {
-                        partFile.delete()
                         lastError = "${route.label} 文件大小异常"
                         continue
                     }
@@ -759,7 +764,6 @@ object AppUpdateManager {
                     val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
                     val expected = release.expectedSha256
                     if (route.requiresSha256 && (expected == null || !actualSha256.equals(expected, ignoreCase = true))) {
-                        partFile.delete()
                         lastError = "${route.label} SHA-256 校验未通过，已自动切换下一线路"
                         continue
                     }
@@ -767,7 +771,6 @@ object AppUpdateManager {
                     if (targetFile.exists()) targetFile.delete()
                     if (!partFile.renameTo(targetFile)) {
                         partFile.copyTo(targetFile, overwrite = true)
-                        partFile.delete()
                     }
                     val archiveCheck = verifyDownloadedApk(context, targetFile)
                     if (!archiveCheck.trusted) {
@@ -780,14 +783,16 @@ object AppUpdateManager {
                     conn.disconnect()
                 }
             } catch (e: CancellationException) {
-                partFile.delete()
                 throw e
             } catch (e: Exception) {
-                partFile.delete()
                 lastError = "${route.label}失败（${friendlyNetworkError(e)}）"
+            } finally {
+                // 只清理本次线路尝试自己的唯一临时文件；已成功 rename 到最终文件时该路径已不存在，delete 无副作用。
+                partFile.delete()
             }
         }
 
+        if (!isActive) throw CancellationException("下载已取消")
         ApkDownloadResult.Error("全部下载线路均未成功（$lastError），建议点击下方「下载主页」在浏览器中下载")
     }
 
