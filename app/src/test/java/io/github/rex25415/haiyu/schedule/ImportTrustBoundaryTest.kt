@@ -1,7 +1,7 @@
 package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.IcsExporter
-import io.github.rex25415.haiyu.schedule.data.IMPORT_MAX_BACKUP_JSON_CHARS
+import io.github.rex25415.haiyu.schedule.data.IMPORT_MAX_BACKUP_JSON_BYTES
 import io.github.rex25415.haiyu.schedule.data.IMPORT_MAX_COURSES
 import io.github.rex25415.haiyu.schedule.data.IMPORT_MAX_MOVES
 import io.github.rex25415.haiyu.schedule.data.IMPORT_MAX_NOTE_TEXT
@@ -846,7 +846,8 @@ class ImportTrustBoundaryTest {
         )
         assertFailureContains(normalizeFullBackupSnapshot(tooManyMoves), "上限")
 
-        val oversized = " ".repeat(IMPORT_MAX_BACKUP_JSON_CHARS + 1)
+        // 统一按 UTF-8 字节计（S2）：ASCII 空格 1 字节/字符，恰好超过上限 1 字节即拒绝。
+        val oversized = " ".repeat(IMPORT_MAX_BACKUP_JSON_BYTES.toInt() + 1)
         assertFailureContains(decodeAndNormalizeFullBackupJson(oversized), "过大")
     }
 

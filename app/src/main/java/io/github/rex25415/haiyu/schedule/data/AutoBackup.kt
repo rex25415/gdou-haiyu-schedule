@@ -386,11 +386,38 @@ internal class AutoBackupStore(
     }
 }
 
+/**
+ * 本地日键（`yyyy-MM-dd`，默认系统时区）：与 [sameAutoBackupLocalDay] 共用同一「本地日」口径，
+ * 供根层按「本地日」节流每日自动备份检查；非正时间戳返回空串（不代表任何一天）。
+ */
+internal fun autoBackupLocalDayKey(
+    nowMs: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault()
+): String {
+    if (nowMs <= 0L) return ""
+    return Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toString()
+}
+
 internal fun sameAutoBackupLocalDay(aMs: Long, bMs: Long): Boolean {
     if (aMs <= 0L || bMs <= 0L) return false
-    val zone = ZoneId.systemDefault()
-    return Instant.ofEpochMilli(aMs).atZone(zone).toLocalDate() ==
-        Instant.ofEpochMilli(bMs).atZone(zone).toLocalDate()
+    return autoBackupLocalDayKey(aMs) == autoBackupLocalDayKey(bMs)
+}
+
+/**
+ * 纯函数（D4）：前台恢复（ON_RESUME）时是否还需要触发一次「每日自动备份」检查。
+ *
+ * 只做本地日的进程内节流：
+ * - 今天已检查过（`lastCheckedDayKey == todayKey`）→ false，同日多次回前台不重复全量扫描 auto_backups；
+ * - 首次（null/空）或跨过本地午夜后（日键不同）→ true，补触发一次；
+ * - todayKey 为空（无效时间）→ false。
+ *
+ * 与仓库层的幂等语义一致且分工明确：本函数只决定「今天是否已经查过」；真正是否落盘仍由
+ * `ensureDailyAutoBackupIfNeeded` 内的 [sameAutoBackupLocalDay]（今天已有每日备份则跳过）与
+ * [shouldCreateDailyAutoBackup]（最新内容哈希相同则去重）判定，因此跨日但内容没变也不会重复写大字段。
+ */
+internal fun shouldCheckDailyBackupOnResume(lastCheckedDayKey: String?, todayKey: String): Boolean {
+    if (todayKey.isBlank()) return false
+    return lastCheckedDayKey != todayKey
 }
 
 /**

@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -31,6 +32,16 @@ class ArchitectureGuardTest {
     }
 
     private fun readMain(relative: String): String = File(mainDir(), relative).readText(Charsets.UTF_8)
+
+    /** 截取一个 Kotlin 函数体（按顶格/缩进 `}` 收尾），用于源码结构断言。 */
+    private fun functionBody(source: String, declaration: String, indent: String = "    "): String {
+        val normalized = source.replace("\r\n", "\n").replace('\r', '\n')
+        val start = normalized.indexOf(declaration)
+        assertTrue("未找到函数声明：$declaration", start >= 0)
+        val end = normalized.indexOf("\n$indent}\n", start)
+        assertTrue("未找到函数结束：$declaration", end > start)
+        return normalized.substring(start, end + indent.length + 2)
+    }
 
     private fun kotlinSources(): List<File> =
         File(mainDir(), "java").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
@@ -400,5 +411,160 @@ class ArchitectureGuardTest {
         )
         assertTrue("锁内必须复核 revision 与当前状态", body.contains("autoBackupRevision != startRevision || currentState() != current"))
         assertTrue("已缓存初始 scan 时不应再扫目录", body.contains("cachedInitialScan?.takeIf { cachedInitialScanRevision == autoBackupRevision }"))
+    }
+
+    @Test
+    fun dailyAutoBackupRunsOnColdStartAndOnFirstResumeAfterLocalMidnight() {
+        val app = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt")
+        // D4：冷启首次组合仍由 LaunchedEffect(Unit) 负责一次检查，并先把节流日键置为当天。
+        assertTrue(
+            "冷启 LaunchedEffect(Unit) 必须先登记本地日键并执行每日备份检查",
+            Regex(
+                """LaunchedEffect\(Unit\)\s*\{\s*dailyBackupCheckedDay = autoBackupLocalDayKey\(\)\s*runDailyAutoBackupCheck\(\)\s*\}"""
+            ).containsMatchIn(app)
+        )
+        assertEquals(
+            "repo.ensureDailyAutoBackupIfNeeded() 只应有一个调用点（经 IO 助手统一 try/catch）",
+            1,
+            Regex("""repo\.ensureDailyAutoBackupIfNeeded\(\)""").findAll(app).count()
+        )
+        val helper = functionBody(app, "suspend fun runDailyAutoBackupCheck()")
+        assertTrue("每日备份检查必须在 IO 线程执行", helper.contains("withContext(Dispatchers.IO)"))
+        assertTrue(
+            "每日备份检查失败必须静默（repo 内记录日志，不打断前台）",
+            Regex("""try\s*\{\s*repo\.ensureDailyAutoBackupIfNeeded\(\)\s*\}\s*catch\s*\(_: Exception\)""").containsMatchIn(helper)
+        )
+        // D4：ON_RESUME 观察者按「本地日」节流；同日多次 resume 不重复扫描，跨午夜后的首次 resume 补查一次。
+        val resumeStart = app.indexOf("Lifecycle.Event.ON_RESUME")
+        assertTrue("找不到 ON_RESUME 观察者", resumeStart >= 0)
+        val resumeBlock = app.substring(resumeStart, minOf(app.length, resumeStart + 1400))
+        assertTrue("ON_RESUME 必须读取当前本地日键", resumeBlock.contains("val todayKey = autoBackupLocalDayKey()"))
+        assertTrue(
+            "ON_RESUME 必须用纯函数 shouldCheckDailyBackupOnResume 按本地日节流",
+            resumeBlock.contains("if (shouldCheckDailyBackupOnResume(dailyBackupCheckedDay, todayKey))")
+        )
+        assertTrue("触发前必须登记今日已检查，同日重复 resume 不再触发", resumeBlock.contains("dailyBackupCheckedDay = todayKey"))
+        assertTrue("跨日首次 resume 必须触发一次每日备份检查", resumeBlock.contains("scope.launch { runDailyAutoBackupCheck() }"))
+        assertFalse(
+            "ON_RESUME 观察者不得绕过本地日节流直接调用 ensureDailyAutoBackupIfNeeded",
+            resumeBlock.contains("repo.ensureDailyAutoBackupIfNeeded()")
+        )
+        // 不引入后台轮询/新调度器：仍只有前台生命周期回调与首次组合触发。
+        assertFalse("不得新增 WorkManager/后台轮询触发每日备份", app.contains("WorkManager") || app.contains("PeriodicWorkRequest"))
+    }
+
+    @Test
+    fun backupRestoreUndoAndTimetableRestoreShareSingleFlightGate() {
+        val app = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt")
+        val actions = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppActions.kt")
+        val restoreFunctions = listOf(
+            "applyFullBackupRestore",
+            "applyUndoSafetySnapshot",
+            "applyRestoreAutoBackup"
+        )
+        restoreFunctions.forEach { name ->
+            val body = functionBody(app, "fun $name(")
+            val gateIdx = body.indexOf("launchBulkAcademicOp(")
+            val cancelIdx = body.indexOf("cancelHostSync = { cancelHostSync() }")
+            val ioIdx = body.indexOf("withContext(Dispatchers.IO)")
+            assertTrue("$name 必须通过 launchBulkAcademicOp 占用单飞闸门（D5）", gateIdx >= 0)
+            assertTrue("$name 必须在闸门 helper 调用中传入 cancelHostSync()", cancelIdx > gateIdx)
+            assertTrue("$name 的 IO 重活必须位于占闸后的协程块内", ioIdx > gateIdx)
+            assertFalse("$name 不得绕过闸门直接 scope.launch", body.contains("scope.launch"))
+            assertTrue(
+                "$name 占闸失败（已有批量操作/恢复在途）时必须 toast 提示稍候并 return",
+                Regex(
+                    """if \(!started\) \{\s*showToast\(BULK_ACADEMIC_OP_BUSY_TOAST\)\s*return\s*\}"""
+                ).containsMatchIn(body)
+            )
+        }
+
+        // 公共 helper：CAS 占闸 → cancelHostSync → UNDISPATCHED 启动 → finally 释放（含同步抛出兜底）。
+        val helper = functionBody(actions, "internal fun launchBulkAcademicOp(", indent = "")
+        val casIdx = helper.indexOf("HaiyuAppActions.bulkAcademicOpInFlight.compareAndSet(false, true)")
+        val cancelIdx = helper.indexOf("cancelHostSync()")
+        val launchIdx = helper.indexOf("scope.launch(start = CoroutineStart.UNDISPATCHED)")
+        assertTrue(
+            "helper 必须先 CAS 占闸，失败直接返回 false（不取消同步、不启动协程）",
+            helper.contains("if (!HaiyuAppActions.bulkAcademicOpInFlight.compareAndSet(false, true)) return false")
+        )
+        assertTrue("helper 必须先占闸、再 cancelHostSync()、最后启动协程", casIdx in 0 until cancelIdx && cancelIdx < launchIdx)
+        assertTrue("helper 必须用 CoroutineStart.UNDISPATCHED 启动，作用域已取消也能建立 finally", launchIdx >= 0)
+        assertTrue(
+            "helper 必须在 finally 中释放 bulkAcademicOpInFlight（覆盖正常/异常/取消）",
+            Regex("""finally\s*\{\s*HaiyuAppActions\.bulkAcademicOpInFlight\.set\(false\)\s*\}""").containsMatchIn(helper)
+        )
+        assertTrue(
+            "helper 必须在 launch 同步抛出时兜底释放闸门后重抛",
+            Regex("""catch \(t: Throwable\) \{\s*HaiyuAppActions\.bulkAcademicOpInFlight\.set\(false\)\s*throw t\s*\}""")
+                .containsMatchIn(helper)
+        )
+        // 既有批量动作（加载示例/清空）与分享码导入复用同一 helper，行为保持：失败静默返回。
+        val bulkBody = functionBody(actions, "private fun runBulkAcademicOperation(")
+        assertTrue(
+            "runBulkAcademicOperation 必须复用 launchBulkAcademicOp",
+            bulkBody.contains("launchBulkAcademicOp(scope = scope, cancelHostSync = cancelHostSync)")
+        )
+        val importBody = functionBody(app, "fun importShareCode(")
+        assertTrue(
+            "importShareCode 必须复用同一单飞闸门 helper",
+            importBody.contains("launchBulkAcademicOp(scope = scope, cancelHostSync = { cancelHostSync() })")
+        )
+        assertTrue(
+            "importShareCode 保持占用失败静默返回（不弹 busy toast）",
+            !importBody.contains("BULK_ACADEMIC_OP_BUSY_TOAST")
+        )
+        assertFalse("importShareCode 不再手写 scope.launch", importBody.contains("scope.launch"))
+        assertTrue(
+            "importShareCode 必须先 cancelHostSync 再进入导入 IO",
+            importBody.indexOf("cancelHostSync") in 1 until importBody.indexOf("withContext(Dispatchers.IO) { repo.importScheduleShareCode(raw) }")
+        )
+        // beginHostSync 的拒绝条件必须仍是同一进程级标记。
+        val sync = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppSync.kt")
+        assertTrue(
+            "beginHostSync 必须在 bulkAcademicOpInFlight 占用时拒绝新同步",
+            sync.contains("if (HaiyuAppActions.bulkAcademicOpInFlight.get()) return null")
+        )
+    }
+
+    @Test
+    fun backupImportReadAndValidationShareOneUtf8ByteLimitAndMessage() {
+        val app = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt")
+        val validation = readMain("java/io/github/rex25415/haiyu/schedule/data/ImportValidation.kt")
+        // S2：读取端统一走 data 层 helper，不再自行硬编码 5MB。
+        assertTrue(
+            "importFullBackupUri 必须通过 readBackupText(stream) 读取备份",
+            app.contains("input.use { stream ->") && app.contains("readBackupText(stream)")
+        )
+        assertFalse(
+            "读取端不得再硬编码 5MB 上限/文案",
+            app.contains("5 * 1024 * 1024") || app.contains("超过 5MB")
+        )
+        // 单一上限常量（UTF-8 字节），读取端与校验层共用。
+        assertTrue(
+            "必须存在统一的 UTF-8 字节上限常量",
+            validation.contains("internal const val IMPORT_MAX_BACKUP_JSON_BYTES = 8L * 1024 * 1024")
+        )
+        val readBody = functionBody(validation, "internal fun readBackupText(", indent = "")
+        assertTrue("readBackupText 默认明文上限必须引用统一常量", readBody.contains("plainBytesLimit: Long = IMPORT_MAX_BACKUP_JSON_BYTES"))
+        assertTrue("readBackupText 超限必须使用统一错误文案 helper", readBody.contains("backupImportTooLargeMessage(plainBytesLimit)"))
+        assertTrue("readBackupText 必须按最坏加密信封推导读取硬上限", readBody.contains("backupImportReadLimitBytes(plainBytesLimit)"))
+        val decodeBody = functionBody(validation, "internal fun decodeAndNormalizeFullBackupJson(", indent = "")
+        assertTrue(
+            "校验层必须按 UTF-8 字节数与同一上限判定",
+            decodeBody.contains("utf8ByteLength(rawJson) > IMPORT_MAX_BACKUP_JSON_BYTES")
+        )
+        assertTrue("校验层超限必须使用同一错误文案 helper", decodeBody.contains("importFailure(backupImportTooLargeMessage())"))
+        assertFalse(
+            "校验层不得再按 UTF-16 字符数截断或保留旧 CHARS 常量",
+            validation.contains("IMPORT_MAX_BACKUP_JSON_CHARS") || decodeBody.contains("rawJson.length >")
+        )
+        // 加密信封上限由明文上限 + GCM tag + Base64 4/3 膨胀 + 固定信封开销推导。
+        val envelopeBody = functionBody(validation, "internal fun maxEncryptedBackupEnvelopeBytes(", indent = "")
+        assertTrue(
+            "加密信封上限必须计入 GCM tag 余量与固定开销",
+            envelopeBody.contains("ENCRYPTED_BACKUP_TAG_BITS / 8") && envelopeBody.contains("ENCRYPTED_BACKUP_ENVELOPE_OVERHEAD_BYTES")
+        )
+        assertTrue("必须存在统一的超限文案 helper", validation.contains("internal fun backupImportTooLargeMessage("))
     }
 }

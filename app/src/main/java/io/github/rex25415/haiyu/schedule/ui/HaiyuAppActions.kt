@@ -35,6 +35,47 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+/** 批量学业数据操作（含恢复动作）在途时，恢复/撤销入口被单飞闸门拒绝后的统一提示。 */
+internal const val BULK_ACADEMIC_OP_BUSY_TOAST = "正在恢复或处理其它批量操作，请稍候再试"
+
+/**
+ * 批量学业数据写操作的单飞调度（IR-01）：加载示例 / 清空 / 导入分享码 / 全量备份恢复 / 撤销安全快照 /
+ * 数据时光机恢复共用，保证同一时刻只有一个会整体替换或快照覆盖学业数据的重活在途。
+ *
+ * 语义：
+ * 1. 先在调用线程（主线程）CAS 占用 [HaiyuAppActions.bulkAcademicOpInFlight]；已被占用时返回 false，
+ *    不取消在途同步、不启动协程（恢复/撤销入口据此 toast [BULK_ACADEMIC_OP_BUSY_TOAST] 并 return；
+ *    分享码导入与加载示例/清空保持原有静默返回）。
+ * 2. 占位成功后立即 `cancelHostSync()` 取消确认前已在途的同步；占位期间 `beginHostSync()` 会拒绝任何新同步，
+ *    避免同步旧结果在恢复 IO 之后到达并覆盖刚恢复的数据。
+ * 3. 以 `CoroutineStart.UNDISPATCHED` 在 [scope] 上启动 [block]：即使调用方作用域已处于取消中，
+ *    协程体与 finally 也会立即建立，不会留下永久占住闸门的悬挂状态。
+ * 4. 正常结束、抛异常、协程被取消都在 finally 中释放闸门；若 launch 本身同步抛出，catch 兜底释放后重抛。
+ *
+ * @return true 表示本次已占用闸门并启动 [block]；false 表示已有同类操作在途，本次未做任何事。
+ */
+internal fun launchBulkAcademicOp(
+    scope: CoroutineScope,
+    cancelHostSync: () -> Unit,
+    block: suspend () -> Unit
+): Boolean {
+    if (!HaiyuAppActions.bulkAcademicOpInFlight.compareAndSet(false, true)) return false
+    try {
+        cancelHostSync()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                block()
+            } finally {
+                HaiyuAppActions.bulkAcademicOpInFlight.set(false)
+            }
+        }
+    } catch (t: Throwable) {
+        HaiyuAppActions.bulkAcademicOpInFlight.set(false)
+        throw t
+    }
+    return true
+}
+
 /**
  * root 传给四个子屏的「纯动作」回调实现：只做 repo/系统调用、提示与副作用编排，
  * 不直接持有 Compose 状态；需要读状态的一律通过调用时求值的 lambda（如
@@ -62,25 +103,13 @@ internal class HaiyuAppActions(
      * - 主线程只做防重复占位、取消在途同步与协程派发；
      * - repo 调用在 IO 线程完成，回到主线程后再刷新小组件/提醒并提示；
      * - 无论正常结束、异常还是作用域被取消，占位都会在 finally 释放。
-     * 注意：`UNDISPATCHED` 保证即使调用方作用域已在销毁中，协程体和 finally 也会立即建立，
-     * 不会留下永久占住防重入标记的悬挂状态。
+     * 闸门与调度细节统一由 [launchBulkAcademicOp] 承担（与 root 的恢复/撤销/分享码导入动作共用同一实现）。
      */
     private fun runBulkAcademicOperation(toastAfterSuccess: () -> String, block: () -> Unit) {
-        if (!bulkAcademicOpInFlight.compareAndSet(false, true)) return
-        cancelHostSync()
-        try {
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    withContext(Dispatchers.IO) { block() }
-                    refreshEffects()
-                    showToast(toastAfterSuccess())
-                } finally {
-                    bulkAcademicOpInFlight.set(false)
-                }
-            }
-        } catch (t: Throwable) {
-            bulkAcademicOpInFlight.set(false)
-            throw t
+        launchBulkAcademicOp(scope = scope, cancelHostSync = cancelHostSync) {
+            withContext(Dispatchers.IO) { block() }
+            refreshEffects()
+            showToast(toastAfterSuccess())
         }
     }
 
@@ -562,9 +591,10 @@ internal class HaiyuAppActions(
 
     companion object {
         /**
-         * 批量学业数据操作（加载示例 / 清空 / 导入分享码）的单飞标记：
-         * 这些操作都会同步写安全快照并触发全量自动快照扫描，重入或并发执行既卡主线程又互相覆盖，
-         * 因此同一时刻只允许一个在途。进程内共享，跨 HaiyuAppActions 重组实例生效。
+         * 批量学业数据操作（加载示例 / 清空 / 导入分享码 / 全量备份恢复 / 撤销安全快照 / 时光机恢复）的单飞标记：
+         * 这些操作会同步写安全快照并触发全量自动快照扫描、或整体替换本地学业数据，重入/并发执行既卡主线程又互相覆盖，
+         * 因此同一时刻只允许一个在途。进程内共享，跨 HaiyuAppActions 重组实例生效；
+         * `beginHostSync()` 在标记为 true 期间拒绝启动任何新教务同步（IR-01）。
          */
         internal val bulkAcademicOpInFlight = AtomicBoolean(false)
     }
