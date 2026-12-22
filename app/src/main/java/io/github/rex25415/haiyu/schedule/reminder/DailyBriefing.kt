@@ -6,6 +6,7 @@ import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -61,14 +62,17 @@ internal fun buildDailyBriefing(
         TermWeekPhase.AFTER_TERM -> "今日课程简报 · 假期中 · $dateLabel"
         TermWeekPhase.IN_TERM -> "今日课程简报 · 第${weekInfo.rawWeek}周 · $dateLabel"
     }
-    // 与首页「同步过期保护」复用同一口径（仅 IN_TERM、有真实课程、lastSyncEpochMs>0、严格 >7 天、
-    // 非示例、未来时间戳不报）。提示放在正文第一行：正文从尾部截断到 500 字，放末尾会被截掉。
+    // 与首页「同步过期保护」复用同一口径（仅 IN_TERM、有真实课程、课表同步时刻>0、严格 >7 天、
+    // 非示例、未来时间戳不报）。课表新鲜度取 effectiveCourseSyncEpochMs（旧数据回退 lastSyncEpochMs）：
+    // 仅成绩/考试同步只推进总 lastSyncEpochMs，不会把陈旧课表的提示冲掉。
+    // 提示放在正文第一行：正文从尾部截断到 500 字，放末尾会被截掉。
     val nowMs = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val staleSyncDays = AgendaBuilder.daysSinceSync(settings.lastSyncEpochMs, nowMs)
+    val courseSyncEpochMs = effectiveCourseSyncEpochMs(settings)
+    val staleSyncDays = AgendaBuilder.daysSinceSync(courseSyncEpochMs, nowMs)
     val hasStaleRealCourses = AgendaBuilder.shouldShowStaleSyncWarning(
         termPhase = weekInfo.phase,
         hasCourses = snapshot.courses.isNotEmpty(),
-        lastSyncEpochMs = settings.lastSyncEpochMs,
+        lastSyncEpochMs = courseSyncEpochMs,
         nowMs = nowMs,
         isDemoData = settings.demoDataActive
     )

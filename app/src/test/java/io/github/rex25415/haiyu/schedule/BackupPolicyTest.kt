@@ -10,6 +10,7 @@ import io.github.rex25415.haiyu.schedule.model.AppThemePalette
 import io.github.rex25415.haiyu.schedule.model.ArchivedTimetable
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
 import io.github.rex25415.haiyu.schedule.model.backupContentSummary
 import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
 import org.junit.Assert.assertEquals
@@ -151,6 +152,7 @@ class BackupPolicyTest {
                 lastSyncSemesterCode = "1",
                 lastSyncTime = "12-20 08:00",
                 lastSyncEpochMs = 123456L,
+                lastCoursesSyncEpochMs = 123456L,
                 lastUpdateCheckEpochMs = 123456L,
                 ignoredUpdateVersion = "v9.9.9",
                 lastSeenNoticeKeys = listOf("https://jwc.gdou.edu.cn/notice/1.htm"),
@@ -195,7 +197,9 @@ class BackupPolicyTest {
             settings = AppSettings(
                 scheduleBgFileName = "bg-current.jpg",
                 settingsVersion = 7,
-                academicYearLabel = "2026-2027 第一学期"
+                academicYearLabel = "2026-2027 第一学期",
+                lastSyncEpochMs = 9_000L,
+                lastCoursesSyncEpochMs = 8_000L
             ),
             schemaVersion = 5,
             archivedTimetables = listOf(ArchivedTimetable(id = "cur-a", academicYearLabel = "2025-2026 第二学期"))
@@ -205,7 +209,8 @@ class BackupPolicyTest {
             settings = AppSettings(
                 scheduleBgFileName = "bg-old.jpg",
                 settingsVersion = 3,
-                academicYearLabel = "2025-2026 第一学期"
+                academicYearLabel = "2025-2026 第一学期",
+                lastSyncEpochMs = 5_000L
             ),
             schemaVersion = 0
         )
@@ -222,6 +227,18 @@ class BackupPolicyTest {
         assertEquals(listOf("cur-a"), planned.archivedTimetables.map { it.id })
         // 其他设置内容跟随待恢复快照。
         assertEquals("2025-2026 第一学期", planned.settings.academicYearLabel)
+        // 旧备份没有独立的课表同步时刻（默认 0）：恢复后由读取方回退到备份里的总同步时间，不继承本机当前值。
+        assertEquals(0L, planned.settings.lastCoursesSyncEpochMs)
+        assertEquals(5_000L, effectiveCourseSyncEpochMs(planned.settings))
+
+        // 新备份自带课表同步时刻：原样恢复，不受本机当前值影响。
+        val newerBackup = backup.copy(
+            settings = backup.settings.copy(lastSyncEpochMs = 7_000L, lastCoursesSyncEpochMs = 6_000L)
+        )
+        val plannedNewer = RestorePolicy.plan(current, newerBackup)
+        assertEquals(7_000L, plannedNewer.settings.lastSyncEpochMs)
+        assertEquals(6_000L, plannedNewer.settings.lastCoursesSyncEpochMs)
+        assertEquals(6_000L, effectiveCourseSyncEpochMs(plannedNewer.settings))
 
         // 快照自带历史档案时以快照时点为准。
         val backupWithArchive = backup.copy(

@@ -419,12 +419,75 @@ class DailyBriefingTest {
         assertTrue(briefing.body.length <= DAILY_BRIEFING_MAX_BODY_CHARS)
     }
 
+    @Test
+    fun staleWarningFollowsCourseSyncTime_soGradesOrExamsOnlySyncDoesNotHideIt() {
+        val now = LocalDateTime.of(2026, 8, 31, 7, 0)
+        val nowMs = epochMsOf(now)
+        val staleCoursesAt = nowMs - 8 * dayMs
+
+        // 用户场景：课表 8 天没刷新，但刚点过「仅同步成绩」/「仅同步考试」——总 lastSyncEpochMs 变成刚刚，
+        // 课表同步时刻仍是 8 天前 → 简报首行必须继续提示「课表已 8 天未同步」。
+        val afterGradesOnly = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("早课")),
+                lastSyncEpochMs = nowMs,
+                lastCoursesSyncEpochMs = staleCoursesAt
+            ),
+            now
+        )
+        assertEquals(
+            "课表已 8 天未同步，以下安排可能已变，请打开海屿空间刷新。",
+            afterGradesOnly.body.lineSequence().first()
+        )
+        assertTrue(afterGradesOnly.body.contains("今天有 1 节课"))
+        assertEquals(1, Regex("未同步").findAll(afterGradesOnly.body).count())
+
+        // 旧数据升级（只有总同步时间、没有独立课表时刻）：回退到旧总时间，仍提示 8 天未同步。
+        val legacy = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("早课")),
+                lastSyncEpochMs = staleCoursesAt,
+                lastCoursesSyncEpochMs = 0L
+            ),
+            now
+        )
+        assertEquals(
+            "课表已 8 天未同步，以下安排可能已变，请打开海屿空间刷新。",
+            legacy.body.lineSequence().first()
+        )
+
+        // 真实课表刚同步过（课表时刻=刚刚）：即使总时间字段还是旧的，也不报课表陈旧。
+        val freshCourses = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("早课")),
+                lastSyncEpochMs = staleCoursesAt,
+                lastCoursesSyncEpochMs = nowMs - 2 * dayMs
+            ),
+            now
+        )
+        assertFalse(freshCourses.body.contains("未同步"))
+        assertTrue(freshCourses.body.contains("今天有 1 节课"))
+
+        // 示例态即使课表时刻陈旧也继续抑制。
+        val demo = buildDailyBriefing(
+            snapshot(
+                courses = listOf(course("示例课")),
+                lastSyncEpochMs = nowMs,
+                lastCoursesSyncEpochMs = staleCoursesAt,
+                demoDataActive = true
+            ),
+            now
+        )
+        assertFalse(demo.body.contains("未同步"))
+    }
+
     private fun snapshot(
         courses: List<CourseItem> = emptyList(),
         exams: List<ExamItem> = emptyList(),
         tasks: List<TodoTaskItem> = emptyList(),
         totalWeeks: Int = 20,
         lastSyncEpochMs: Long = 0L,
+        lastCoursesSyncEpochMs: Long = 0L,
         demoDataActive: Boolean = false
     ): AppDataSnapshot = AppDataSnapshot(
         courses = courses,
@@ -435,6 +498,7 @@ class DailyBriefingTest {
             semesterStartDate = termStart,
             totalWeeks = totalWeeks,
             lastSyncEpochMs = lastSyncEpochMs,
+            lastCoursesSyncEpochMs = lastCoursesSyncEpochMs,
             demoDataActive = demoDataActive
         )
     )

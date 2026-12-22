@@ -280,7 +280,10 @@ data class AppSettings(
     val courseWeekMoves: List<CourseWeekMove> = emptyList(),
     /** 成绩隐私遮罩：开启后进入学业页先隐藏成绩/GPA，点击「本次显示」才展示 */
     val privacyShieldGrades: Boolean = false,
-    /** 最近一次成功落库课表/成绩的同步时刻（毫秒）；0 表示旧数据尚未记录 */
+    /**
+     * 最近一次成功落库任意同步数据（课表 / 成绩 / 考试）的总同步时刻（毫秒）；0 表示旧数据尚未记录。
+     * 仅成绩/考试同步也会推进它；课表新鲜度（首页陈旧提示 / 简报首行）请使用 [effectiveCourseSyncEpochMs]。
+     */
     val lastSyncEpochMs: Long = 0L,
     /** 每日 07:00 的今日课程简报通知（默认关闭，需用户显式开启） */
     val dailyBriefingEnabled: Boolean = false,
@@ -308,8 +311,30 @@ data class AppSettings(
     /** 每日课程简报的发送时刻（当天分钟数）；默认 420 = 07:00 */
     val dailyBriefingMinuteOfDay: Int = 420,
     /** 已读公告的稳定键（公告已读/新公告红点标记用），只保存 key 不保存公告正文 */
-    val lastSeenNoticeKeys: List<String> = emptyList()
+    val lastSeenNoticeKeys: List<String> = emptyList(),
+    /**
+     * 最近一次成功同步真实课表的时刻（毫秒）；0 表示旧数据尚未单独记录，读取时回退 [lastSyncEpochMs]。
+     * 与 [lastSyncEpochMs] 解耦：仅成绩/考试同步成功只推进总同步时刻，不得推进本字段；
+     * 课表陈旧判定（[io.github.rex25415.haiyu.schedule.data.AgendaBuilder.shouldShowStaleSyncWarning] /
+     * `daysSinceSync`、简报首行）一律经 [effectiveCourseSyncEpochMs] 读取本字段，避免过期课表被别的模块同步伪装成新鲜。
+     */
+    val lastCoursesSyncEpochMs: Long = 0L
 )
+
+/**
+ * 课表新鲜度所依据的「最近一次课表同步时刻」：
+ * - 优先 [AppSettings.lastCoursesSyncEpochMs]；
+ * - 旧数据（升级前只有总同步时间，本字段为 0）回退到 [AppSettings.lastSyncEpochMs] 保持既有提示口径；
+ * - 两者都未记录（<=0）时原样返回，调用方按未知同步时间处理（不提示陈旧、不报负数天）。
+ *
+ * 仅成绩/考试同步后总 lastSyncEpochMs 变成「刚刚」，但本函数仍返回旧的课表同步时刻，
+ * 因此首页「已 N 天未同步」提示与简报首行不会因为单模块同步而消失。
+ */
+fun effectiveCourseSyncEpochMs(settings: AppSettings): Long = when {
+    settings.lastCoursesSyncEpochMs > 0L -> settings.lastCoursesSyncEpochMs
+    settings.lastSyncEpochMs > 0L -> settings.lastSyncEpochMs
+    else -> 0L
+}
 
 @Serializable
 data class AppDataSnapshot(
@@ -431,7 +456,7 @@ private fun AppSettings.isInferredDefaultTerm(): Boolean {
 /**
  * 剔除非“用户实质设置”的运行态/设备本地字段后再做默认值比较：
  * - `settingsVersion`：每次快照都会写入，不代表用户改过设置；
- * - `lastSync*`、`lastUpdateCheckEpochMs`、`ignoredUpdateVersion`、`lastSeenNoticeKeys`：
+ * - `lastSync*`（含 `lastCoursesSyncEpochMs`）、`lastUpdateCheckEpochMs`、`ignoredUpdateVersion`、`lastSeenNoticeKeys`：
  *   同步/检查更新/已读公告自动写入的状态（新装即使没有任何学业数据，首帧自动检查更新也会写 lastUpdateCheckEpochMs）；
  * - `preferOffCampusChannel/preferLegacyWfw/preferDesktopUa`：同步通道探测/登录流程会自动调整的运行态偏好；
  * - `scheduleBgFileName`：设备本地壁纸引用，恢复时一律保留当前值，备份里的文件名不产生恢复效果；
@@ -445,6 +470,7 @@ private fun AppSettings.withoutNonSubstantiveBackupFields(): AppSettings {
         lastSyncSemesterCode = baseline.lastSyncSemesterCode,
         lastSyncTime = baseline.lastSyncTime,
         lastSyncEpochMs = baseline.lastSyncEpochMs,
+        lastCoursesSyncEpochMs = baseline.lastCoursesSyncEpochMs,
         lastUpdateCheckEpochMs = baseline.lastUpdateCheckEpochMs,
         ignoredUpdateVersion = baseline.ignoredUpdateVersion,
         preferOffCampusChannel = baseline.preferOffCampusChannel,

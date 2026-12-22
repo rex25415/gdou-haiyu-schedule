@@ -411,7 +411,11 @@ private fun AgendaEmptyState() {
     }
 }
 
-/** 课表页的温和同步过期提示：只由 [AgendaBuilder.shouldShowStaleSyncWarning] 控制是否出现。 */
+/**
+ * 课表页的温和同步过期提示：只由 [AgendaBuilder.shouldShowStaleSyncWarning] 控制是否出现；
+ * 调用方（课表页）传入的天数取「课表同步时刻」的 `daysSinceSync`（旧数据回退总同步时刻），
+ * 不是任意模块同步后的总 `lastSyncEpochMs`。
+ */
 @Composable
 internal fun StaleSyncWarningBanner(
     days: Long,
