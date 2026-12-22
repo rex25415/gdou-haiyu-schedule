@@ -100,8 +100,24 @@ class DemoDataSurfaceGuardTest {
             ACTION_DAILY_BRIEFING
         )
         for (action in contentActions) {
-            assertFalse("demo must drop queued $action", shouldDeliverScheduledReminder(action, demoDataActive = true))
-            assertTrue("real data must keep $action", shouldDeliverScheduledReminder(action, demoDataActive = false))
+            assertFalse(
+                "demo must drop queued $action",
+                shouldDeliverScheduledReminder(
+                    action = action,
+                    demoDataActive = true,
+                    reminderEnabled = true,
+                    dailyBriefingEnabled = true
+                )
+            )
+            assertTrue(
+                "real data must keep $action",
+                shouldDeliverScheduledReminder(
+                    action = action,
+                    demoDataActive = false,
+                    reminderEnabled = true,
+                    dailyBriefingEnabled = true
+                )
+            )
         }
         // 小组件午夜刷新 / 开机与时间变更重排等非内容投递 action 不受示例态影响。
         val otherActions = listOf(
@@ -115,7 +131,77 @@ class DemoDataSurfaceGuardTest {
             null
         )
         for (action in otherActions) {
-            assertTrue("non-delivery action $action must not be dropped by demo gate", shouldDeliverScheduledReminder(action, demoDataActive = true))
+            assertTrue(
+                "non-delivery action $action must not be dropped by demo gate",
+                shouldDeliverScheduledReminder(
+                    action = action,
+                    demoDataActive = true,
+                    reminderEnabled = false,
+                    dailyBriefingEnabled = false
+                )
+            )
+        }
+    }
+
+    @Test
+    fun deliveryGate_combinesDemoStateAndUserSwitches_forEachContentAction() {
+        val reminderActions = listOf(
+            ClassReminderScheduler.ACTION_CLASS_REMINDER,
+            ClassReminderScheduler.ACTION_DDL_REMINDER,
+            ClassReminderScheduler.ACTION_EXAM_REMINDER
+        )
+        for (action in reminderActions) {
+            for (demo in listOf(false, true)) {
+                for (reminder in listOf(false, true)) {
+                    for (briefing in listOf(false, true)) {
+                        val expected = reminder && !demo
+                        assertEquals(
+                            "action=$action demo=$demo reminder=$reminder briefing=$briefing",
+                            expected,
+                            shouldDeliverScheduledReminder(action, demo, reminder, briefing)
+                        )
+                    }
+                }
+            }
+            // 只开每日简报不能放行提醒类；只关简报不影响提醒类；示例态开关全开也不送。
+            assertFalse(shouldDeliverScheduledReminder(action, demoDataActive = false, reminderEnabled = false, dailyBriefingEnabled = true))
+            assertTrue(shouldDeliverScheduledReminder(action, demoDataActive = false, reminderEnabled = true, dailyBriefingEnabled = false))
+            assertFalse(shouldDeliverScheduledReminder(action, demoDataActive = true, reminderEnabled = true, dailyBriefingEnabled = true))
+        }
+
+        for (demo in listOf(false, true)) {
+            for (reminder in listOf(false, true)) {
+                for (briefing in listOf(false, true)) {
+                    val expected = briefing && !demo
+                    assertEquals(
+                        "briefing demo=$demo reminder=$reminder briefing=$briefing",
+                        expected,
+                        shouldDeliverScheduledReminder(ACTION_DAILY_BRIEFING, demo, reminder, briefing)
+                    )
+                }
+            }
+        }
+        // 每日简报不受提醒开关影响；示例态一律不展示。
+        assertTrue(shouldDeliverScheduledReminder(ACTION_DAILY_BRIEFING, demoDataActive = false, reminderEnabled = false, dailyBriefingEnabled = true))
+        assertFalse(shouldDeliverScheduledReminder(ACTION_DAILY_BRIEFING, demoDataActive = true, reminderEnabled = true, dailyBriefingEnabled = true))
+
+        // 非内容投递 action 与三个门控都无关，照常处理。
+        val otherActions = listOf(
+            null,
+            ClassReminderScheduler.ACTION_MIDNIGHT_WIDGET_REFRESH,
+            android.content.Intent.ACTION_BOOT_COMPLETED
+        )
+        for (action in otherActions) {
+            for (demo in listOf(false, true)) {
+                for (reminder in listOf(false, true)) {
+                    for (briefing in listOf(false, true)) {
+                        assertTrue(
+                            "non-delivery action=$action demo=$demo reminder=$reminder briefing=$briefing",
+                            shouldDeliverScheduledReminder(action, demo, reminder, briefing)
+                        )
+                    }
+                }
+            }
         }
     }
 

@@ -20,7 +20,10 @@ import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
+import io.github.rex25415.haiyu.schedule.widget.nextWidgetRefreshAt
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -119,6 +122,9 @@ object ClassReminderScheduler {
         cancelExisting(context, am)
         cancelExistingDdl(context, am)
         cancelExistingExam(context, am)
+        // 已关闭（或示例态）的内容提醒/简报：已入队的冷启动超时重投一并取消，避免关开关后旧重投仍弹；
+        // 仍开启项的对应重投保留，保证冷启动重试在开启时有效。
+        cancelStaleBootRetries(context, am, settings)
         // 示例态不排任何真实提醒/简报：仅取消已入队的旧闹钟（不修改用户的开关原值），
         // 退出示例、同步/导入真实数据或恢复非示例快照后 demoDataActive=false 时自动恢复。
         if (shouldScheduleDailyBriefing(settings.demoDataActive, settings.dailyBriefingEnabled)) {
@@ -155,28 +161,12 @@ object ClassReminderScheduler {
             return
         }
         val now = LocalDateTime.now()
-        val today = now.toLocalDate()
-        val nextMidnight = today.plusDays(1).atTime(0, 5)
-        var nextTransition: LocalDateTime = nextMidnight
-
-        try {
-            val snapshot = AppRepository.getInstance(context).state.value
-            val settings = snapshot.settings
-            val todayCourses = GdouTimeRules.getTodayCoursesWithStatus(
-                courses = snapshot.courses,
-                startDateStr = settings.semesterStartDate,
-                totalWeeks = settings.totalWeeks,
-                campus = settings.campus,
-                now = now,
-                pinnedKeys = settings.pinnedConflictKeys.toSet()
-            )
-            for (occ in todayCourses) {
-                val st = LocalDateTime.of(today, GdouTimeRules.parseLocalTime(occ.time.startTime))
-                val et = LocalDateTime.of(today, GdouTimeRules.parseLocalTime(occ.time.endTime)).plusMinutes(1)
-                if (st.isAfter(now) && st.isBefore(nextTransition)) nextTransition = st
-                if (et.isAfter(now) && et.isBefore(nextTransition)) nextTransition = et
-            }
+        // 下一次刷新时刻（今日课程上下课 + 今日真实考试开考/结束 + 次日 00:05 兜底）全部由纯函数计算。
+        val nextTransition = try {
+            nextWidgetRefreshAt(AppRepository.getInstance(context).state.value, now)
         } catch (_: Exception) {
+            // 仓库快照读取异常时退回纯函数的空快照（即次日 00:05），不漏掉兜底刷新。
+            nextWidgetRefreshAt(AppDataSnapshot(), now)
         }
 
         val triggerMillis = nextTransition.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -381,6 +371,27 @@ object ClassReminderScheduler {
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
         if (pi != null) am.cancel(pi)
+    }
+
+    /**
+     * 取消已入队但当前门控不允许投递的冷启动超时重投 PendingIntent（与接收器重投时同形：同 action、同
+     * component、同 requestCode，extras 不参与 PendingIntent 匹配）；仍开启项的重投保留。
+     */
+    private fun cancelStaleBootRetries(context: Context, am: AlarmManager, settings: AppSettings) {
+        val stale = BootRetryPolicy.bootRetriesToCancel(
+            demoDataActive = settings.demoDataActive,
+            reminderEnabled = settings.reminderEnabled,
+            dailyBriefingEnabled = settings.dailyBriefingEnabled
+        )
+        for ((action, requestCode) in stale) {
+            val pi = PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                Intent(context, ClassReminderReceiver::class.java).apply { this.action = action },
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pi != null) am.cancel(pi)
+        }
     }
 
     fun sendTestNotification(context: Context) {

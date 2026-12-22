@@ -11,6 +11,7 @@ import io.github.rex25415.haiyu.schedule.widget.buildCountdownWidgetModel
 import io.github.rex25415.haiyu.schedule.widget.buildTodayWidgetModel
 import io.github.rex25415.haiyu.schedule.widget.examPhase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -180,6 +181,57 @@ class WidgetRenderModelsTest {
     }
 
     @Test
+    fun countdown_countdownOnlyItemsUseCountdownBadges_notExamWording() {
+        val snap = snapshot(
+            exams = listOf(
+                exam(name = "今天倒数", raw = "2026-09-07(09:00-11:00)", type = "放假倒数日"),
+                exam(name = "明天倒数", raw = "2026-09-08(09:00-11:00)", type = "纪念日"),
+                exam(name = "五天后倒数", raw = "2026-09-12(09:00-11:00)", type = "倒数日")
+            )
+        )
+        val before = buildCountdownWidgetModel(snap, at(2026, 9, 7, 8, 0))
+        assertEquals(3, before.totalCount)
+        assertEquals("共 3 项", before.totalLabel)
+        assertEquals(listOf("今天", "明天", "剩5天"), before.rows.map { it.badgeText })
+        assertEquals(
+            listOf("倒数｜今天倒数", "倒数｜明天倒数", "倒数｜五天后倒数"),
+            before.rows.map { it.titleText }
+        )
+        before.rows.forEach { row ->
+            assertFalse("倒数日角标不得出现考试语义：${row.badgeText}", row.badgeText.contains("考"))
+        }
+
+        // 进行中的倒数日（同一天内 09:00-11:00）仍用倒数语义，不能显示「进行中」。
+        val during = buildCountdownWidgetModel(snap, at(2026, 9, 7, 10, 0))
+        assertEquals("今天", during.rows.first { it.titleText == "倒数｜今天倒数" }.badgeText)
+        assertEquals("明天", during.rows.first { it.titleText == "倒数｜明天倒数" }.badgeText)
+        assertTrue(during.rows.none { it.badgeText.contains("考") || it.badgeText == "进行中" })
+        // 倒数日的排序/置顶/总数口径不变：仍按既有 sortDays 参与排序与计数。
+        assertEquals(3, during.totalCount)
+        assertEquals(listOf("倒数｜今天倒数", "倒数｜明天倒数", "倒数｜五天后倒数"), during.rows.map { it.titleText })
+    }
+
+    @Test
+    fun countdown_realExamBadgesRemainUnchanged() {
+        val snap = snapshot(
+            exams = listOf(
+                exam(name = "今天考试", raw = "2026-09-07(09:00-11:00)"),
+                exam(name = "明天考试", raw = "2026-09-08(09:00-11:00)"),
+                exam(name = "后天考试", raw = "2026-09-09(09:00-11:00)")
+            )
+        )
+        val before = buildCountdownWidgetModel(snap, at(2026, 9, 7, 8, 0))
+        assertEquals(listOf("今日考", "明天考", "剩2天"), before.rows.map { it.badgeText })
+        assertEquals(
+            listOf("考试｜今天考试", "考试｜明天考试", "考试｜后天考试"),
+            before.rows.map { it.titleText }
+        )
+        val during = buildCountdownWidgetModel(snap, at(2026, 9, 7, 10, 0))
+        assertEquals("进行中", during.rows.first { it.titleText == "考试｜今天考试" }.badgeText)
+        assertEquals("明天考", during.rows.first { it.titleText == "考试｜明天考试" }.badgeText)
+    }
+
+    @Test
     fun countdown_skipsUnparseableBlankDoneAndKeepsDdlBadges() {
         val snap = snapshot(
             exams = listOf(exam(raw = ""), exam(raw = "待定")),
@@ -323,6 +375,38 @@ class WidgetRenderModelsTest {
         assertEquals(
             "近期考试：下一场（剩3天）",
             buildTodayWidgetModel(snapshot(courses = listOf(c), exams = listOf(ended, next)), at(2026, 9, 7, 9, 0)).footerText
+        )
+    }
+
+    @Test
+    fun today_footerSkipsCountdownOnlyExams_andPicksRealExamEvenIfFarther() {
+        val c = course()
+        val countdownNear = exam(name = "放假倒计时", raw = "2026-09-08(09:00-11:00)", type = "放假倒数日")
+        val countdownToday = exam(name = "纪念日倒数", raw = "2026-09-07(09:00-11:00)", type = "纪念日")
+        val real = exam(name = "概率论考试", raw = "2026-09-10(09:00-11:00)")
+
+        // 倒数日比真实考试更近：页脚跳过倒数日，落到真实考试。
+        assertEquals(
+            "近期考试：概率论考试（剩3天）",
+            buildTodayWidgetModel(
+                snapshot(courses = listOf(c), exams = listOf(countdownNear, countdownToday, real)),
+                at(2026, 9, 7, 9, 0)
+            ).footerText
+        )
+        // 只有倒数日：页脚隐藏。
+        assertNull(
+            buildTodayWidgetModel(
+                snapshot(courses = listOf(c), exams = listOf(countdownNear, countdownToday)),
+                at(2026, 9, 7, 9, 0)
+            ).footerText
+        )
+        // 倒数日进行中也不能占页脚；真实考试在 14 天窗外时页脚仍为 null。
+        val realOutsideWindow = exam(name = "远处考试", raw = "2026-09-22(09:00-11:00)")
+        assertNull(
+            buildTodayWidgetModel(
+                snapshot(courses = listOf(c), exams = listOf(countdownToday, realOutsideWindow)),
+                at(2026, 9, 7, 10, 0)
+            ).footerText
         )
     }
 

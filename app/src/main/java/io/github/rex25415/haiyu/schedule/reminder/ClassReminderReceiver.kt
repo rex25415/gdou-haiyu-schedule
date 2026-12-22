@@ -87,8 +87,7 @@ class ClassReminderReceiver : BroadcastReceiver() {
                 component = ComponentName(context, ClassReminderReceiver::class.java)
                 putExtra(EXTRA_BOOT_RETRY_COUNT, nextRetryCount)
             }
-            val actionHash = (base.action ?: "haiyu_boot_retry").hashCode() and 0xFFFF
-            val requestCode = REQUEST_CODE_BOOT_RETRY_BASE + actionHash * 4 + (nextRetryCount and 0x3)
+            val requestCode = BootRetryPolicy.bootRetryRequestCode(base.action, nextRetryCount)
             val pi = PendingIntent.getBroadcast(
                 context,
                 requestCode,
@@ -145,20 +144,26 @@ class ClassReminderReceiver : BroadcastReceiver() {
             ClassReminderScheduler.scheduleMidnightWidgetRefresh(context)
             return
         }
-        // 投递前二次校验（排程时已取消，这里兜住已入队/重投的旧闹钟）：示例态下课程/DDL/考试提醒与
-        // 每日简报一律不展示；清掉剩余提醒链（示例态下只保留小组件午夜刷新），不改用户开关原值。
-        val demoDataActive = AppRepository.getInstance(context).state.value.settings.demoDataActive
-        if (!shouldDeliverScheduledReminder(action, demoDataActive)) {
+        // 投递前二次校验（排程时已取消，这里兜住已入队/重投的旧闹钟）：同一份 snapshot.settings 同时决定
+        // 示例态（内容提醒一律不展示）与用户开关（提醒类需 reminderEnabled、简报需 dailyBriefingEnabled）。
+        // 被拦下时重排会清掉剩余提醒链与被关闭项的重投 PendingIntent，不改用户开关原值。
+        val snapshot = AppRepository.getInstance(context).state.value
+        val settings = snapshot.settings
+        if (
+            !shouldDeliverScheduledReminder(
+                action = action,
+                demoDataActive = settings.demoDataActive,
+                reminderEnabled = settings.reminderEnabled,
+                dailyBriefingEnabled = settings.dailyBriefingEnabled
+            )
+        ) {
             ClassReminderScheduler.rescheduleNextReminder(context)
             return
         }
         if (action == ACTION_DAILY_BRIEFING) {
             try {
-                val snapshot = AppRepository.getInstance(context).state.value
-                if (snapshot.settings.dailyBriefingEnabled) {
-                    val briefing = buildDailyBriefing(snapshot, LocalDateTime.now())
-                    ClassReminderScheduler.showDailyBriefingNotification(context, briefing)
-                }
+                val briefing = buildDailyBriefing(snapshot, LocalDateTime.now())
+                ClassReminderScheduler.showDailyBriefingNotification(context, briefing)
             } catch (_: Exception) {
                 // 简报数据异常或通知权限被撤回不应导致广播接收器崩溃。
             } finally {
@@ -209,9 +214,6 @@ class ClassReminderReceiver : BroadcastReceiver() {
     companion object {
         /** 广播额外：当前已是第几次启动超时重投（0=原始闹钟/系统广播）。 */
         const val EXTRA_BOOT_RETRY_COUNT = "io.github.rex25415.haiyu.schedule.EXTRA_BOOT_RETRY_COUNT"
-
-        /** 高位 requestCode 基址，与 ClassReminderScheduler 的提醒/简报 requestCode 错开。 */
-        private const val REQUEST_CODE_BOOT_RETRY_BASE = 0x6A000000
 
         /** 接收器进程级作用域：SupervisorJob 保证单次失败不会取消后续广播处理。 */
         private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

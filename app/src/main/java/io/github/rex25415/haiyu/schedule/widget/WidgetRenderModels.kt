@@ -4,6 +4,7 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.OccurrenceState
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.reminder.isCountdownOnlyExam
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -80,6 +81,8 @@ private data class SortableCountdownRow(
 
 /**
  * 构建倒计时模型：近期考试（不含已结束；进行中保留）+ 未完成且带截止日的 DDL。
+ * 放假/纪念日倒数日（`isCountdownOnlyExam()`）仍作为倒数行展示、参与既有排序与总数，
+ * 但角标使用「今天/明天/剩N天」的倒数语义，不套用「今日考/明天考/进行中」等考试文案。
  * 排序：置顶最前 → 进行中的考试紧随其后（即便存在负数的逾期 DDL，正在进行的考试也排最前）→
  * 其余按 sortDays 升序（逾期 DDL 为负数、在非进行中项中靠前，是既有口径，本轮不改）。
  */
@@ -96,7 +99,13 @@ internal fun buildCountdownWidgetModel(
         if (phase == WidgetExamPhase.ENDED) return@forEach
         val start = GdouTimeRules.parseExamStartDateTime(ex.examTimeRaw) ?: return@forEach
         val days = ChronoUnit.DAYS.between(today, start.toLocalDate())
+        val isCountdown = ex.isCountdownOnlyExam()
         val badge = when {
+            isCountdown -> when {
+                phase == WidgetExamPhase.IN_PROGRESS || days <= 0L -> "今天"
+                days == 1L -> "明天"
+                else -> "剩${days}天"
+            }
             phase == WidgetExamPhase.IN_PROGRESS -> "进行中"
             days <= 0L -> "今日考"
             days == 1L -> "明天考"
@@ -109,7 +118,7 @@ internal fun buildCountdownWidgetModel(
         }
         val typeTag = when {
             ex.isPinned -> "置顶"
-            ex.examType.contains("放假") || ex.examType.contains("倒数") -> "倒数"
+            isCountdown -> "倒数"
             else -> "考试"
         }
         items.add(
@@ -352,7 +361,7 @@ private fun todayRowSubText(location: String, teacher: String, staggered: Boolea
 }
 
 /**
- * Today 页脚「近期考试」：取最近一场未结束的考试（含进行中，按开始时间取最早；跳过已结束），
+ * Today 页脚「近期考试」：取最近一场未结束的真实考试（含进行中，按开始时间取最早；跳过已结束与倒数日），
  * 进行中标「进行中」，待考当天标「今日开考」，1–14 天标「剩N天」，超过 14 天或没有则返回 null。
  */
 private fun nextExamFooter(
@@ -361,6 +370,8 @@ private fun nextExamFooter(
     now: LocalDateTime
 ): String? {
     val next = snapshot.exams.mapNotNull { ex ->
+        // 放假/纪念日倒数日不是考试：既不进页脚，也不能挤掉更远的真实考试。
+        if (ex.isCountdownOnlyExam()) return@mapNotNull null
         val phase = examPhase(ex.examTimeRaw, now) ?: return@mapNotNull null
         if (phase == WidgetExamPhase.ENDED) return@mapNotNull null
         val start = GdouTimeRules.parseExamStartDateTime(ex.examTimeRaw) ?: return@mapNotNull null
@@ -378,4 +389,52 @@ private fun nextExamFooter(
         else -> "剩${daysLeft}天"
     }
     return "近期考试：${exam.courseName}（$tag）"
+}
+
+// ---------------------------------------------------------------- 小组件定时刷新
+
+/**
+ * 下一次小组件定时刷新时刻（纯函数，供 [io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler.scheduleMidnightWidgetRefresh] 使用）：
+ * 在以下候选中取最早且严格晚于 `now` 的时刻，全部不晚于次日 00:05 兜底：
+ * - 今日课程（仅学期中）每节的 `startTime` 与 `endTime + 1min`；
+ * - 今日真实考试（跳过放假/纪念日倒数日）的 `start` 与 `end + 1min`。
+ * 已结束的考试/课程候选因不晚于 `now` 自动忽略；明日考试与跨零点的结束候选不纳入今日窗口，
+ * 由次日 00:05 兜底刷新。解析失败的课程/考试项跳过，不抛异常。
+ */
+internal fun nextWidgetRefreshAt(snapshot: AppDataSnapshot, now: LocalDateTime): LocalDateTime {
+    val today = now.toLocalDate()
+    val nextMidnight = today.plusDays(1).atTime(0, 5)
+    var nextTransition: LocalDateTime = nextMidnight
+
+    val settings = snapshot.settings
+    try {
+        val todayCourses = GdouTimeRules.getTodayCoursesWithStatus(
+            courses = snapshot.courses,
+            startDateStr = settings.semesterStartDate,
+            totalWeeks = settings.totalWeeks,
+            campus = settings.campus,
+            now = now,
+            pinnedKeys = settings.pinnedConflictKeys.toSet()
+        )
+        for (occ in todayCourses) {
+            val st = LocalDateTime.of(today, GdouTimeRules.parseLocalTime(occ.time.startTime))
+            val et = LocalDateTime.of(today, GdouTimeRules.parseLocalTime(occ.time.endTime)).plusMinutes(1)
+            if (st.isAfter(now) && st.isBefore(nextTransition)) nextTransition = st
+            if (et.isAfter(now) && et.isBefore(nextTransition)) nextTransition = et
+        }
+    } catch (_: Exception) {
+    }
+
+    for (ex in snapshot.exams) {
+        if (ex.isCountdownOnlyExam()) continue
+        val start = GdouTimeRules.parseExamStartDateTime(ex.examTimeRaw) ?: continue
+        val endTrigger = GdouTimeRules.parseExamEndDateTime(ex.examTimeRaw)?.plusMinutes(1) ?: continue
+        if (start.toLocalDate() == today && start.isAfter(now) && start.isBefore(nextTransition)) {
+            nextTransition = start
+        }
+        if (endTrigger.toLocalDate() == today && endTrigger.isAfter(now) && endTrigger.isBefore(nextTransition)) {
+            nextTransition = endTrigger
+        }
+    }
+    return nextTransition
 }
