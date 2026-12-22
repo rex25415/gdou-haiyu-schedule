@@ -4,6 +4,8 @@ import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.CourseWeekMove
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -22,7 +24,8 @@ import java.util.UUID
  *      `applyScheduleShareBundle` 回退到本机当前开学日；全量备份的开学日不允许为空）；
  *    - 课程的 `dayOfWeek` 不在 1..7、`startSection`/`endSection` 不在 1..12 或 `startSection > endSection`；
  *    - 课程数超过 [IMPORT_MAX_COURSES]、调课记录数超过 [IMPORT_MAX_MOVES]、全量备份其他集合数量超限；
- *    - 分享码原文超过 [IMPORT_MAX_SHARE_CODE_CHARS]、全量备份 JSON 原文超过 [IMPORT_MAX_BACKUP_JSON_CHARS]。
+ *    - 分享码原文超过 [IMPORT_MAX_SHARE_CODE_CHARS]、全量备份 JSON 原文的 UTF-8 字节数超过
+ *      [IMPORT_MAX_BACKUP_JSON_BYTES]（读取端 [readBackupText] 与校验层共用同一上限与错误文案）。
  * 2. **确定性规范化**（不失败，结果满足全部不变量）：
  *    - `totalWeeks` 夹逼到 1..30（仅表示教学周展示/排程范围，不用于裁剪已存在的课程数据）；
  *    - 课程 `weeks` 过滤到数据层合法域 `1..40`（与课表解析器上限一致），再去重并升序；课程原本有周次但
@@ -63,7 +66,14 @@ internal const val IMPORT_MAX_SCOPE_DATE = 40
 internal const val IMPORT_MAX_ID_TEXT = 128
 
 internal const val IMPORT_MAX_SHARE_CODE_CHARS = 2 * 1024 * 1024
-internal const val IMPORT_MAX_BACKUP_JSON_CHARS = 8 * 1024 * 1024
+
+/**
+ * 全量备份导入的统一上限（S2）：明文备份 JSON 按 UTF-8 字节计。
+ * 读取端 [readBackupText] 与校验层 [decodeAndNormalizeFullBackupJson] 共用本常量及
+ * [backupImportTooLargeMessage]：不再出现「读取端 5MB 字节 / 校验层 8M 字符」两套口径；
+ * 校验层按字节而非 UTF-16 字符数计量，CJK 等 3 字节字符也无法绕过实际内存上限。
+ */
+internal const val IMPORT_MAX_BACKUP_JSON_BYTES = 8L * 1024 * 1024
 
 private val STRICT_ISO_DATE = Regex("""\d{4}-\d{2}-\d{2}""")
 
@@ -392,10 +402,8 @@ internal fun normalizeFullBackupSnapshot(snapshot: AppDataSnapshot): Result<AppD
  * → [normalizeFullBackupSnapshot]。`inspectFullBackupJson` 与 `importFullBackupJson` 共用本函数。
  */
 internal fun decodeAndNormalizeFullBackupJson(rawJson: String): Result<AppDataSnapshot> {
-    if (rawJson.length > IMPORT_MAX_BACKUP_JSON_CHARS) {
-        return importFailure(
-            "备份文件过大（超过 ${IMPORT_MAX_BACKUP_JSON_CHARS / (1024 * 1024)} MB 上限），已拒绝读取"
-        )
+    if (utf8ByteLength(rawJson) > IMPORT_MAX_BACKUP_JSON_BYTES) {
+        return importFailure(backupImportTooLargeMessage())
     }
     val cleaned = rawJson.trim()
     if (cleaned.isEmpty()) return importFailure("备份文件为空")
@@ -405,4 +413,117 @@ internal fun decodeAndNormalizeFullBackupJson(rawJson: String): Result<AppDataSn
         return importFailure("备份文件格式无效：${e.message ?: "解析失败"}")
     }
     return normalizeFullBackupSnapshot(decoded)
+}
+
+// ==================== 全量备份读取 / 校验统一上限（S2） ====================
+
+/** Base64 编码固定膨胀：每 3 字节原文 → 4 个字符。 */
+private const val BASE64_GROUP_BYTES = 3L
+private const val BASE64_GROUP_CHARS = 4L
+
+/**
+ * 加密信封除 Base64 密文外的固定字节余量（魔数头、JSON 字段名/缩进、salt/IV、迭代次数位数上限等；
+ * GCM tag 另计入密文）。由 [encryptBackup] 实际生成的信封约 300 多字节，取 1024 留足余量。
+ */
+private const val ENCRYPTED_BACKUP_ENVELOPE_OVERHEAD_BYTES = 1024L
+
+/**
+ * 明文上限为 [plainBytesLimit] 字节时，经 AES-256-GCM（密文 + 16 字节 tag）加密并 Base64 装入信封后的最大字节数。
+ * 用于读取端对加密备份的放宽上限，保证校验层接受的合法明文上限加密导出后一定可被读取端读入。
+ */
+internal fun maxEncryptedBackupEnvelopeBytes(plainBytesLimit: Long = IMPORT_MAX_BACKUP_JSON_BYTES): Long {
+    val safeLimit = plainBytesLimit.coerceAtLeast(0L)
+    val ciphertextBytes = safeLimit + ENCRYPTED_BACKUP_TAG_BITS / 8
+    val base64Chars = ((ciphertextBytes + BASE64_GROUP_BYTES - 1) / BASE64_GROUP_BYTES) * BASE64_GROUP_CHARS
+    return base64Chars + ENCRYPTED_BACKUP_ENVELOPE_OVERHEAD_BYTES
+}
+
+/**
+ * 读取端单次允许读入内存的硬上限：明文上限与「其最坏加密信封」取大。
+ * 明文备份仍按 [IMPORT_MAX_BACKUP_JSON_BYTES] 截断；只有带加密魔数头的信封才放宽到该硬上限。
+ */
+internal fun backupImportReadLimitBytes(plainBytesLimit: Long = IMPORT_MAX_BACKUP_JSON_BYTES): Long =
+    maxOf(plainBytesLimit, maxEncryptedBackupEnvelopeBytes(plainBytesLimit))
+
+/** 读取端与校验层共用的超限错误文案（同一上限口径，避免两处提示不一致）。 */
+internal fun backupImportTooLargeMessage(plainBytesLimit: Long = IMPORT_MAX_BACKUP_JSON_BYTES): String {
+    val mb = 1024L * 1024L
+    val limitMb = (plainBytesLimit.coerceAtLeast(0L) + mb - 1L) / mb
+    return "备份文件过大（超过 ${limitMb}MB 上限），已拒绝读取"
+}
+
+/**
+ * 精确计算 [text] 的 UTF-8 字节长度，不分配编码后的数组（大备份校验时避免额外内存峰值）：
+ * - 与 Java/Kotlin `toByteArray(Charsets.UTF_8)` 一致：合法代理对 4 字节，未配对代理项按替换符 1 字节；
+ * - 校验层用它与读取端读入的原始字节数按同一「UTF-8 字节」口径比较 [IMPORT_MAX_BACKUP_JSON_BYTES]。
+ */
+internal fun utf8ByteLength(text: CharSequence): Long {
+    var bytes = 0L
+    var i = 0
+    val n = text.length
+    while (i < n) {
+        val c = text[i]
+        val code = c.code
+        when {
+            code < 0x80 -> {
+                bytes += 1
+                i += 1
+            }
+            code < 0x800 -> {
+                bytes += 2
+                i += 1
+            }
+            Character.isHighSurrogate(c) && i + 1 < n && Character.isLowSurrogate(text[i + 1]) -> {
+                bytes += 4
+                i += 2
+            }
+            Character.isSurrogate(c) -> {
+                // 未配对代理项：Java UTF-8 编码器按默认替换符 '?'（1 字节）写出
+                bytes += 1
+                i += 1
+            }
+            else -> {
+                bytes += 3
+                i += 1
+            }
+        }
+    }
+    return bytes
+}
+
+/**
+ * 全量备份读取端的唯一入口（SAF 文件流 → 文本，S2）：
+ * - 边读边计数，超过 [backupImportReadLimitBytes]（明文上限对应的最坏加密信封大小）立即停止并返回统一超限文案，
+ *   不把超大文件整份读进内存；
+ * - 明文备份（不含加密魔数头）按 [plainBytesLimit] 原始字节截断，与校验层 [IMPORT_MAX_BACKUP_JSON_BYTES] 同口径、
+ *   同一文案；
+ * - 加密信封（`HAIYU_BACKUP_ENC_V1` 头 + 版本化 JSON）允许 Base64 膨胀后的信封大小，解密后明文再由校验层按同一
+ *   上限复核；
+ * - 不关闭 [input]（调用方用 `use` 管理生命周期）。
+ */
+internal fun readBackupText(
+    input: InputStream,
+    plainBytesLimit: Long = IMPORT_MAX_BACKUP_JSON_BYTES
+): Result<String> {
+    val readLimit = backupImportReadLimitBytes(plainBytesLimit)
+    val tooLarge = IllegalArgumentException(backupImportTooLargeMessage(plainBytesLimit))
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0L
+    try {
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > readLimit) return Result.failure(tooLarge)
+            out.write(buffer, 0, read)
+        }
+    } catch (e: Exception) {
+        return Result.failure(IllegalArgumentException("读取备份失败：${e.message ?: "未知错误"}"))
+    }
+    val raw = out.toByteArray().toString(Charsets.UTF_8)
+    // 明文按实际读入字节数与校验层同口径截断；加密信封的密文大小已受 readLimit 约束，解密后的明文由校验层复核。
+    if (!isEncryptedBackup(raw) && total > plainBytesLimit) return Result.failure(tooLarge)
+    return Result.success(raw)
 }

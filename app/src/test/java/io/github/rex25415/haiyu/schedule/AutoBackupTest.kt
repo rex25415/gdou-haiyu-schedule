@@ -9,10 +9,13 @@ import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
 import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
 import io.github.rex25415.haiyu.schedule.data.SafetySnapshotEnvelope
 import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
+import io.github.rex25415.haiyu.schedule.data.autoBackupLocalDayKey
 import io.github.rex25415.haiyu.schedule.data.buildAutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.createFreshSnapshot
+import io.github.rex25415.haiyu.schedule.data.sameAutoBackupLocalDay
 import io.github.rex25415.haiyu.schedule.data.selectAutoBackupIdsToKeep
 import io.github.rex25415.haiyu.schedule.data.shouldCreateDailyAutoBackup
+import io.github.rex25415.haiyu.schedule.data.shouldCheckDailyBackupOnResume
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
@@ -379,6 +382,74 @@ class AutoBackupTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun resumeDailyBackupCheckIsThrottledPerLocalDayAndMatchesDedupeDayBoundary() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day1 = LocalDate.of(2026, 3, 10)
+        val day2 = day1.plusDays(1)
+        fun epochIn(date: LocalDate, hour: Int, minute: Int, second: Int, z: ZoneId): Long =
+            date.atTime(hour, minute, second).atZone(z).toInstant().toEpochMilli()
+
+        val day1Morning = epochIn(day1, 8, 0, 0, zone)
+        val day1LastSecond = epochIn(day1, 23, 59, 59, zone)
+        val day2FirstSecond = epochIn(day2, 0, 0, 0, zone)
+
+        // 日键只在本地午夜翻转（固定时区，避免测试依赖机器时区）
+        assertEquals("2026-03-10", autoBackupLocalDayKey(day1Morning, zone))
+        assertEquals("2026-03-10", autoBackupLocalDayKey(day1LastSecond, zone))
+        assertEquals("2026-03-11", autoBackupLocalDayKey(day2FirstSecond, zone))
+        // 无效时间不代表任何一天
+        assertEquals("", autoBackupLocalDayKey(0L, zone))
+        assertEquals("", autoBackupLocalDayKey(-1L, zone))
+
+        // 首次（尚无检查记录）/跨午夜后 → 需要触发一次
+        assertTrue(shouldCheckDailyBackupOnResume(null, "2026-03-10"))
+        assertTrue(shouldCheckDailyBackupOnResume("", "2026-03-10"))
+        assertTrue(shouldCheckDailyBackupOnResume("2026-03-09", "2026-03-10"))
+        // 同日多次 resume → 不再重复扫描
+        assertFalse(shouldCheckDailyBackupOnResume("2026-03-10", "2026-03-10"))
+        // 无有效今日（无效时间）→ 不触发
+        assertFalse(shouldCheckDailyBackupOnResume(null, ""))
+        assertFalse(shouldCheckDailyBackupOnResume("2026-03-10", ""))
+
+        // 与仓库层 sameAutoBackupLocalDay 同一「本地日」口径（系统时区）：日键相同 ⇔ 同一本地日
+        val systemZone = ZoneId.systemDefault()
+        val sameDayMorning = epochIn(day1, 8, 0, 0, systemZone)
+        val sameDayLastSecond = epochIn(day1, 23, 59, 59, systemZone)
+        val nextDayStart = epochIn(day2, 0, 0, 0, systemZone)
+        assertEquals(
+            autoBackupLocalDayKey(sameDayMorning) == autoBackupLocalDayKey(sameDayLastSecond),
+            sameAutoBackupLocalDay(sameDayMorning, sameDayLastSecond)
+        )
+        assertTrue(sameAutoBackupLocalDay(sameDayMorning, sameDayLastSecond))
+        assertEquals(
+            autoBackupLocalDayKey(sameDayMorning) == autoBackupLocalDayKey(nextDayStart),
+            sameAutoBackupLocalDay(sameDayMorning, nextDayStart)
+        )
+        assertFalse(sameAutoBackupLocalDay(sameDayMorning, nextDayStart))
+        assertFalse(sameAutoBackupLocalDay(0L, sameDayMorning))
+        assertFalse(sameAutoBackupLocalDay(sameDayMorning, 0L))
+
+        // 跨日边界与 repo 幂等判定一致翻转：昨天 23:59:59 的每日备份/检查记录 →
+        // 次日 00:00:00 的 resume 需要再检查（日键不同），repo 对「昨日每日备份 + 内容变化」允许新建；
+        // 而同日 23:59:59 的检查记录与同日每日备份都不再触发。
+        val yesterdayDaily = listOf(info("d1", sameDayLastSecond, AUTO_BACKUP_REASON_DAILY, "hash-a"))
+        assertTrue(
+            shouldCheckDailyBackupOnResume(
+                autoBackupLocalDayKey(yesterdayDaily.single().savedAtMs),
+                autoBackupLocalDayKey(nextDayStart)
+            )
+        )
+        assertTrue(shouldCreateDailyAutoBackup(yesterdayDaily, nextDayStart, "hash-b"))
+        assertFalse(
+            shouldCheckDailyBackupOnResume(
+                autoBackupLocalDayKey(yesterdayDaily.single().savedAtMs),
+                autoBackupLocalDayKey(yesterdayDaily.single().savedAtMs)
+            )
+        )
+        assertFalse(shouldCreateDailyAutoBackup(yesterdayDaily, sameDayLastSecond, "hash-b"))
     }
 
     @Test

@@ -42,8 +42,11 @@ import io.github.rex25415.haiyu.schedule.data.AutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.data.ExportRetention
+import io.github.rex25415.haiyu.schedule.data.autoBackupLocalDayKey
 import io.github.rex25415.haiyu.schedule.data.decryptBackup
 import io.github.rex25415.haiyu.schedule.data.isEncryptedBackup
+import io.github.rex25415.haiyu.schedule.data.readBackupText
+import io.github.rex25415.haiyu.schedule.data.shouldCheckDailyBackupOnResume
 import io.github.rex25415.haiyu.schedule.model.backupContentSummary
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
@@ -65,7 +68,6 @@ import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
 import io.github.rex25415.haiyu.schedule.update.UpdateCheckResult
 import io.github.rex25415.haiyu.schedule.update.shouldPresentUpdate
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -168,6 +170,20 @@ fun HaiyuApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     var legacyInstall by remember { mutableStateOf<io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo?>(null) }
     var showLegacyDialog by remember { mutableStateOf(false) }
+    // 数据时光机每日自动备份的本地日节流（D4）：初始即「今天」，冷启由首次 LaunchedEffect 负责；
+    // 常驻后台再回前台时，只有跨过本地午夜后的第一次 ON_RESUME 才会补触发一次。
+    var dailyBackupCheckedDay by remember { mutableStateOf(autoBackupLocalDayKey()) }
+    // 每日自动备份在 IO 线程尝试留存一份当前状态；失败静默（repo 内记录日志），不阻塞首帧，
+    // 不新增提醒/网络/权限/后台轮询。
+    suspend fun runDailyAutoBackupCheck() {
+        withContext(Dispatchers.IO) {
+            try {
+                repo.ensureDailyAutoBackupIfNeeded()
+            } catch (_: Exception) {
+                // 自动备份失败不影响正常使用
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         val detected = withContext(Dispatchers.IO) { LegacyPackageDetector.detectLegacyInstall(context) }
         legacyInstall = detected
@@ -182,6 +198,13 @@ fun HaiyuApp(
                     val detected = withContext(Dispatchers.IO) { LegacyPackageDetector.detectLegacyInstall(context) }
                     legacyInstall = detected
                     if (detected == null) showLegacyDialog = false
+                }
+                // D4：App 常驻后台再切回前台时不会重建根组合，LaunchedEffect(Unit) 不会重跑；
+                // 按本地日节流补一次每日自动备份检查（跨午夜后的首次 resume 触发，同日多次不重复扫描）。
+                val todayKey = autoBackupLocalDayKey()
+                if (shouldCheckDailyBackupOnResume(dailyBackupCheckedDay, todayKey)) {
+                    dailyBackupCheckedDay = todayKey
+                    scope.launch { runDailyAutoBackupCheck() }
                 }
             }
         }
@@ -282,15 +305,11 @@ fun HaiyuApp(
         }
     }
 
-    // 数据时光机：每日首次打开后在 IO 线程尝试留存一份当前状态；失败静默（repo 内记录日志），不阻塞首帧，不新增提醒/网络/权限
+    // 数据时光机：冷启首次进入组合后在 IO 线程尝试留存一份当前状态；失败静默（repo 内记录日志），
+    // 不阻塞首帧，不新增提醒/网络/权限。常驻后台跨日后的补查由上面的 ON_RESUME 观察者按本地日节流触发（D4）。
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            try {
-                repo.ensureDailyAutoBackupIfNeeded()
-            } catch (_: Exception) {
-                // 自动备份失败不影响正常使用
-            }
-        }
+        dailyBackupCheckedDay = autoBackupLocalDayKey()
+        runDailyAutoBackupCheck()
     }
 
     fun syncWidgetsAndReminders() {
@@ -344,20 +363,16 @@ fun HaiyuApp(
         // 1) 进入 IO 之前就取消在途同步，并一直持有 bulkAcademicOpInFlight 直到收尾；
         // 2) beginHostSync() 在该标记持有期间拒绝启动任何新同步；
         // 这样导入提交后不会有旧的同步结果反手覆盖刚导入的课表（包括 scope 被取消、主线程收尾未执行的情况）。
-        if (!HaiyuAppActions.bulkAcademicOpInFlight.compareAndSet(false, true)) return
-        cancelHostSync()
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                val result = withContext(Dispatchers.IO) { repo.importScheduleShareCode(raw) }
-                result.onSuccess { count ->
-                    syncWidgetsAndReminders()
-                    if (jumpToSchedule) currentTab = 0
-                    showToast("导入成功：已导入 $count 条课程并同步校历")
-                }.onFailure { err ->
-                    showToast(err.message ?: "分享码导入失败")
-                }
-            } finally {
-                HaiyuAppActions.bulkAcademicOpInFlight.set(false)
+        // 闸门占用/释放与 UNDISPATCHED 调度统一走 launchBulkAcademicOp（与三类恢复动作共用）；
+        // 已被占用时保持原有的静默返回。
+        launchBulkAcademicOp(scope = scope, cancelHostSync = { cancelHostSync() }) {
+            val result = withContext(Dispatchers.IO) { repo.importScheduleShareCode(raw) }
+            result.onSuccess { count ->
+                syncWidgetsAndReminders()
+                if (jumpToSchedule) currentTab = 0
+                showToast("导入成功：已导入 $count 条课程并同步校历")
+            }.onFailure { err ->
+                showToast(err.message ?: "分享码导入失败")
             }
         }
     }
@@ -462,22 +477,9 @@ fun HaiyuApp(
                     val input = context.contentResolver.openInputStream(uri)
                         ?: return@withContext Result.failure<String>(IllegalArgumentException("无法读取所选备份文件"))
                     input.use { stream ->
-                        // 边读边计数，超过 5MB 立即放弃；不要先把超大文件全部读进内存。
-                        val out = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        var total = 0
-                        while (true) {
-                            val read = stream.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            if (total > 5 * 1024 * 1024) {
-                                return@withContext Result.failure<String>(
-                                    IllegalArgumentException("备份文件过大（超过 5MB）")
-                                )
-                            }
-                            out.write(buffer, 0, read)
-                        }
-                        Result.success(out.toByteArray().toString(Charsets.UTF_8))
+                        // 边读边计数：明文按校验层同一 UTF-8 字节上限截断，加密信封放宽到 Base64 膨胀后的最坏大小；
+                        // 上限/文案统一在 data/ImportValidation.kt 的 readBackupText 内（S2），不整份读入超大文件。
+                        readBackupText(stream)
                     }
                 } catch (e: Exception) {
                     Result.failure<String>(IllegalArgumentException("读取备份失败：${e.message ?: "未知错误"}"))
@@ -497,7 +499,10 @@ fun HaiyuApp(
     }
 
     fun applyFullBackupRestore(rawJson: String, allowSettingsOnlyOverwrite: Boolean = false) {
-        scope.launch {
+        // 全量备份恢复会整体替换课表/成绩/考试等本地数据：与其它批量操作共用单飞闸门（IR-01/D5）。
+        // 进入 IO 前先占闸门并取消在途同步；占位期间 beginHostSync() 拒绝新同步；
+        // 结束（含异常/取消）在 launchBulkAcademicOp 的 finally 释放，避免恢复 IO 窗口内新开的同步反手覆盖恢复结果。
+        val started = launchBulkAcademicOp(scope = scope, cancelHostSync = { cancelHostSync() }) {
             val result = withContext(Dispatchers.IO) {
                 try {
                     repo.importFullBackupJson(
@@ -515,10 +520,15 @@ fun HaiyuApp(
                 showToast(err.message ?: "备份恢复失败")
             }
         }
+        if (!started) {
+            showToast(BULK_ACADEMIC_OP_BUSY_TOAST)
+            return
+        }
     }
 
     fun applyUndoSafetySnapshot() {
-        scope.launch {
+        // 撤销快照会整体覆盖本地学业数据：与全量备份恢复/时光机恢复共用同一单飞闸门（IR-01/D5）。
+        val started = launchBulkAcademicOp(scope = scope, cancelHostSync = { cancelHostSync() }) {
             val result = withContext(Dispatchers.IO) {
                 repo.restoreSafetySnapshot()
             }
@@ -528,6 +538,10 @@ fun HaiyuApp(
             }.onFailure { err ->
                 showToast(err.message ?: "撤销失败，自动快照可能已被清理")
             }
+        }
+        if (!started) {
+            showToast(BULK_ACADEMIC_OP_BUSY_TOAST)
+            return
         }
     }
 
@@ -551,7 +565,9 @@ fun HaiyuApp(
     }
 
     fun applyRestoreAutoBackup(info: AutoBackupInfo) {
-        scope.launch {
+        // 数据时光机恢复：与全量备份恢复/撤销快照共用同一单飞闸门（IR-01/D5），
+        // 恢复前的强制另存与 12 份裁剪（保护目标快照）仍在 repo 锁内完成。
+        val started = launchBulkAcademicOp(scope = scope, cancelHostSync = { cancelHostSync() }) {
             val result = withContext(Dispatchers.IO) {
                 try {
                     repo.restoreAutoBackup(info.id)
@@ -565,6 +581,10 @@ fun HaiyuApp(
             }.onFailure { err ->
                 showToast(err.message ?: "恢复自动快照失败")
             }
+        }
+        if (!started) {
+            showToast(BULK_ACADEMIC_OP_BUSY_TOAST)
+            return
         }
     }
 
@@ -1016,7 +1036,7 @@ fun HaiyuApp(
                 onDismiss = { pendingBackupRestore = null },
                 onConfirm = {
                     pendingBackupRestore = null
-                    cancelHostSync()
+                    // 单飞闸门占用 + cancelHostSync 均在 applyFullBackupRestore 内原子完成（D5）。
                     applyFullBackupRestore(pending.rawJson, allowSettingsOnlyOverwrite = pending.summary.isSettingsOnly)
                 }
             )
@@ -1030,7 +1050,7 @@ fun HaiyuApp(
                 onConfirm = {
                     showUndoSafetyConfirm = false
                     if (safetyInfo != null) {
-                        cancelHostSync()
+                        // 单飞闸门占用 + cancelHostSync 在 applyUndoSafetySnapshot 内完成（D5）。
                         applyUndoSafetySnapshot()
                     }
                 }
@@ -1047,7 +1067,7 @@ fun HaiyuApp(
                 onConfirm = {
                     pendingAutoBackupRestore = null
                     showAutoBackupSheet = false
-                    cancelHostSync()
+                    // 单飞闸门占用 + cancelHostSync 在 applyRestoreAutoBackup 内完成（D5）。
                     applyRestoreAutoBackup(pending.info)
                 }
             )
