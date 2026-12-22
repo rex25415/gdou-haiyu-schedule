@@ -160,3 +160,99 @@ internal fun appearanceBackupAboutSummary(settings: AppSettings, autoBackupCount
     val wallpaper = if (settings.scheduleBgFileName.isNotBlank()) "自定义壁纸" else "默认背景"
     return "${autoBackupCount.coerceAtLeast(0)} 份自动快照 · ${settings.themePalette.label} · ${settings.darkMode.label} · $wallpaper"
 }
+
+// ---------------------------------------------------------------------------
+// 提醒 / 简报被系统阻止的纯判定与文案（F4）
+// ---------------------------------------------------------------------------
+
+/**
+ * 系统层面对某类提醒的阻止原因：
+ * - [NONE]：未被阻止（App 内开关本身关闭，或应用通知与对应通知频道都可用）；
+ * - [APP_NOTIFICATIONS_OFF]：应用级通知权限未开启（`areNotificationsEnabled() == false`）；
+ * - [CHANNEL_OFF]：对应通知频道被单独关闭（`importance == IMPORTANCE_NONE`）。
+ *
+ * 应用级关闭优先于频道级：先让用户打开「海屿空间」的通知总开关，再谈具体类别。
+ */
+internal enum class ReminderNotificationBlock {
+    NONE,
+    APP_NOTIFICATIONS_OFF,
+    CHANNEL_OFF
+}
+
+/**
+ * 与 Android `NotificationManager.IMPORTANCE_NONE` 数值一致（0）。
+ * 本文件只放纯 JVM 逻辑（不引用 Android 运行时），单测可直接覆盖完整矩阵。
+ */
+internal const val REMINDER_NOTIFICATION_IMPORTANCE_NONE = 0
+
+/**
+ * 判定某类提醒当前是否会被系统静默丢弃。纯函数：
+ * - App 内开关关闭 → 不提示（[ReminderNotificationBlock.NONE]），避免在用户主动关闭时仍报红；
+ * - 应用级通知关闭 → [ReminderNotificationBlock.APP_NOTIFICATIONS_OFF]；
+ * - 对应频道 importance == IMPORTANCE_NONE → [ReminderNotificationBlock.CHANNEL_OFF]；
+ * - 频道尚未创建 / [channelImportance] 为 null、或 importance 为其它值（MIN/LOW/DEFAULT/HIGH）→ 不阻止。
+ */
+internal fun reminderNotificationBlock(
+    enabled: Boolean,
+    appNotificationsEnabled: Boolean,
+    channelImportance: Int?
+): ReminderNotificationBlock = when {
+    !enabled -> ReminderNotificationBlock.NONE
+    !appNotificationsEnabled -> ReminderNotificationBlock.APP_NOTIFICATIONS_OFF
+    channelImportance == REMINDER_NOTIFICATION_IMPORTANCE_NONE -> ReminderNotificationBlock.CHANNEL_OFF
+    else -> ReminderNotificationBlock.NONE
+}
+
+/** 主提醒（上课 / 考试 / DDL）是否被系统阻止；[classChannelImportance] 取 `ClassReminderScheduler.CHANNEL_ID` 对应频道。 */
+internal fun classReminderNotificationBlock(
+    reminderEnabled: Boolean,
+    appNotificationsEnabled: Boolean,
+    classChannelImportance: Int?
+): ReminderNotificationBlock =
+    reminderNotificationBlock(reminderEnabled, appNotificationsEnabled, classChannelImportance)
+
+/** 每日简报是否被系统阻止；[briefingChannelImportance] 取 `DAILY_BRIEFING_CHANNEL_ID` 对应频道。 */
+internal fun dailyBriefingNotificationBlock(
+    dailyBriefingEnabled: Boolean,
+    appNotificationsEnabled: Boolean,
+    briefingChannelImportance: Int?
+): ReminderNotificationBlock =
+    reminderNotificationBlock(dailyBriefingEnabled, appNotificationsEnabled, briefingChannelImportance)
+
+/** 与 `ClassReminderScheduler.ensureChannel` / `ensureDailyBriefingChannel` 里的频道名称保持一致（源码护栏锁定）。 */
+internal const val CLASS_REMINDER_NOTIFICATION_CHANNEL_LABEL = "上课、考试与作业 DDL 提醒"
+internal const val DAILY_BRIEFING_NOTIFICATION_CHANNEL_LABEL = "每日课程简报"
+
+/**
+ * 主提醒被系统阻止时在「课前提醒」区展示的红字；未被阻止（含开关关闭）返回 null。
+ * 文案明确区分「系统通知权限未开启」（应用级）与「通知类别被关闭」（频道级）。
+ */
+internal fun classReminderBlockedWarning(
+    reminderEnabled: Boolean,
+    appNotificationsEnabled: Boolean,
+    classChannelImportance: Int?
+): String? = when (classReminderNotificationBlock(reminderEnabled, appNotificationsEnabled, classChannelImportance)) {
+    ReminderNotificationBlock.NONE -> null
+    ReminderNotificationBlock.APP_NOTIFICATIONS_OFF ->
+        "系统通知权限未开启，上课、考试与 DDL 提醒目前不会显示；请到系统设置允许「海屿空间」发送通知后重试。"
+    ReminderNotificationBlock.CHANNEL_OFF ->
+        "通知类别被关闭（「$CLASS_REMINDER_NOTIFICATION_CHANNEL_LABEL」），上课、考试与 DDL 提醒目前不会显示；" +
+            "请到系统设置的「海屿空间」通知页重新开启该类别后重试。"
+}
+
+/**
+ * 每日简报被系统阻止时在「每日课程简报」区展示的红字；未被阻止（含开关关闭）返回 null。
+ * 应用级文案沿用既有措辞；频道级文案明确指出被关闭的通知类别。
+ */
+internal fun dailyBriefingBlockedWarning(
+    dailyBriefingEnabled: Boolean,
+    appNotificationsEnabled: Boolean,
+    briefingChannelImportance: Int?
+): String? = when (dailyBriefingNotificationBlock(dailyBriefingEnabled, appNotificationsEnabled, briefingChannelImportance)) {
+    ReminderNotificationBlock.NONE -> null
+    ReminderNotificationBlock.APP_NOTIFICATIONS_OFF ->
+        "系统通知权限未开启，每日课程简报目前不会显示；请到系统设置允许「海屿空间」发送通知后重试。"
+    ReminderNotificationBlock.CHANNEL_OFF ->
+        "通知类别被关闭（「$DAILY_BRIEFING_NOTIFICATION_CHANNEL_LABEL」），每日课程简报目前不会显示；" +
+            "请到系统设置的「海屿空间」通知页重新开启该类别后重试。"
+}

@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BatterySaver
@@ -28,10 +30,12 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,7 +43,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -57,11 +65,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.BuildConfig
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GridRowDensity
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.reminder.DAILY_BRIEFING_TIME_PRESET_MINUTES
+import io.github.rex25415.haiyu.schedule.reminder.BriefingPreviewNoteKind
+import io.github.rex25415.haiyu.schedule.reminder.DailyBriefingPreview
+import io.github.rex25415.haiyu.schedule.reminder.buildDailyBriefingPreview
 import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuCompactSegmentButton
 import io.github.rex25415.haiyu.schedule.ui.components.SecuritySettingsCard
@@ -71,6 +83,7 @@ import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
+import kotlinx.coroutines.delay
 
 /** 设置页所有分段器组统一间距；分段器本身一律复用 HaiyuCompactSegmentButton（36dp 高 / 10dp 圆角 / 12sp）。 */
 internal val SETTINGS_SEGMENT_SPACING = 6.dp
@@ -327,9 +340,12 @@ internal fun ScheduleDisplayCategoryBody(
 
 @Composable
 internal fun RemindersCategoryBody(
-    settings: AppSettings,
+    snapshot: AppDataSnapshot,
+    settings: AppSettings = snapshot.settings,
     exactAlarmGranted: Boolean,
     notificationsEnabled: Boolean,
+    classReminderChannelImportance: Int? = null,
+    dailyBriefingChannelImportance: Int? = null,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onToggleReminder: (Boolean) -> Unit,
     onToggleDailyBriefing: (Boolean) -> Unit,
@@ -337,6 +353,41 @@ internal fun RemindersCategoryBody(
     onOpenOemGuide: () -> Unit
 ) {
     val context = LocalContext.current
+    // 下次简报的「今天/明天」与预览内容只在「提醒与简报」展开时按 30 秒粒度对齐时钟，
+    // 跨过设定时刻或午夜后标签自动切换；该协程随本组收起而取消，不是后台轮询。
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    var showBriefingPreview by remember { mutableStateOf(false) }
+    val dailyBriefingPreview = remember(
+        snapshot,
+        nowMs,
+        notificationsEnabled,
+        dailyBriefingChannelImportance
+    ) {
+        buildDailyBriefingPreview(
+            snapshot = snapshot,
+            nowMs = nowMs,
+            appNotificationsEnabled = notificationsEnabled,
+            briefingChannelImportance = dailyBriefingChannelImportance
+        )
+    }
+    // F4：主提醒与每日简报各自判断「应用级通知关闭 / 对应通知频道被单独关闭」，只展示红字提示，
+    // 不改变开关、权限申请或测试通知的行为。
+    val classReminderBlockedWarningText = classReminderBlockedWarning(
+        reminderEnabled = settings.reminderEnabled,
+        appNotificationsEnabled = notificationsEnabled,
+        classChannelImportance = classReminderChannelImportance
+    )
+    val dailyBriefingBlockedWarningText = dailyBriefingBlockedWarning(
+        dailyBriefingEnabled = settings.dailyBriefingEnabled,
+        appNotificationsEnabled = notificationsEnabled,
+        briefingChannelImportance = dailyBriefingChannelImportance
+    )
     // 1.3× 大字号下 4 个「10分钟/15分钟…」并排会被选中的对勾挤到省略；改为 2×2 两行两列。
     val reminderMinuteChunkSize = if (LocalDensity.current.fontScale > STACK_BUTTONS_FONT_SCALE_THRESHOLD) 2 else 4
     Column(
@@ -354,6 +405,14 @@ internal fun RemindersCategoryBody(
             checked = settings.reminderEnabled,
             onCheckedChange = onToggleReminder
         )
+        if (classReminderBlockedWarningText != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = classReminderBlockedWarningText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Column(
             verticalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
@@ -445,13 +504,41 @@ internal fun RemindersCategoryBody(
             checked = settings.dailyBriefingEnabled,
             onCheckedChange = onToggleDailyBriefing
         )
-        if (settings.dailyBriefingEnabled && !notificationsEnabled) {
-            Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = dailyBriefingPreview.scheduleStatusText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (settings.dailyBriefingEnabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+        if (dailyBriefingBlockedWarningText != null) {
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "系统通知权限未开启，每日课程简报目前不会显示；请到系统设置允许「海屿空间」发送通知后重试。",
+                text = dailyBriefingBlockedWarningText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error
             )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { showBriefingPreview = true },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsActive,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("预览下次简报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row(
@@ -556,6 +643,124 @@ internal fun RemindersCategoryBody(
             }
         )
     }
+    if (showBriefingPreview) {
+        DailyBriefingPreviewDialog(
+            preview = dailyBriefingPreview,
+            onDismiss = { showBriefingPreview = false }
+        )
+    }
+}
+
+/**
+ * 「预览下次简报」弹窗：展示与真实定时通知同源的标题 + 正文（buildDailyBriefing），
+ * 以及下次发送时间/状态说明（已关闭、示例态、通知被阻止）。正文最长 500 字，
+ * 整块内容纵向可滚动；1.3× / 小屏下标题、正文与状态说明都不会被裁掉。
+ */
+@Composable
+internal fun DailyBriefingPreviewDialog(
+    preview: DailyBriefingPreview,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NotificationsActive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "下次简报预览",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = preview.scheduleStatusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (preview.enabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        preview.statusNotes.forEach { note ->
+                            Text(
+                                text = note.text,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when (note.kind) {
+                                    BriefingPreviewNoteKind.NOTIFICATION_BLOCKED -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                lineHeight = 17.sp
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        HaiyuEditorial.Hairline,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = preview.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(HaiyuEditorial.Hairline)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        )
+                        Text(
+                            text = preview.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 21.sp
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
 }
 
 // ---------------------------------------------------------------------------
