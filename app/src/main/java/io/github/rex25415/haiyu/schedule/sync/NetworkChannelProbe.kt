@@ -29,7 +29,7 @@ data class NetworkProbeResult(
 /**
  * 轻量级只读网络通道探测：
  * 并发发送轻量级 GET（仅读状态码与 Location 头、不拉正文、不自动重定向）检测
- * jw.gdou.edu.cn（教务入口）、authserver.gdou.edu.cn（统一认证）与 webvpn.gdou.edu.cn（校外免校园网 WebVPN）
+ * jw.gdou.edu.cn（教务入口）、authserver.gdou.edu.cn（统一认证）与 webvpn.gdou.edu.cn（校外 WebVPN，通常需校园网 / VPN 权限）
  * 真实可达性，避开部分教务网关对 HEAD 的 403/断连限制，并过滤未认证校园 Wi-Fi 劫持跳转。
  */
 object NetworkChannelProbe {
@@ -152,7 +152,7 @@ object NetworkChannelProbe {
 
     /**
      * 判断是否建议自动切换通道（纯函数，便于单元测试）
-     * 返回 true 表示当前「校园网直连」不可达，应自动切到「校外通用(免校园网)」
+     * 返回 true 表示当前「校园网直连」不可达，应自动切到「校外 WebVPN」
      */
     fun shouldAutoFallbackToOffCampus(
         currentlyOffCampus: Boolean,

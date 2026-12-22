@@ -40,7 +40,7 @@ private data class BriefingExam(
 )
 
 /**
- * 生成 07:00 通知用的今日课程简报。
+ * 生成每日课程简报（默认 07:00 推送；时间由 settings.dailyBriefingMinuteOfDay 五档可调）。
  *
  * 纯 JVM 函数：只读取传入的快照与时钟，不访问 Android/系统时钟，方便单测。
  * 内容仅包含本地课表、考试与待办摘要，不包含任何账号、Cookie 或学号字段。

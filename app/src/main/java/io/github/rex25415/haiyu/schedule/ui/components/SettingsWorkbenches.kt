@@ -988,7 +988,7 @@ fun WidgetsBackupWorkbenchSheet(
                         )
                     }
                     Text(
-                        text = "数据时光机保留最近 12 份自动快照（每日首次打开、批量覆盖前与手动备份）；可先看差异预览再恢复到任一版本，恢复前会自动另存当前状态。",
+                        text = "数据时光机保留最近 12 份自动快照（每日首次打开、批量覆盖前与手动备份）；可先看差异预览再恢复到任一版本，恢复前会自动另存当前状态；正在恢复的目标快照不会被淘汰。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

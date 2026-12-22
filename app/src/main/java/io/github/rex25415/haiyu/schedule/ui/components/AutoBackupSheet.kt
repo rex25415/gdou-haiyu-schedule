@@ -170,7 +170,7 @@ fun AutoBackupSheet(
                     }
                 }
                 Text(
-                    text = "共 ${sorted.size} 份 · 最多保留 $AUTO_BACKUP_MAX_COUNT 份，超出自动淘汰最旧 · 仅保存在本机",
+                    text = "共 ${sorted.size} 份 · 最多保留 $AUTO_BACKUP_MAX_COUNT 份，超出自动淘汰最旧（正在恢复的目标快照除外）· 仅保存在本机",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth(),

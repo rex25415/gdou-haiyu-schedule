@@ -85,7 +85,7 @@ data class OfficialPortalLink(
 )
 
 /**
- * 广东海洋大学官方公开资讯与门户速达服务（免校园网直连 `jwc.gdou.edu.cn`）。
+ * 广东海洋大学官方公开资讯与门户速达服务（`jwc.gdou.edu.cn` 为公开站点，无需教务登录/WebVPN 权限）。
  * Strictly read-only public HTTPS requests with local TTL + SharedPreferences fallback cache.
  */
 object CampusOfficialService {
