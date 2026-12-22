@@ -401,4 +401,68 @@ class ArchitectureGuardTest {
         assertTrue("锁内必须复核 revision 与当前状态", body.contains("autoBackupRevision != startRevision || currentState() != current"))
         assertTrue("已缓存初始 scan 时不应再扫目录", body.contains("cachedInitialScan?.takeIf { cachedInitialScanRevision == autoBackupRevision }"))
     }
+
+    @Test
+    fun levelExamAuthorityFlagFlowsFromEngineThroughActionsAndDomScrapeStaysConservative() {
+        // 1) 引擎 4 处成绩成功返回都必须带出 lv.authoritative（不再丢弃标志）。
+        val engine = readMain("java/io/github/rex25415/haiyu/schedule/sync/GdouNativeSyncEngine.kt")
+        val resultCtors = Regex("""SyncedGradesNativeResult\([^)]*\)""").findAll(engine).toList()
+        assertTrue(
+            "引擎 4 处 SyncedGradesNativeResult 成功返回都应透传 levelExamsAuthoritative，实际 ${resultCtors.size} 处：${resultCtors.map { it.value }}",
+            resultCtors.size == 4 && resultCtors.all { it.value.contains(".authoritative") }
+        )
+
+        // 2) HaiyuAppActions.replaceSyncedGrades 必须接受并转发权威标志到仓库三参重载。
+        val actions = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppActions.kt")
+        val fnStart = actions.indexOf("fun replaceSyncedGrades(")
+        assertTrue("找不到 HaiyuAppActions.replaceSyncedGrades", fnStart >= 0)
+        val body = actions.substring(fnStart, minOf(actions.length, fnStart + 900))
+        assertTrue(
+            "HaiyuAppActions.replaceSyncedGrades 必须接收 levelExamsAuthoritative: Boolean = false",
+            body.contains("levelExamsAuthoritative: Boolean = false")
+        )
+        assertTrue(
+            "HaiyuAppActions 必须调用仓库三参重载 repo.replaceSyncedGrades(grades, levelExams, levelExamsAuthoritative)",
+            body.contains("repo.replaceSyncedGrades(grades, levelExams, levelExamsAuthoritative)")
+        )
+        assertFalse(
+            "HaiyuAppActions 不得再以两参重载写成绩（会固定 false 丢标志）",
+            Regex("""repo\.replaceSyncedGrades\(\s*grades\s*,\s*levelExams\s*\)""").containsMatchIn(body)
+        )
+
+        // 3) SyncPortalScreen 两处成绩回调（单模块成绩 / 全量学期选择）都透传引擎标志。
+        val portal = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        assertTrue(
+            "SyncPortalScreen.onGradesSynced 参数类型必须扩为三参（含 Boolean 权威标志）",
+            portal.contains("onGradesSynced: (List<GradeItem>, List<LevelExamItem>, Boolean) -> String?,")
+        )
+        assertTrue(
+            "单模块成绩同步回调必须透传 gOk.data.levelExamsAuthoritative",
+            portal.contains("gOk.data.levelExamsAuthoritative")
+        )
+        assertTrue(
+            "全量同步成绩回调必须透传 g.levelExamsAuthoritative",
+            portal.contains("g.levelExamsAuthoritative")
+        )
+        assertFalse(
+            "SyncPortalScreen 不得再以两参调用 onGradesSynced",
+            Regex("""onGradesSynced\(\s*g(?:Ok\.data)?\.grades\s*,\s*g(?:Ok\.data)?\.levelExams\s*\)""").containsMatchIn(portal)
+        )
+
+        // 4) HaiyuApp 根接线：三参 lambda 透传；DOM 网页抓取固定 false（只抓到成绩表不代表等级考为空）。
+        val app = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt")
+        assertTrue(
+            "HaiyuApp.onGradesSynced lambda 必须接三参并透传引擎标志",
+            app.contains("onGradesSynced = { grades, levelExams, levelExamsAuthoritative ->") &&
+                app.contains("ui.replaceSyncedGrades(grades, levelExams, levelExamsAuthoritative)")
+        )
+        assertTrue(
+            "DOM onGradesScraped 必须固定传 levelExamsAuthoritative = false",
+            app.contains("ui.replaceSyncedGrades(grades, levels, levelExamsAuthoritative = false)")
+        )
+        assertFalse(
+            "HaiyuApp 不得再以两参调用 ui.replaceSyncedGrades",
+            Regex("""ui\.replaceSyncedGrades\(\s*grades\s*,\s*(?:levels|levelExams)\s*\)""").containsMatchIn(app)
+        )
+    }
 }

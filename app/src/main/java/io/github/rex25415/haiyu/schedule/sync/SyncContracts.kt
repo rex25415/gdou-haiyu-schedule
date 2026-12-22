@@ -88,7 +88,24 @@ data class SyncedCoursesNativeResult(
 
 data class SyncedGradesNativeResult(
     val grades: List<GradeItem>,
-    val levelExams: List<LevelExamItem>
+    val levelExams: List<LevelExamItem>,
+    /**
+     * O1：true 表示本次等级考已确认拉取完成（完整结果）。空列表时代表教务侧确实没有等级考，
+     * 上层可清空本地旧等级考；false 时空列表只表示“未取到/失败/无法确认”，必须保留旧值。
+     * 默认 false 保持既有构造与网页 DOM 抓取路径的保守语义。
+     */
+    val levelExamsAuthoritative: Boolean = false
+)
+
+/**
+ * 等级考一次查询的结果与确认标记（[syncLevelExamsGentle] 的返回类型）：
+ * - [items] 非空：本次已拿到等级考数据；
+ * - [items] 为空且 [authoritative]=true：默认端点均成功且带显式 totalResult，确认教务侧没有等级考；
+ * - [items] 为空且 [authoritative]=false：默认端点失败/空壳回退 legacy 后仍为空，无法确认，不得清空旧值。
+ */
+data class LevelExamsFetchResult(
+    val items: List<LevelExamItem>,
+    val authoritative: Boolean
 )
 
 data class EmptyClassroomQueryNativeResult(

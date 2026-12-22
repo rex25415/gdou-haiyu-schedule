@@ -185,7 +185,7 @@ fun SyncPortalScreen(
     onToggleFavoriteBuilding: (GdouCampus, String) -> Unit = { _, _ -> },
     onToggleFavoriteClassroom: (GdouCampus, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
     onCoursesSynced: (List<CourseItem>, String?, Int, String, String, String, String, List<PracticeCourseItem>) -> GdouCampus?,
-    onGradesSynced: (List<GradeItem>, List<LevelExamItem>) -> String?,
+    onGradesSynced: (List<GradeItem>, List<LevelExamItem>, Boolean) -> String?,
     onExamsSynced: (List<ExamItem>) -> Unit,
     onGradeSkipReasonChanged: (String?) -> Unit = {},
     /** 根层暂存的同步结果摘要：切走教务 Tab 后完成的长同步回来仍可弹出同一套结果对话框。 */
@@ -550,7 +550,11 @@ fun SyncPortalScreen(
                 if (res.evalInterceptMessage != null) evalInterceptBanner = res.evalInterceptMessage
                 val gOk = res.gradesResult as? NativeCallResult.Success
                 if (gOk != null) {
-                    val gradeDigest = onGradesSynced(gOk.data.grades, gOk.data.levelExams)
+                    val gradeDigest = onGradesSynced(
+                        gOk.data.grades,
+                        gOk.data.levelExams,
+                        gOk.data.levelExamsAuthoritative
+                    )
                     extractGradeSkipReason(res.summaryText)?.let { onGradeSkipReasonChanged(it) }
                     // 活跃：结果交给根层状态弹出完整结果对话框（含成绩变化）；非活跃：完整摘要 + 成绩变化摘要 toast。
                     syncCompletedMessage(res.summaryText, gradeDigest, isScreenActive)?.let(onShowMessage)
@@ -2143,7 +2147,7 @@ fun SyncPortalScreen(
                                 }
                                 var gradeDigest: String? = null
                                 (outcome.gradesResult as? NativeCallResult.Success)?.data?.let { g ->
-                                    gradeDigest = onGradesSynced(g.grades, g.levelExams)
+                                    gradeDigest = onGradesSynced(g.grades, g.levelExams, g.levelExamsAuthoritative)
                                 }
                                 (outcome.examsResult as? NativeCallResult.Success)?.data?.let { ex ->
                                     onExamsSynced(ex)

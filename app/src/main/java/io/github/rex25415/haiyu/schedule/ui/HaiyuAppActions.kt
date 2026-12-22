@@ -318,11 +318,17 @@ internal class HaiyuAppActions(
     /**
      * 应用同步回来的成绩，并返回本次同步的「新增 / 更正」摘要行（无变化或首次同步该学期时为 null）。
      * 摘要在写入前基于当前 [AppRepository.state] 的旧成绩计算，写入本身仍走原来的合并逻辑。
+     * [levelExamsAuthoritative] 仅在原生引擎确认等级考已完整拉取完成时为 true（O1）：
+     * 此时空等级考列表表示「确认无等级考」会清空旧值；默认 false 保留旧等级考。
      */
-    fun replaceSyncedGrades(grades: List<GradeItem>, levelExams: List<LevelExamItem>): String? {
+    fun replaceSyncedGrades(
+        grades: List<GradeItem>,
+        levelExams: List<LevelExamItem>,
+        levelExamsAuthoritative: Boolean = false
+    ): String? {
         val previous = repo.state.value.grades
         val digest = detectGradeChanges(previous, grades).summaryLine()
-        repo.replaceSyncedGrades(grades, levelExams)
+        repo.replaceSyncedGrades(grades, levelExams, levelExamsAuthoritative)
         return digest
     }
 

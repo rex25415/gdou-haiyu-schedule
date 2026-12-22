@@ -724,9 +724,9 @@ fun HaiyuApp(
                                     onCoursesSynced = { courses, startDate, totalWeeks, termLabel, yearCode, semCode, detectedCampusId, practiceCourses ->
                                         ui.replaceSyncedCourses(courses, startDate, totalWeeks, termLabel, yearCode, semCode, detectedCampusId, practiceCourses)
                                     },
-                                    onGradesSynced = { grades, levelExams ->
+                                    onGradesSynced = { grades, levelExams, levelExamsAuthoritative ->
                                         lastGradeSkipReason = null
-                                        val digest = ui.replaceSyncedGrades(grades, levelExams)
+                                        val digest = ui.replaceSyncedGrades(grades, levelExams, levelExamsAuthoritative)
                                         digest
                                     },
                                     onExamsSynced = { exams -> ui.replaceSyncedExams(exams) },
@@ -940,7 +940,8 @@ fun HaiyuApp(
                     },
                     onGradesScraped = { grades, levels ->
                         lastGradeSkipReason = null
-                        ui.replaceSyncedGrades(grades, levels)?.let { showToast(it) }
+                        // DOM 抓取只代表抓到了成绩表，不代表等级考已完整确认：固定传 false 保留旧等级考。
+                        ui.replaceSyncedGrades(grades, levels, levelExamsAuthoritative = false)?.let { showToast(it) }
                     },
                     onExamsScraped = { exams -> ui.replaceSyncedExams(exams) },
                     onShowMessage = { showToast(it) },
