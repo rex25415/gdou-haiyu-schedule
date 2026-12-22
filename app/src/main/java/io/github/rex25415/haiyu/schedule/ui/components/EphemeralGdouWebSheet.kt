@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -479,7 +480,8 @@ fun EphemeralGdouWebSheet(
                     ) {
                         IconButton(
                             onClick = { onDismiss() },
-                            modifier = Modifier.size(36.dp)
+                            // 触控修正：顶部关闭键原 36dp，显式 48dp 命中（图标仍是默认 24dp）。
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = "关闭")
                         }
@@ -518,18 +520,20 @@ fun EphemeralGdouWebSheet(
                         if (request.mode == WebSheetMode.FULL_BROWSER) {
                             IconButton(
                                 onClick = { webViewRef?.let { if (it.canGoBack()) it.goBack() } },
-                                modifier = Modifier.size(34.dp)
+                                // 触控修正：顶部返回键原 34dp，显式 48dp 命中。
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "后退")
                             }
                         }
                         if (activeChannel != SyncChannel.WFW_LEGACY && (request.mode == WebSheetMode.FULL_BROWSER || desktopMode)) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(8.dp),
+                            val modeToggleShape = RoundedCornerShape(8.dp)
+                            // 触控修正：桌面/手机 UA 切换原为 30dp 高的可点 Surface；外层补成 ≥48dp 命中盒，
+                            // 内层视觉胶囊仍保持 30dp 高 / 8dp 圆角 / 原配色，回调不变。
+                            Box(
                                 modifier = Modifier
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .heightIn(min = 48.dp)
+                                    .clip(modeToggleShape)
                                     .clickable {
                                         val next = !desktopMode
                                         desktopMode = next
@@ -543,24 +547,31 @@ fun EphemeralGdouWebSheet(
                                             wv.settings.loadWithOverviewMode = next
                                             wv.reload()
                                         }
-                                    }
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = modeToggleShape,
+                                    modifier = Modifier.height(30.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (desktopMode) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = if (desktopMode) "电脑版" else "手机版",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (desktopMode) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = if (desktopMode) "电脑版" else "手机版",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -569,7 +580,8 @@ fun EphemeralGdouWebSheet(
                                 pageErrorMsg = null
                                 webViewRef?.reload()
                             },
-                            modifier = Modifier.size(34.dp)
+                            // 触控修正：顶部刷新键原 34dp，显式 48dp 命中。
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
                         }

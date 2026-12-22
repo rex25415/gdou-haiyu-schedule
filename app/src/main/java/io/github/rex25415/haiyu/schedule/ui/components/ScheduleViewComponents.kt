@@ -226,7 +226,8 @@ fun EmptyScheduleOnboarding(
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectCampus(campus) },
-                        modifier = Modifier.heightIn(min = 40.dp),
+                        // 触控修正：首屏引导的校区选择是高频主操作，原 40dp 高改为 ≥48dp 命中（视觉 chip 随之高 8dp）。
+                        modifier = Modifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         border = BorderStroke(
                             HaiyuEditorial.Hairline,
@@ -409,7 +410,9 @@ fun AttendanceCounterPill(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                // 触控修正：加减键命中盒由 40 补到 48dp 后单侧多占 8dp，水平内边距 8→6dp 让 393dp 屏仍是
+                // 「文案列 + 两枚 48dp 键」同一行不溢出；视觉圆仍为 40dp。
+                .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -418,8 +421,10 @@ fun AttendanceCounterPill(
                     text = label,
                     fontSize = 11.sp,
                     color = if (isWarn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
+                    // 360dp 窄屏 / 大字号下剩余宽度不足时允许折成 2 行，避免为了塞进 48dp 按钮而把标签裁掉。
+                    maxLines = 2,
+                    softWrap = true,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${count} 次",
@@ -430,12 +435,12 @@ fun AttendanceCounterPill(
                     softWrap = false
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = CircleShape,
+            // 两枚 48×48dp 命中盒相邻摆放（0dp 间距）；内层 40dp 视觉圆居中，所以视觉间距仍为 8dp（4+4）。
+            Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable(enabled = count > 0, role = Role.Button, onClick = onDecrement)
                         .semantics {
@@ -443,21 +448,26 @@ fun AttendanceCounterPill(
                             stateDescription = "当前 $count 次"
                         }
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "−",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.clearAndSetSemantics { }
-                        )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "−",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.clearAndSetSemantics { }
+                            )
+                        }
                     }
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = CircleShape,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button, onClick = onIncrement)
                         .semantics {
@@ -465,14 +475,20 @@ fun AttendanceCounterPill(
                             stateDescription = "当前 $count 次"
                         }
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "+",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.clearAndSetSemantics { }
-                        )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "+",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.clearAndSetSemantics { }
+                            )
+                        }
                     }
                 }
             }

@@ -471,7 +471,9 @@ internal fun StaleSyncWarningBanner(
             TextButton(
                 onClick = onRefresh,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(32.dp)
+                // 触控修正：过期条「去刷新」原 height(32.dp) 把 TextButton 钳到 32dp，改为 ≥48dp 命中；
+                // 文案 / 回调 / 过期条显隐条件不变，条高随按钮约 +16dp。
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(
                     text = "去刷新",

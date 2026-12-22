@@ -57,8 +57,11 @@ import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 /**
  * 课表首页顶部单行头部：左侧周次 / 校区 / 学期进度，右侧三个高频操作（刷新 / 周-日视图 / 百宝箱）。
  *
- * 视觉上保持原有单层紧凑结构（不额外占一整行），图标可点区域 44dp（实测触控 44×48dp）
- * 并保留选中态 / 操作语义，方便单手点按与 TalkBack。
+ * 视觉上保持原有单层紧凑结构（不额外占一整行），图标仍为 20dp；触控修正（第 10 轮无障碍）：
+ * 原 44dp 外盒并不能靠 clickable 自动外扩，现改为显式 48×48dp 可点盒（工具条胶囊随之约
+ * +12dp 宽 / +4dp 高，因左侧信息列更高，页头总高通常不变），保留选中态 / 操作语义。
+ * 同一行的校区/作息胶囊与「回本周」胶囊也改为「外层 ≥48dp 可点盒 + 内层原紧凑视觉」，
+ * 首屏在默认当前周约高 5dp；预览其他周出现「回本周」时该行按 48dp 撑开（约 +35dp）。
  *
  * v5 Quiet Week：原眼睛图标无文字、难以理解，已从右侧胶囊移除（保留刷新 / 周-日视图 / 百宝箱 3 键，
  * 左侧周次因此获得更多宽度，1.3× 也不挤）；「仅本周 / 含其他周」范围开关改成网格上方行尾的
@@ -154,40 +157,47 @@ internal fun ScheduleTopHeader(
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)),
+                    val campusChipShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+                    // 外层 48dp 命中盒（点按打开作息时间），内层保持原 32dp 视觉胶囊居中。
+                    Box(
                         modifier = Modifier
-                            .heightIn(min = 32.dp)
-                            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+                            .heightIn(min = 48.dp)
+                            .clip(campusChipShape)
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = "查看作息时间",
                                 onClick = onOpenBellSchedule
-                            )
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            shape = campusChipShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)),
+                            modifier = Modifier.heightIn(min = 32.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AccessTime,
-                                contentDescription = "查看作息时间",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = campusLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.5.sp,
-                                lineHeight = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccessTime,
+                                    contentDescription = "查看作息时间",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = campusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -213,27 +223,34 @@ internal fun ScheduleTopHeader(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (selectedWeek != actualCurrentWeek) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                        val jumpChipShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+                        // 外层 48dp 命中盒（首页唯一「回本周」入口），内层仍是原 18dp 紧凑主色胶囊。
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+                                .heightIn(min = 48.dp)
+                                .clip(jumpChipShape)
                                 .clickable(
                                     role = Role.Button,
                                     onClickLabel = "回到第 $actualCurrentWeek 周",
                                     onClick = onJumpToCurrentWeek
-                                )
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "回本周",
-                                fontSize = 10.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = jumpChipShape
+                            ) {
+                                Text(
+                                    text = "回本周",
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -309,7 +326,8 @@ private fun HeaderActionButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(44.dp)
+            // 触控修正：原 44dp 外盒改为 48×48dp（图标仍 20dp），不再有「触控自动扩到 48dp」的假象。
+            .size(48.dp)
             .clip(CircleShape)
             .clickable(
                 enabled = enabled,
@@ -346,7 +364,8 @@ private fun HeaderActionButton(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp)
+                    // 外盒 44→48dp 后底部内边距同步 +2dp，保持指示点与图标的相对位置不变。
+                    .padding(bottom = 8.dp)
                     .size(3.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary)
@@ -420,9 +439,10 @@ internal fun LargeFontWeekViewHint(
 }
 
 /**
- * 首启小技巧提示条（v5：更薄的一行 32dp 视觉高，仍由 clickable 外扩触控到 48dp）。
- * 整条可点打开百宝箱，右侧给出明确的「百宝箱」动作提示；
- * 关闭按钮独立 36dp 外盒，不再和「打开百宝箱」混在同一个点击语义里。
+ * 首启小技巧提示条（v5：紧凑单行文案 + 明确的「百宝箱」动作提示）。
+ * 触控修正（第 10 轮无障碍）：原注释声称 clickable 会自动把触控扩到 48dp，实际不会；现改为显式命中区——
+ * 左侧文案区 heightIn(min = 48.dp) 可点打开百宝箱，右侧关闭键独立 48×48dp 外盒（图标仍 16dp），
+ * 两者是互不重叠的兄弟节点：点关闭不会误触整条，点文案区也不会误关。提示条总高约 38→50dp。
  * 是否展示仍完全由 settings.dismissedScheduleTips 与原调用方条件决定，不改变关闭持久化语义。
  */
 @Composable
@@ -454,7 +474,7 @@ internal fun ScheduleTipsStrip(
                     .semantics(mergeDescendants = true) {
                         contentDescription = "左右滑翻周，点空格加课。点击打开课表百宝箱"
                     }
-                    .heightIn(min = 32.dp)
+                    .heightIn(min = 48.dp)
                     .padding(start = 10.dp, top = 5.dp, bottom = 5.dp, end = 2.dp)
             ) {
                 Icon(
@@ -494,7 +514,7 @@ internal fun ScheduleTipsStrip(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable(
                         role = Role.Button,

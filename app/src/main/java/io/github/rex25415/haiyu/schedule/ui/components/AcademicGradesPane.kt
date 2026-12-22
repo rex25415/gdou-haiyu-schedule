@@ -652,12 +652,13 @@ internal fun AcademicGradesPane(
                         }
                     }
 
-                    // 搜索入口：40dp 触控的图标按钮；展开后仍复用原内联搜索框、筛选与清空逻辑。
+                    // 搜索入口：48dp 触控的图标按钮（原 40dp；同排筛选触发器已是 48dp，故不增高该行）；
+                    // 展开后仍复用原内联搜索框、筛选与清空逻辑。
                     Surface(
                         color = if (searchActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                         shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                             .clickable(
                                 role = Role.Button,
@@ -687,7 +688,8 @@ internal fun AcademicGradesPane(
                             color = Color.Transparent,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                // 触控修正：「更多」入口原 40dp 高，与搜索键同排一并对齐到 48dp 命中。
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(role = Role.Button, onClickLabel = moreActionsLabel) {
                                     showMoreMenu = true
