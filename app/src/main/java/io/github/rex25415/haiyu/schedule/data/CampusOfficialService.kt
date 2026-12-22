@@ -45,6 +45,38 @@ data class CampusOfficialFeed(
     val fromCache: Boolean = false
 )
 
+/**
+ * 合并一次教务部抓取结果（纯函数，便于 JVM 单测）。
+ *
+ * `fetchedAtMillis` 的语义是「最近一次确实抓到公告的时间」：
+ * - 本次抓到了公告（非空）：滚动刷新为 `nowMs`，保持原有 15 分钟新鲜语义；
+ * - 本次公告抓取失败/为空、只刷新了校历：回退 `existing.notices` 时必须原样保留旧公告的
+ *   `fetchedAtMillis`，绝不能盖上 `nowMs` 冒充刚抓取的新鲜公告（否则 [OfficialFeedLoader]
+ *   会在 15 分钟内跳过重抓，把旧公告当新数据展示）；同时置 `fromCache = true` 供调用方识别。
+ */
+internal fun mergeOfficialFeed(
+    existing: CampusOfficialFeed?,
+    notices: List<CampusNoticeItem>,
+    latestCalendar: CampusCalendarEntry?,
+    nowMs: Long
+): CampusOfficialFeed {
+    if (notices.isNotEmpty()) {
+        return CampusOfficialFeed(
+            notices = notices,
+            latestCalendar = latestCalendar,
+            fetchedAtMillis = nowMs,
+            fromCache = false
+        )
+    }
+    val fallbackNotices = existing?.notices.orEmpty()
+    return CampusOfficialFeed(
+        notices = fallbackNotices,
+        latestCalendar = latestCalendar,
+        fetchedAtMillis = existing?.fetchedAtMillis ?: 0L,
+        fromCache = fallbackNotices.isNotEmpty()
+    )
+}
+
 data class OfficialPortalLink(
     val id: String,
     val title: String,
@@ -243,11 +275,12 @@ object CampusOfficialService {
                 }
             }
 
-            val freshFeed = CampusOfficialFeed(
-                notices = notices.ifEmpty { existing?.notices.orEmpty() },
+            // 公告为空时回退旧公告，但保留旧公告时间戳（不能把旧公告冒充成刚刚抓取的新鲜数据）。
+            val freshFeed = mergeOfficialFeed(
+                existing = existing,
+                notices = notices,
                 latestCalendar = enrichedCal,
-                fetchedAtMillis = System.currentTimeMillis(),
-                fromCache = false
+                nowMs = System.currentTimeMillis()
             )
             saveCached(freshFeed)
             Result.success(freshFeed)
@@ -536,6 +569,8 @@ internal class OfficialFeedLoader(
         val now = nowMs()
         val age = existing?.let { now - it.fetchedAtMillis } ?: -1L
         // 与 SYNC-04 同口径：未来时间戳（时钟回拨）不算新鲜，必须重新抓取。
+        // fetchedAtMillis 只随「本次确实抓到公告」刷新；公告回退旧缓存时保留旧时间，
+        // 因此旧公告过了 15 分钟窗口后这里会重新抓取，而不会被回退写入时的新时间长期跳过。
         if (!forceRefresh && existing != null && existing.notices.isNotEmpty() &&
             age >= 0L && age < ttlMs
         ) {

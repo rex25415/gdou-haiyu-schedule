@@ -41,12 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.BuildConfig
-import io.github.rex25415.haiyu.schedule.update.ApkDownloadProgress
 import io.github.rex25415.haiyu.schedule.update.ApkDownloadResult
 import io.github.rex25415.haiyu.schedule.update.ApkInstallerLaunchResult
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
+import io.github.rex25415.haiyu.schedule.update.UpdateDownloadSession
+import io.github.rex25415.haiyu.schedule.update.UpdateDownloadUiState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
@@ -61,18 +63,23 @@ fun AppUpdateDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var isDownloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<ApkDownloadProgress?>(null) }
-    var downloadedFile by remember { mutableStateOf<File?>(null) }
-    var shaVerified by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var needsInstallPermHint by remember { mutableStateOf(false) }
+    // 下载态统一由纯状态机持有：每次尝试一个 token，只有当前尝试可以改写下下载/错误/安装提示状态。
+    val downloadState = remember { mutableStateOf(UpdateDownloadUiState()) }
+    val downloadSession = remember {
+        UpdateDownloadSession(downloadState.value) { next -> downloadState.value = next }
+    }
+    val ui = downloadState.value
+    val isDownloading = ui.isDownloading
+    val progress = ui.progress
+    val downloadedFile = ui.downloadedFile
+    val shaVerified = ui.shaVerified
+    val errorMsg = ui.errorMsg
+    val needsInstallPermHint = ui.needsInstallPermHint
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
     fun triggerInstall(file: File) {
-        errorMsg = null
         if (!AppUpdateManager.canInstallPackages(context)) {
-            needsInstallPermHint = true
+            downloadSession.onInstallPermissionMissing()
             val opened = AppUpdateManager.openInstallPermissionSettings(context)
             onShowMessage(
                 if (opened) "请开启「允许来自此来源的应用」后返回，点「立即安装」即可升级"
@@ -80,7 +87,7 @@ fun AppUpdateDialog(
             )
             return
         }
-        needsInstallPermHint = false
+        downloadSession.onInstallAttemptStarted()
         val launchResult = try {
             AppUpdateManager.launchApkInstaller(context, file)
         } catch (e: Exception) {
@@ -88,35 +95,42 @@ fun AppUpdateDialog(
         }
         when (launchResult) {
             ApkInstallerLaunchResult.Started -> Unit
-            is ApkInstallerLaunchResult.Rejected -> errorMsg = launchResult.message
+            is ApkInstallerLaunchResult.Rejected -> downloadSession.onInstallRejected(launchResult.message)
         }
     }
 
     fun startDownload() {
-        if (isDownloading) return
-        errorMsg = null
-        needsInstallPermHint = false
-        isDownloading = true
-        progress = ApkDownloadProgress(0L, release.apkSizeBytes)
-        downloadJob = scope.launch {
+        if (downloadSession.state.isDownloading) return
+        val token = downloadSession.begin(release.apkSizeBytes)
+        // 本次任务局部引用：所有状态写入都先确认它仍是当前绑定的 job；取消按钮先解绑再 cancel。
+        var jobRef: Job? = null
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                when (val result = AppUpdateManager.downloadApk(context, release) { p -> progress = p }) {
+                when (val result = AppUpdateManager.downloadApk(context, release) { p ->
+                    if (downloadJob === jobRef) downloadSession.onProgress(token, p)
+                }) {
                     is ApkDownloadResult.Success -> {
-                        isDownloading = false
-                        downloadedFile = result.file
-                        shaVerified = result.sha256Verified
-                        triggerInstall(result.file)
+                        // 只有仍是当前绑定任务且会话 token 仍有效时才落状态并拉起安装，
+                        // 已被取消/被新任务取代的旧任务即使晚到成功结果也必须丢弃。
+                        if (downloadJob === jobRef && downloadSession.onSuccess(token, result)) {
+                            triggerInstall(result.file)
+                        }
                     }
                     is ApkDownloadResult.Error -> {
-                        isDownloading = false
-                        errorMsg = result.message
+                        if (downloadJob === jobRef) downloadSession.onError(token, result.message)
                     }
                 }
             } catch (_: CancellationException) {
-                isDownloading = false
-                progress = null
+                // 旧任务晚到的 CancellationException 不得清掉新任务的下载状态；token 已被取代时直接忽略。
+                if (downloadJob === jobRef) downloadSession.onCancelled(token)
+            } finally {
+                // 只解绑自己；旧任务结束时若 downloadJob 已指向新任务，绝不能置空。
+                if (downloadJob === jobRef) downloadJob = null
             }
         }
+        jobRef = job
+        downloadJob = job
+        job.start()
     }
 
     AlertDialog(
@@ -293,9 +307,11 @@ fun AppUpdateDialog(
                 isDownloading -> {
                     TextButton(
                         onClick = {
-                            downloadJob?.cancel()
-                            isDownloading = false
-                            progress = null
+                            val jobToCancel = downloadJob
+                            // 先解绑并作废当前尝试 token，再取消旧 Job；旧任务晚到的回调无法再写状态。
+                            downloadJob = null
+                            downloadSession.cancelActive()
+                            jobToCancel?.cancel()
                         }
                     ) { Text("取消下载") }
                 }
