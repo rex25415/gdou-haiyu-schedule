@@ -2501,6 +2501,7 @@ class GdouNativeSyncEngineTest {
             val grades = (out.gradesResult as NativeCallResult.Success).data
             assertEquals(1, grades.grades.size)
             assertEquals("level exams must still be completed via secondary default/legacy probe", 1, grades.levelExams.size)
+            assertTrue("legacy fallback that yields non-empty level exams is a complete result", grades.levelExamsAuthoritative)
             assertTrue("exams should succeed via discovered fallback: ${out.examsResult}", out.examsResult is NativeCallResult.Success)
             assertEquals(1, (out.examsResult as NativeCallResult.Success).data.size)
             assertEquals("grade/exam/level-exam fallbacks must share exactly one initMenu GET", 1, menuHits.get())
@@ -3747,6 +3748,241 @@ class GdouNativeSyncEngineTest {
             assertTrue(store.termOptions == null)
             assertTrue(store.semesterInfo == null)
             assertTrue(store.emptyRoomCtx == null)
+        }
+    }
+
+    // ------------------------------------------------------------ O1 等级考权威空结果
+
+    private val authorityGradeBody =
+        """{"items":[{"xnmmc":"2025-2026","xqmmc":"1","kcmc":"高等数学A","cj":"92","jd":"4.2","xf":"5.0","ksxz":"正常考试"}],"totalPage":1,"totalResult":1}"""
+
+    private fun authorityLevelExamBody(mode: String): MockHttpResp {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        return when (mode) {
+            "http500" -> MockHttpResp(500, body = "level exam endpoint down")
+            "emptyObject" -> MockHttpResp(200, headers = jsonHeaders, body = "{}")
+            "bareArray" -> MockHttpResp(200, headers = jsonHeaders, body = "[]")
+            "explicitZero" -> MockHttpResp(200, headers = jsonHeaders, body = """{"items":[],"totalPage":1,"totalResult":0}""")
+            "nonEmpty" -> MockHttpResp(
+                200,
+                headers = jsonHeaders,
+                body = """{"items":[{"djksmc":"大学英语四级","cj":"542","ksrq":"2026-06"}],"totalPage":1,"totalResult":1}"""
+            )
+            else -> MockHttpResp(404)
+        }
+    }
+
+    private fun newAuthorityEngine(server: LocalMiniHttpServer) = GdouNativeSyncEngine(
+        cookieStore = InMemoryGdouCookieStore(),
+        customBaseUrlOverride = server.baseUrl,
+        allowLoopbackForTest = true
+    )
+
+    @Test
+    fun bothDefaultLevelExamEndpointsExplicitZeroIsAuthoritativeEmpty() = runBlocking {
+        val levelHits = AtomicInteger(0)
+        val menuHits = AtomicInteger(0)
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/cjcx/cjcx_cxDcListByXs.html" && req.query.contains("doType=query") && req.query.contains("gnmkdm=N305005") ->
+                    MockHttpResp(200, headers = jsonHeaders, body = authorityGradeBody)
+                req.path == "/cjcx/djkscx_cxXsDjksxxIndex.html" && req.query.contains("doType=query") -> {
+                    levelHits.incrementAndGet()
+                    MockHttpResp(200, headers = jsonHeaders, body = """{"items":[],"totalPage":1,"totalResult":0}""")
+                }
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = "<div id='cdNav'></div>")
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = newAuthorityEngine(server)
+            val res = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("grades should succeed: $res", res is NativeCallResult.Success)
+            val data = (res as NativeCallResult.Success).data
+            assertEquals(1, data.grades.size)
+            assertTrue("both defaults with explicit zero total → authoritative empty level exams", data.levelExams.isEmpty())
+            assertTrue("levelExamsAuthoritative must be true for explicit zero result", data.levelExamsAuthoritative)
+            assertEquals("each default level-exam endpoint probed exactly once", 2, levelHits.get())
+            assertEquals("authoritative zero must not run legacy menu discovery", 0, menuHits.get())
+
+            // 单成绩模式：权威空结果不得追加「未获取」注意项，等级考条数不出现
+            val gradesMode = engine.syncModules(SyncChannel.ON_CAMPUS, "grades", "2026", "3", "2026-2027 第一学期")
+            assertTrue("grades mode should succeed: ${gradesMode.gradesResult}", gradesMode.gradesResult is NativeCallResult.Success)
+            val gData = (gradesMode.gradesResult as NativeCallResult.Success).data
+            assertTrue(gData.levelExamsAuthoritative)
+            assertTrue(gData.levelExams.isEmpty())
+            assertTrue("summary should report grades: ${gradesMode.summaryText}", gradesMode.summaryText.contains("成绩 1 门"))
+            assertFalse("authoritative empty must not add 未获取 hint: ${gradesMode.summaryText}", gradesMode.summaryText.contains("未获取"))
+            assertEquals("second sync also probes each default once", 4, levelHits.get())
+        }
+    }
+
+    @Test
+    fun nonEmptyLevelExamsAreAuthoritativeAndRetainedWithoutHint() = runBlocking {
+        val levelHits = AtomicInteger(0)
+        val menuHits = AtomicInteger(0)
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        LocalMiniHttpServer { req ->
+            when {
+                req.path == "/cjcx/cjcx_cxDcListByXs.html" && req.query.contains("doType=query") && req.query.contains("gnmkdm=N305005") ->
+                    MockHttpResp(200, headers = jsonHeaders, body = authorityGradeBody)
+                req.path == "/cjcx/djkscx_cxXsDjksxxIndex.html" && req.query.contains("doType=query") -> {
+                    levelHits.incrementAndGet()
+                    authorityLevelExamBody("nonEmpty")
+                }
+                req.path == "/xtgl/index_initMenu.html" -> {
+                    menuHits.incrementAndGet()
+                    MockHttpResp(200, body = "<div id='cdNav'></div>")
+                }
+                else -> MockHttpResp(404)
+            }
+        }.use { server ->
+            val engine = newAuthorityEngine(server)
+            val res = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+            assertTrue("grades should succeed: $res", res is NativeCallResult.Success)
+            val data = (res as NativeCallResult.Success).data
+            assertEquals(1, data.grades.size)
+            assertEquals(1, data.levelExams.size)
+            assertEquals("大学英语四级", data.levelExams[0].examName)
+            assertTrue("non-empty level exams are a complete result → authoritative", data.levelExamsAuthoritative)
+            assertEquals("non-empty primary default should short-circuit the second default", 1, levelHits.get())
+            assertEquals("non-empty result must not run legacy menu discovery", 0, menuHits.get())
+
+            val gradesMode = engine.syncModules(SyncChannel.ON_CAMPUS, "grades", "2026", "3", "2026-2027 第一学期")
+            assertTrue("summary should report level exam count: ${gradesMode.summaryText}", gradesMode.summaryText.contains("等级考 1 项"))
+            assertFalse("non-empty level exams must not add 未获取 hint: ${gradesMode.summaryText}", gradesMode.summaryText.contains("未获取"))
+        }
+    }
+
+    @Test
+    fun failedOrEmptyShellLevelExamDefaultsFallBackToLegacyAndStayNonAuthoritative() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val menuHtml =
+            """<html><title>教学管理信息服务平台</title><body><div id="cdNav"></div><a onclick="clickMenu('N359999','/cjcx/djkscx_cxAltDjks.html','等级考备选')">等级考备选</a></body></html>"""
+        listOf("http500", "emptyObject", "bareArray").forEach { mode ->
+            val menuHits = AtomicInteger(0)
+            val defaultLevelHits = AtomicInteger(0)
+            val legacyProbeHits = AtomicInteger(0)
+            LocalMiniHttpServer { req ->
+                when {
+                    req.path == "/cjcx/cjcx_cxDcListByXs.html" && req.query.contains("doType=query") && req.query.contains("gnmkdm=N305005") ->
+                        MockHttpResp(200, headers = jsonHeaders, body = authorityGradeBody)
+                    req.path == "/cjcx/djkscx_cxXsDjksxxIndex.html" && req.query.contains("doType=query") -> {
+                        defaultLevelHits.incrementAndGet()
+                        authorityLevelExamBody(mode)
+                    }
+                    req.path == "/cjcx/djkscx_cxAltDjks.html" && req.query.contains("doType=query") -> {
+                        legacyProbeHits.incrementAndGet()
+                        MockHttpResp(404, body = "not found")
+                    }
+                    req.path == "/xtgl/index_initMenu.html" -> {
+                        menuHits.incrementAndGet()
+                        MockHttpResp(200, body = menuHtml)
+                    }
+                    else -> MockHttpResp(404)
+                }
+            }.use { server ->
+                val engine = newAuthorityEngine(server)
+                val res = engine.syncGradesAndLevelExams(SyncChannel.ON_CAMPUS)
+                assertTrue("[$mode] grades should still succeed: $res", res is NativeCallResult.Success)
+                val data = (res as NativeCallResult.Success).data
+                assertEquals("[$mode] grades mapped", 1, data.grades.size)
+                assertTrue("[$mode] level exams should be empty", data.levelExams.isEmpty())
+                assertFalse("[$mode] failed/empty-shell result must not be authoritative", data.levelExamsAuthoritative)
+                assertEquals(
+                    "[$mode] both default endpoints must each be queried once (legacy reuses prefetched outcomes)",
+                    2,
+                    defaultLevelHits.get()
+                )
+                assertEquals("[$mode] legacy fallback must run menu discovery", 1, menuHits.get())
+                assertEquals("[$mode] legacy must probe the discovered alternative endpoint", 1, legacyProbeHits.get())
+
+                val gradesMode = engine.syncModules(SyncChannel.ON_CAMPUS, "grades", "2026", "3", "2026-2027 第一学期")
+                assertTrue("[$mode] grades mode should succeed: ${gradesMode.gradesResult}", gradesMode.gradesResult is NativeCallResult.Success)
+                val gData = (gradesMode.gradesResult as NativeCallResult.Success).data
+                assertFalse("[$mode] grades mode flag must stay false", gData.levelExamsAuthoritative)
+                assertTrue("[$mode] grades mode summary must report grades: ${gradesMode.summaryText}", gradesMode.summaryText.contains("成绩 1 门"))
+                assertTrue(
+                    "[$mode] grades mode summary must warn unconfirmed level exams: ${gradesMode.summaryText}",
+                    gradesMode.summaryText.contains("等级考未获取（旧记录保留）")
+                )
+                val bullets = gradesMode.summaryText.removePrefix("同步完成：").split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+                assertTrue(
+                    "[$mode] hint must be its own attention bullet (contains 未获取): $bullets",
+                    bullets.any { it.contains("未获取") && it.contains("等级考") && !it.contains("✓") }
+                )
+            }
+        }
+    }
+
+    @Test
+    fun allSyncSummaryWarnsOnlyWhenLevelExamsUnconfirmedAndEmpty() = runBlocking {
+        val jsonHeaders = listOf("Content-Type" to "application/json")
+        val menuHtml = "<html><title>教学管理信息服务平台</title><body><div id='cdNav'></div></body></html>"
+        data class Case(val mode: String, val expectAuthoritative: Boolean, val expectEmpty: Boolean, val expectHint: Boolean)
+        listOf(
+            Case("http500", expectAuthoritative = false, expectEmpty = true, expectHint = true),
+            Case("emptyObject", expectAuthoritative = false, expectEmpty = true, expectHint = true),
+            Case("bareArray", expectAuthoritative = false, expectEmpty = true, expectHint = true),
+            Case("explicitZero", expectAuthoritative = true, expectEmpty = true, expectHint = false),
+            Case("nonEmpty", expectAuthoritative = true, expectEmpty = false, expectHint = false)
+        ).forEach { case ->
+            LocalMiniHttpServer { req ->
+                when {
+                    req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"kbList":[{"kcmc":"工程数学","xm":"边莉","cdmc":"钟海楼0203","xqj":"1","jcs":"1-2","zcd":"1-16周","xqmc":"湖光校区"}],"sjkList":[]}"""
+                    )
+                    req.path == "/kbcx/xskbcxZccx_cxZcByXnxq.html" ->
+                        MockHttpResp(200, headers = jsonHeaders, body = """[{"zs":"1","qsrq":"2026-08-31"}]""")
+                    req.path == "/cjcx/cjcx_cxDcListByXs.html" && req.query.contains("doType=query") && req.query.contains("gnmkdm=N305005") ->
+                        MockHttpResp(200, headers = jsonHeaders, body = authorityGradeBody)
+                    req.path == "/cjcx/djkscx_cxXsDjksxxIndex.html" && req.query.contains("doType=query") ->
+                        authorityLevelExamBody(case.mode)
+                    req.path == "/kwgl/kscx_cxXsksxxIndex.html" && req.query.contains("doType=query") -> MockHttpResp(
+                        200,
+                        headers = jsonHeaders,
+                        body = """{"items":[{"kcmc":"大学物理","kssj":"2026-12-29(19:10-21:10)","cdmc":"实验楼306","zwh":"12","cdxqmc":"湖光校区"}],"totalPage":1,"totalResult":1}"""
+                    )
+                    req.path == "/xtgl/index_initMenu.html" -> MockHttpResp(200, body = menuHtml)
+                    req.path.endsWith("_cxDgXscj.html") || (req.path == "/kwgl/kscx_cxXsksxxIndex.html" && !req.query.contains("doType=query")) ->
+                        MockHttpResp(200, body = "<div id='cdNav'></div>")
+                    else -> MockHttpResp(404)
+                }
+            }.use { server ->
+                val engine = newAuthorityEngine(server)
+                val out = engine.syncModules(SyncChannel.ON_CAMPUS, "all", "2026", "3", "2026-2027 第一学期")
+                assertTrue("[${case.mode}] courses success: ${out.coursesResult}", out.coursesResult is NativeCallResult.Success)
+                assertTrue("[${case.mode}] grades success: ${out.gradesResult}", out.gradesResult is NativeCallResult.Success)
+                assertTrue("[${case.mode}] exams success: ${out.examsResult}", out.examsResult is NativeCallResult.Success)
+                val g = (out.gradesResult as NativeCallResult.Success).data
+                assertEquals("[${case.mode}] authoritative flag", case.expectAuthoritative, g.levelExamsAuthoritative)
+                assertEquals("[${case.mode}] level exams emptiness", case.expectEmpty, g.levelExams.isEmpty())
+                assertTrue(
+                    "[${case.mode}] full sync summary should keep all modules: ${out.summaryText}",
+                    out.summaryText.contains("课表 1 条") && out.summaryText.contains("成绩 1 门") && out.summaryText.contains("考试 1 场")
+                )
+                if (case.expectHint) {
+                    assertTrue(
+                        "[${case.mode}] full sync summary must append unconfirmed hint: ${out.summaryText}",
+                        out.summaryText.contains("等级考未获取（旧记录保留）")
+                    )
+                    val bullets = out.summaryText.removePrefix("同步完成：").split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+                    assertTrue(
+                        "[${case.mode}] hint must be its own attention bullet: $bullets",
+                        bullets.any { it.contains("未获取") && it.contains("等级考") && !it.contains("✓") }
+                    )
+                } else {
+                    assertFalse(
+                        "[${case.mode}] authoritative/non-empty level exams must not add 未获取 hint: ${out.summaryText}",
+                        out.summaryText.contains("未获取")
+                    )
+                }
+            }
         }
     }
 }

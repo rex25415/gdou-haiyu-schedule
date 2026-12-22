@@ -25,6 +25,9 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+/** 成绩成功但等级考未确认完成且结果为空时，追加到同步摘要里的注意项短提示（弹窗按「未获取」识别并标为注意项）。 */
+internal const val LEVEL_EXAMS_NOT_FETCHED_HINT = "等级考未获取（旧记录保留）"
+
 
 /**
  * 广东海洋大学纯 Kotlin 原生 HTTPS 同步引擎：
@@ -1047,6 +1050,10 @@ class GdouNativeSyncEngine(
                     okModules++
                     val lvCount = gRes.data.levelExams.size
                     summary.add("成绩 ${gRes.data.grades.size} 门" + if (lvCount > 0) " · 等级考 $lvCount 项" else "")
+                    // O1：成绩成功但等级考未确认完成且结果为空 → 明确提示旧等级考保留，避免静默吞掉失败。
+                    if (lvCount == 0 && !gRes.data.levelExamsAuthoritative) {
+                        summary.add(LEVEL_EXAMS_NOT_FETCHED_HINT)
+                    }
                 }
                 is NativeCallResult.AuthExpired -> {
                     if (authExpired == null) authExpired = gRes
@@ -1134,7 +1141,14 @@ class GdouNativeSyncEngine(
                         val lvCount = gRes.data.levelExams.size
                         FullSyncNativeOutcome(
                             gradesResult = gRes,
-                            summaryText = "同步完成：成绩 ${gRes.data.grades.size} 门" + if (lvCount > 0) " · 等级考 $lvCount 项" else ""
+                            summaryText = "同步完成：成绩 ${gRes.data.grades.size} 门" +
+                                if (lvCount > 0) {
+                                    " · 等级考 $lvCount 项"
+                                } else if (!gRes.data.levelExamsAuthoritative) {
+                                    " · $LEVEL_EXAMS_NOT_FETCHED_HINT"
+                                } else {
+                                    ""
+                                }
                         )
                     }
                     is NativeCallResult.AuthExpired -> FullSyncNativeOutcome(gradesResult = gRes, errorText = gRes.message, authExpired = gRes)
@@ -1676,7 +1690,10 @@ class GdouNativeSyncEngine(
                     if (fastRes.ok) {
                         val mapped = mapGradeItems(fastRes.items)
                         if (mapped.isNotEmpty()) {
-                            return@coroutineScope NativeCallResult.Success(SyncedGradesNativeResult(mapped, lvDef.await()))
+                            val lv = lvDef.await()
+                            return@coroutineScope NativeCallResult.Success(
+                                SyncedGradesNativeResult(mapped, lv.items, lv.authoritative)
+                            )
                         }
                     } else if (fastRes.authExpired || fastRes.isMfa || fastRes.isWebVpnDenied) {
                         lvDef.cancel()
@@ -1714,8 +1731,9 @@ class GdouNativeSyncEngine(
                             cacheRepo.workingGradeEpCache[channel] = directGradeEp
                             warmEndpointStore?.saveGradeEndpoint(channel, directGradeEp)
                         }
+                        val lv = lvDef.await()
                         return@coroutineScope NativeCallResult.Success(
-                            SyncedGradesNativeResult(directMapped, lvDef.await())
+                            SyncedGradesNativeResult(directMapped, lv.items, lv.authoritative)
                         )
                     }
                 } else if (directGradeOutcome.authExpired || directGradeOutcome.isMfa || directGradeOutcome.isWebVpnDenied) {
@@ -1788,7 +1806,10 @@ class GdouNativeSyncEngine(
                             cacheRepo.workingGradeEpCache[channel] = ep
                             warmEndpointStore?.saveGradeEndpoint(channel, ep)
                         }
-                        return@coroutineScope NativeCallResult.Success(SyncedGradesNativeResult(mapped, lvDef.await()))
+                        val lv = lvDef.await()
+                        return@coroutineScope NativeCallResult.Success(
+                            SyncedGradesNativeResult(mapped, lv.items, lv.authoritative)
+                        )
                     }
                 }
 
@@ -1855,7 +1876,10 @@ class GdouNativeSyncEngine(
                         )
                     }
                     if (collected.isNotEmpty()) {
-                        return@coroutineScope NativeCallResult.Success(SyncedGradesNativeResult(collected, lvDef.await()))
+                        val lv = lvDef.await()
+                        return@coroutineScope NativeCallResult.Success(
+                            SyncedGradesNativeResult(collected, lv.items, lv.authoritative)
+                        )
                     }
                 }
 
@@ -2518,11 +2542,12 @@ class GdouNativeSyncEngine(
 
     /**
      * 等级考：默认端点直连先行。
-     * - 任一默认端点返回非空等级考 → 直接返回，不再发 initMenu（因此 warm 成绩端点命中时不会并发菜单 GET）；
-     * - 两个默认端点都成功但为空 → 判定无等级考，同样不再为“可能同路径”的菜单端点白跑 initMenu；
-     * - 任一默认端点非成功（HTTP/网络/评教/认证）→ 回退旧“菜单发现 + 候选探测”逻辑，保持完整性与语义。
+     * - 任一默认端点返回非空等级考 → 直接返回，不再发 initMenu（因此 warm 成绩端点命中时不会并发菜单 GET），authoritative=true；
+     * - 两个默认端点都成功且都带显式 totalResult 但为空 → 确认无等级考（authoritative=true），同样不再为“可能同路径”的菜单端点白跑 initMenu；
+     * - 任一默认端点非成功（HTTP/网络/评教/认证），或 200 的 {} / [] 空壳（hasTotalResult=false）→ 回退旧“菜单发现 + 候选探测”逻辑；
+     *   legacy 拿到非空 → authoritative=true（非空结果本就会覆盖）；legacy 最终仍为空 → authoritative=false，上层不得清空旧等级考。
      */
-    private suspend fun syncLevelExamsGentle(channel: SyncChannel): List<LevelExamItem> {
+    private suspend fun syncLevelExamsGentle(channel: SyncChannel): LevelExamsFetchResult {
         val prefetched = HashMap<String, PaginatedOutcome>()
         for (ep in GdouSyncEndpoints.defaultLevelExamEndpoints) {
             currentCoroutineContext().ensureActive()
@@ -2530,15 +2555,20 @@ class GdouNativeSyncEngine(
             prefetched[ep] = res
             if (res.ok) {
                 val mapped = mapLevelExamItems(res.items)
-                if (mapped.isNotEmpty()) return mapped
+                if (mapped.isNotEmpty()) return LevelExamsFetchResult(mapped, authoritative = true)
                 // 只有服务端明确给出 totalResult（如 {"items":[],"totalResult":0}）才算“确认无等级考”；
                 // 200 的 {} / [] 这类无法确认的空壳响应仍回退旧探测，避免把异常空壳当权威空结果。
-                if (!res.hasTotalResult) return syncLevelExamsLegacy(channel, prefetched)
+                if (!res.hasTotalResult) {
+                    val legacy = syncLevelExamsLegacy(channel, prefetched)
+                    return LevelExamsFetchResult(legacy, authoritative = legacy.isNotEmpty())
+                }
                 continue
             }
-            return syncLevelExamsLegacy(channel, prefetched)
+            val legacy = syncLevelExamsLegacy(channel, prefetched)
+            return LevelExamsFetchResult(legacy, authoritative = legacy.isNotEmpty())
         }
-        return emptyList()
+        // 两个默认端点均成功、items 为空且都带显式 totalResult → 确认教务侧确实没有等级考（可清空旧值）。
+        return LevelExamsFetchResult(emptyList(), authoritative = true)
     }
 
     private suspend fun syncLevelExamsLegacy(
