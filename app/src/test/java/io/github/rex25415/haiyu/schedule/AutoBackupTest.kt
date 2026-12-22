@@ -11,6 +11,7 @@ import io.github.rex25415.haiyu.schedule.data.SafetySnapshotEnvelope
 import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
 import io.github.rex25415.haiyu.schedule.data.buildAutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.createFreshSnapshot
+import io.github.rex25415.haiyu.schedule.data.selectAutoBackupIdsToKeep
 import io.github.rex25415.haiyu.schedule.data.shouldCreateDailyAutoBackup
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
@@ -543,6 +544,90 @@ class AutoBackupTest {
             assertEquals(1, store.listInfo().size)
             assertTrue(store.listInfo().single().summary.isSettingsOnly)
             assertTrue(store.listInfo().single().summary.isRecoverable)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // ==================== D3：12 份裁剪保护受保护快照 ====================
+
+    @Test
+    fun selectAutoBackupIdsToKeepProtectsRequestedIdsFillsWithNewestAndDeduplicates() {
+        val ids = listOf("a", "b", "c", "d", "e")
+        // 默认（无 protectedIds）保持原滚动裁剪：只留最新 maxCount 个。
+        assertEquals(listOf("a", "b", "c"), selectAutoBackupIdsToKeep(ids, maxCount = 3))
+        // 受保护项即使最旧也保留，其余名额用最新快照填满。
+        assertEquals(listOf("a", "b", "e"), selectAutoBackupIdsToKeep(ids, maxCount = 3, protectedIds = setOf("e")))
+        // 重复 id 只保留一次；不存在的受保护 id 被忽略。
+        assertEquals(
+            listOf("a", "b", "e"),
+            selectAutoBackupIdsToKeep(listOf("a", "b", "c", "a", "d", "e", "e"), maxCount = 3, protectedIds = setOf("e", "missing"))
+        )
+        // 受保护项多于上限时只保最新 maxCount 个受保护项，同样不重复。
+        assertEquals(
+            listOf("c", "d"),
+            selectAutoBackupIdsToKeep(ids, maxCount = 2, protectedIds = setOf("c", "d", "e"))
+        )
+        assertEquals(
+            listOf("a", "b", "e"),
+            selectAutoBackupIdsToKeep(ids, maxCount = 3, protectedIds = setOf("a", "b", "e"))
+        )
+        assertTrue(selectAutoBackupIdsToKeep(ids, maxCount = 0, protectedIds = setOf("e")).isEmpty())
+    }
+
+    @Test
+    fun protectedIdSurvivesPruningWhenTwelveBackupsAreFull() {
+        val dir = tempDir()
+        try {
+            val backupDir = File(dir, "auto_backups")
+            val store = AutoBackupStore(backupDir, json)
+            val ids = (1..AUTO_BACKUP_MAX_COUNT).map { i ->
+                store.save(snapshotWithCourse("合成课$i"), "第${i}次", nowMs = i * 1000L)!!.id
+            }
+            val oldest = ids.first()
+            val secondOldest = ids[1]
+
+            val result = store.saveWithList(
+                snapshotWithCourse("新快照"),
+                "新保存",
+                nowMs = 13_000L,
+                protectedIds = setOf(oldest)
+            )!!
+            assertEquals(AUTO_BACKUP_MAX_COUNT, result.all.size)
+            assertEquals("保存在裁剪后不得出现重复 id", AUTO_BACKUP_MAX_COUNT, result.all.map { it.id }.toSet().size)
+            assertTrue("受保护的最旧快照必须保留", result.all.any { it.id == oldest })
+            assertEquals(oldest, result.all.last().id)
+            assertTrue("新快照必须保留", result.all.any { it.savedAtMs == 13_000L })
+            assertFalse("被淘汰的是原第二旧快照", result.all.any { it.id == secondOldest })
+            assertEquals(result.all.map { it.id }.toSet(), store.listInfo().map { it.id }.toSet())
+            assertEquals(AUTO_BACKUP_MAX_COUNT, backupDir.listFiles()!!.count { it.name.endsWith(".json") })
+            assertNotNull(store.loadEnvelope(oldest))
+            assertNull(store.loadEnvelope(secondOldest))
+
+            // 不传 protectedIds 时保持原行为：淘汰最旧（此时为 1000 那份 oldest）。
+            val normal = store.saveWithList(snapshotWithCourse("再新"), "普通保存", nowMs = 14_000L)!!
+            assertEquals(AUTO_BACKUP_MAX_COUNT, normal.all.size)
+            assertFalse("未受保护时仍淘汰最旧", normal.all.any { it.id == oldest })
+            assertTrue(normal.all.any { it.savedAtMs == 14_000L })
+            assertEquals(AUTO_BACKUP_MAX_COUNT, normal.all.map { it.id }.toSet().size)
+
+            // saveOnScan：复用扫描结果，多个受保护项都保留，并填满 12 份、无重复。
+            val scansBefore = store.directoryScanCount
+            val scan = store.scan()
+            assertEquals(scansBefore + 1, store.directoryScanCount)
+            val protectedIds = setOf(normal.all.last().id, normal.all[normal.all.size - 3].id)
+            val viaScan = store.saveOnScan(
+                scan = scan,
+                snapshot = snapshotWithCourse("扫描后保存"),
+                reason = "scan 保存",
+                nowMs = 15_000L,
+                protectedIds = protectedIds
+            )!!
+            assertEquals(AUTO_BACKUP_MAX_COUNT, viaScan.all.size)
+            assertEquals(12, viaScan.all.map { it.id }.toSet().size)
+            assertTrue(viaScan.all.map { it.id }.containsAll(protectedIds))
+            assertTrue(viaScan.all.any { it.savedAtMs == 15_000L })
+            assertEquals("saveOnScan 不得再扫描目录", scansBefore + 1, store.directoryScanCount)
         } finally {
             dir.deleteRecursively()
         }

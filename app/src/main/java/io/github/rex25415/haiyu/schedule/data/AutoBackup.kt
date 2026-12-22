@@ -82,6 +82,32 @@ internal data class AutoBackupDeleteResult(
 private val ENVELOPE_ORDER = compareByDescending<Pair<File, AutoBackupEnvelope>> { it.second.savedAtMs }
     .thenByDescending { it.second.id }
 
+/**
+ * 纯函数（D3）：从按「新 → 旧」排好序的候选快照 id 中选出要保留的 id。
+ * - 受保护项（[protectedIds] 命中，按新→旧）优先保留，约占配额；其余用最新快照按新→旧填满至多 [maxCount] 个；
+ * - 同一 id 只出现一次（去重）；受保护项多于上限时只保最新 [maxCount] 个受保护项；
+ * - 返回值保持输入的新→旧顺序，便于直接决定删除哪些文件。
+ */
+internal fun selectAutoBackupIdsToKeep(
+    orderedIdsNewestFirst: List<String>,
+    maxCount: Int = AUTO_BACKUP_MAX_COUNT,
+    protectedIds: Set<String> = emptySet()
+): List<String> {
+    if (maxCount <= 0) return emptyList()
+    val distinct = orderedIdsNewestFirst.distinct()
+    val protected = distinct.filter { it in protectedIds }.take(maxCount)
+    val remaining = maxCount - protected.size
+    val kept = LinkedHashSet<String>(maxCount)
+    kept.addAll(protected)
+    if (remaining > 0) {
+        for (id in distinct) {
+            if (kept.size >= maxCount) break
+            kept.add(id)
+        }
+    }
+    return distinct.filter { it in kept }
+}
+
 /** 对 snapshot 的规范化 JSON 做 SHA-256，用于「与最新快照内容相同则去重」。 */
 internal fun autoBackupContentHash(snapshot: AppDataSnapshot, json: Json): String {
     val raw = json.encodeToString(AppDataSnapshot.serializer(), snapshot)
@@ -94,7 +120,8 @@ internal fun autoBackupContentHash(snapshot: AppDataSnapshot, json: Json): Strin
  * - 目录 `filesDir/auto_backups/`，每份一个 `auto-<时间戳>-<随机>.json`；
  * - 先写 `.json.tmp` 再 rename，损坏的单份文件读取时跳过，不影响其它；
  * - `save` 校验 `nowMs > 0` 且 snapshot 可恢复；默认与最新一份内容相同则去重（不重复写大字段）；
- * - 最多保留 [AUTO_BACKUP_MAX_COUNT] 份，统一淘汰 savedAtMs 最旧；每日/操作前/手动备份一视同仁。
+ * - 最多保留 [AUTO_BACKUP_MAX_COUNT] 份，默认淘汰 savedAtMs 最旧；每日/操作前/手动备份一视同仁。
+ *   保存时可传入 `protectedIds`（如「正在恢复的目标快照」）优先保留，再用最新快照填满配额（D3）。
  * 纯文件操作，无 Android 依赖，可直接在 JUnit 用临时目录测试。
  */
 internal class AutoBackupStore(
@@ -176,7 +203,8 @@ internal class AutoBackupStore(
         snapshot: AppDataSnapshot,
         reason: String,
         nowMs: Long = System.currentTimeMillis(),
-        dedupeSameContent: Boolean = true
+        dedupeSameContent: Boolean = true,
+        protectedIds: Set<String> = emptySet()
     ): AutoBackupSaveResult? {
         // 空/非法输入在扫描目录之前就拒绝（与旧版 save 的检查顺序一致，避免空快照也触发全目录解码）。
         if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
@@ -185,7 +213,8 @@ internal class AutoBackupStore(
             snapshot = snapshot,
             reason = reason,
             nowMs = nowMs,
-            dedupeSameContent = dedupeSameContent
+            dedupeSameContent = dedupeSameContent,
+            protectedIds = protectedIds
         )
     }
 
@@ -194,6 +223,8 @@ internal class AutoBackupStore(
      * 不会再次枚举/解码目录。调用方须保证 [scan] 与本次写入在同一把锁内（本类不自行加锁）。
      *
      * @param contentHash 调用方已算好的 snapshot 内容哈希（如每日备份路径），为空时现算。
+     * @param protectedIds 裁剪时优先保留的快照 id（默认空 = 原有「只留最新 N 份」行为）；
+     *        受保护项 + 最新快照一起填满 [AUTO_BACKUP_MAX_COUNT] 份，其余才删除，且不会产生重复 id。
      */
     fun saveOnScan(
         scan: AutoBackupScan,
@@ -201,7 +232,8 @@ internal class AutoBackupStore(
         reason: String,
         nowMs: Long = System.currentTimeMillis(),
         dedupeSameContent: Boolean = true,
-        contentHash: String? = null
+        contentHash: String? = null,
+        protectedIds: Set<String> = emptySet()
     ): AutoBackupSaveResult? {
         if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
         var tmp: File? = null
@@ -239,9 +271,20 @@ internal class AutoBackupStore(
             tmp = null
             // 复用本次扫描结果完成裁剪与列表生成：无需 prune()/listInfo() 再各做一轮全量解码。
             val combined = (scan.entries + (target to envelope)).sortedWith(ENVELOPE_ORDER)
-            val kept = combined.take(AUTO_BACKUP_MAX_COUNT)
+            // 同一 id 若有多个文件只认最新的那份；再按「受保护项优先 + 最新填满」选出保留集合。
+            val distinctCombined = combined.distinctBy { it.second.id }
+            val keptIds = selectAutoBackupIdsToKeep(
+                orderedIdsNewestFirst = distinctCombined.map { it.second.id },
+                maxCount = AUTO_BACKUP_MAX_COUNT,
+                protectedIds = protectedIds
+            ).toSet()
+            val kept = distinctCombined.filter { it.second.id in keptIds }
             val keptInfos = kept.map { it.second.toInfo() }
-            combined.drop(AUTO_BACKUP_MAX_COUNT).forEach { (file, _) -> file.delete() }
+            val keptFiles = kept.map { it.first.absolutePath }.toSet()
+            // 未入选的（含同 id 的旧重复文件）一律删除。
+            combined.forEach { (file, _) ->
+                if (file.absolutePath !in keptFiles) file.delete()
+            }
             AutoBackupSaveResult(
                 saved = envelope.toInfo(),
                 all = keptInfos
