@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.SyncChangeKinds
 import io.github.rex25415.haiyu.schedule.data.SyncEventKinds
+import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.appendSyncHistoryEvent
 import io.github.rex25415.haiyu.schedule.data.buildCourseSyncHistoryEvent
 import io.github.rex25415.haiyu.schedule.data.buildExamSyncHistoryEvent
@@ -14,6 +15,8 @@ import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.SyncHistoryChange
 import io.github.rex25415.haiyu.schedule.model.SyncHistoryEvent
 import kotlinx.serialization.encodeToString
@@ -251,6 +254,86 @@ class SyncChangeHistoryTest {
             settings = settings()
         )
         assertNull(buildCourseSyncHistoryEvent(manualOnly, listOf(course(name = "教务课")), settings(), epochMs = 2000L))
+    }
+
+    @Test
+    fun demoFlagWithRenamedTermLabelStillCountsAsFirstSyncWhileRealFlagKeepsOldBehavior() {
+        // S1：示例中把学期名改成真实名称后，仅靠 label 会漏判；demoDataActive 必须兜住首次同步判定。
+        val renamedLabel = settings(label = "2026-2027 第一学期", year = "2026-2027", start = "2026-08-31")
+        val renamedDemo = AppDataSnapshot(
+            courses = listOf(course(name = "示例课")),
+            settings = renamedLabel.copy(demoDataActive = true)
+        )
+        assertNull(
+            buildCourseSyncHistoryEvent(
+                renamedDemo,
+                listOf(course(name = "真实课")),
+                renamedLabel,
+                epochMs = 2000L
+            )
+        )
+        // 非示例态（demoDataActive=false）且 label 正常：保持原行为，旧教务基线被整体替换仍记录真实变化。
+        val real = renamedDemo.copy(settings = renamedLabel.copy(demoDataActive = false))
+        val event = buildCourseSyncHistoryEvent(
+            real,
+            listOf(course(name = "真实课")),
+            renamedLabel,
+            epochMs = 2000L
+        )
+        assertNotNull(event)
+        assertEquals(SyncEventKinds.COURSE, event!!.kind)
+        assertTrue(event.changes.any { it.kind == SyncChangeKinds.COURSE_REMOVED && it.title == "示例课" })
+        assertTrue(event.changes.any { it.kind == SyncChangeKinds.COURSE_ADDED && it.title == "真实课" })
+    }
+
+    @Test
+    fun importedShareBaselineIsTreatedAsFirstSyncEvenAcrossTermSwitch() {
+        val oldTerm = settings(label = "2024-2025 第二学期", year = "2024-2025", sem = "2", start = "2025-02-24")
+        val prior = AppDataSnapshot(
+            courses = listOf(course(name = "我上学期的课", location = "旧教室")),
+            settings = oldTerm
+        )
+        val bundle = ScheduleShareBundle(
+            campus = GdouCampus.HUGUANG,
+            semesterStartDate = "2025-09-01",
+            totalWeeks = 20,
+            academicYearLabel = "2025-2026 第一学期",
+            courses = listOf(
+                CourseItem(
+                    id = "", name = "同学课", teacher = "李老师", location = "同学教室",
+                    dayOfWeek = 2, startSection = 3, endSection = 4, weeks = (1..16).toList()
+                )
+            )
+        )
+        val imported = applyScheduleShareBundle(prior, bundle)
+        assertTrue(imported.settings.importedShareBaseline)
+        assertFalse(imported.settings.demoDataActive)
+        assertTrue(imported.syncEvents.isEmpty())
+        // 接收方仍保留自己旧学期的教务代码：直接同步新学期会被判为切学期。
+        val newTerm = settings(label = "2025-2026 第一学期", year = "2025-2026", sem = "1", start = "2025-09-01")
+        assertTrue(didTermSwitch(imported.settings, newTerm))
+        assertNull(
+            buildCourseSyncHistoryEvent(
+                imported,
+                listOf(course(name = "自己的课", location = "A")),
+                newTerm,
+                epochMs = 3000L
+            )
+        )
+        // 首次同步成功后标记清零 → 下一次真实改教室仍正常记录一条地点变化。
+        val afterFirstSync = imported.copy(
+            courses = listOf(course(name = "自己的课", location = "旧教室")),
+            settings = newTerm.copy(importedShareBaseline = false, demoDataActive = false)
+        )
+        val event = buildCourseSyncHistoryEvent(
+            afterFirstSync,
+            listOf(course(name = "自己的课", location = "新教室")),
+            newTerm,
+            epochMs = 4000L
+        )
+        assertNotNull(event)
+        assertEquals(SyncEventKinds.COURSE, event!!.kind)
+        assertEquals(SyncChangeKinds.COURSE_LOCATION, event.changes.single().kind)
     }
 
     @Test

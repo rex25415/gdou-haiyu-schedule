@@ -308,6 +308,13 @@ data class AppSettings(
      * 避免真实数据因学期名含「示例课表」被误清空。旧快照缺字段按 false；不改变任何既有数据语义。
      */
     val demoDataActive: Boolean = false,
+    /**
+     * 分享码导入的课表基线标记：仅 `applyScheduleShareBundle()` 成功导入时置 true；首次真实课表同步
+     * （`replaceSyncedCourses` 成功落库时在同一 persist 内）、`loadDemoData()`、`clearAllAcademicData()` 等
+     * 显式归 false。导入的是同学课表而不是本机教务基线：首次同步不得把「同学课表 → 自己课表」的差异写成
+     * 调课动态，也不得把导入课表当作旧学期归档。旧快照缺字段按 false，无需迁移。
+     */
+    val importedShareBaseline: Boolean = false,
     /** 每日课程简报的发送时刻（当天分钟数）；默认 420 = 07:00 */
     val dailyBriefingMinuteOfDay: Int = 420,
     /** 已读公告的稳定键（公告已读/新公告红点标记用），只保存 key 不保存公告正文 */

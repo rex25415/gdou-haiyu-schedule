@@ -146,17 +146,29 @@ internal class RepositoryBackupCoordinator(
      * 确保读到的是同一临界区里的当前快照。
      * 同时写入旧单槽 SafetySnapshotStore（保留「撤销上次批量覆盖」按钮兼容）与多版本 AutoBackupStore（数据时光机）。
      * [forceAutoBackup] = true 时忽略「与最新快照内容相同」去重（用于需固定 reason 的「从数据时光机恢复前」备份）。
+     * [protectedIds] 透传给 AutoBackupStore 的裁剪逻辑（D3）：这些 id 的快照即使不是最新也不会被淘汰
+     * （恢复目标快照本身必须保留）。
      *
      * 自动快照保存走一次目录扫描的 `saveWithList`，直接用返回的列表刷新 [autoBackupInfo]（不再额外 listInfo 再解码一轮）。
      */
-    fun saveSafetySnapshot(reason: String, forceAutoBackup: Boolean = false) {
+    fun saveSafetySnapshot(
+        reason: String,
+        forceAutoBackup: Boolean = false,
+        protectedIds: Set<String> = emptySet()
+    ) {
         synchronized(stateLock) {
             try {
                 val current = currentState()
                 val nowMs = System.currentTimeMillis()
                 safetySnapshotStore.save(current, reason, nowMs)?.let { _safetySnapshotInfo.value = it }
                 val result = withAutoStore {
-                    autoBackupStore.saveWithList(current, reason, nowMs, dedupeSameContent = !forceAutoBackup)
+                    autoBackupStore.saveWithList(
+                        current,
+                        reason,
+                        nowMs,
+                        dedupeSameContent = !forceAutoBackup,
+                        protectedIds = protectedIds
+                    )
                 }
                 if (result != null) {
                     publishAutoBackupsLocked(result.all)
@@ -231,7 +243,9 @@ internal class RepositoryBackupCoordinator(
      *   （同时保留旧单槽撤销入口），再 persist 恢复后的快照；
      * - 保留当前 scheduleBgFileName（旧快照引用的背景图文件可能已被删除），settingsVersion/schemaVersion 抬到当前；
      *   （合并规则见 [RestorePolicy]，与撤销/全量备份导入一致）
-     * - 不删除目标快照或其它快照；保存安全快照时已刷新 autoBackupInfo，无需再全量扫描。
+     * - 恢复前强制另存会触发 12 份上限裁剪：把目标快照 id 作为受保护项传入（D3），目标快照本身不会被删除；
+     *   满 12 份时被滚动淘汰的是次旧的一份，其余快照仍按 savedAtMs 淘汰；
+     * - 保存安全快照时已刷新 autoBackupInfo，无需再全量扫描。
      */
     fun restoreAutoBackup(id: String): Result<String> {
         return try {
@@ -241,8 +255,13 @@ internal class RepositoryBackupCoordinator(
             val restored = synchronized(stateLock) {
                 val current = currentState()
                 val next = RestorePolicy.plan(current, migrated)
-                // 恢复前先把当前状态另存一份（固定 reason、强制新建，不因与最新内容相同而跳过）
-                saveSafetySnapshot(AUTO_BACKUP_REASON_BEFORE_RESTORE, forceAutoBackup = true)
+                // 恢复前先把当前状态另存一份（固定 reason、强制新建，不因与最新内容相同而跳过）；
+                // 裁剪时保护目标快照本身，确保弹窗「目标快照本身不会被删除」成立（D3）。
+                saveSafetySnapshot(
+                    AUTO_BACKUP_REASON_BEFORE_RESTORE,
+                    forceAutoBackup = true,
+                    protectedIds = setOf(envelope.id)
+                )
                 resetTermSwitchSuppression()
                 persist(next)
                 next

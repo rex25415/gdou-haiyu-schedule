@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_BEFORE_RESTORE
 import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_DAILY
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_MAX_COUNT
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
 import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
 import io.github.rex25415.haiyu.schedule.data.RepositoryBackupCoordinator
@@ -250,6 +251,92 @@ class RepositoryBackupCoordinatorTest {
             assertTrue(infos.any { it.id == saved.id })
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    // ==================== D3：满 12 份恢复时目标快照不被淘汰 ====================
+
+    @Test
+    fun restoreOldestAutoBackupWhenFullKeepsTargetAndPreRestoreBackupWithinLimit() {
+        val dir = tempDir()
+        try {
+            val backups = backupStore(dir)
+            val seeded = (1..AUTO_BACKUP_MAX_COUNT).map { i ->
+                backups.saveWithList(snapshotWithCourse("旧备份$i"), "第${i}次", nowMs = i * 1000L)!!.saved
+            }
+            assertEquals(AUTO_BACKUP_MAX_COUNT, seeded.size)
+            val target = seeded.first() // 最旧一份（savedAtMs=1000）
+            val secondOldest = seeded[1]
+            var current = snapshotWithCourse("当前状态")
+            var persisted: AppDataSnapshot? = null
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = { persisted = it },
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = backups,
+                loadExecutor = ManualExecutor()
+            )
+
+            val result = coordinator.restoreAutoBackup(target.id)
+            assertTrue(result.isSuccess)
+            assertEquals("旧备份1", persisted!!.courses.single().name)
+            val infos = coordinator.autoBackupInfo.value
+            assertEquals(AUTO_BACKUP_MAX_COUNT, infos.size)
+            assertEquals("列表不得出现重复 id", AUTO_BACKUP_MAX_COUNT, infos.map { it.id }.toSet().size)
+            assertTrue("目标快照本身不得被删除", infos.any { it.id == target.id })
+            assertTrue("恢复前状态必须另存为「从数据时光机恢复前」", infos.any { it.reason == AUTO_BACKUP_REASON_BEFORE_RESTORE })
+            assertFalse("被淘汰的应是原第二旧快照", infos.any { it.id == secondOldest.id })
+            assertTrue("列表仍按 savedAtMs 倒序", infos.zipWithNext().all { (a, b) -> a.savedAtMs >= b.savedAtMs })
+            assertNotNull("目标快照文件必须仍在磁盘上", backups.loadEnvelope(target.id))
+            assertNull(backups.loadEnvelope(secondOldest.id))
+            assertEquals(AUTO_BACKUP_MAX_COUNT, backups.listInfo().size)
+            assertEquals(AUTO_BACKUP_MAX_COUNT, File(dir, "auto_backups").listFiles()!!.count { it.name.endsWith(".json") })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun restoreMiddleOrNewestAutoBackupAtFullCapacityAlsoKeepsTargetWithoutDuplicates() {
+        listOf(5, AUTO_BACKUP_MAX_COUNT - 1).forEach { targetIndex ->
+            val dir = tempDir()
+            try {
+                val backups = backupStore(dir)
+                val seeded = (1..AUTO_BACKUP_MAX_COUNT).map { i ->
+                    backups.saveWithList(snapshotWithCourse("旧备份$i"), "第${i}次", nowMs = i * 1000L)!!.saved
+                }
+                val target = seeded[targetIndex]
+                var current = snapshotWithCourse("当前状态-$targetIndex")
+                var persisted: AppDataSnapshot? = null
+                val coordinator = RepositoryBackupCoordinator(
+                    filesDir = dir,
+                    stateLock = Any(),
+                    currentState = { current },
+                    persist = { persisted = it },
+                    resetTermSwitchSuppression = {},
+                    log = SilentLog,
+                    safetySnapshotStore = safetyStore(dir),
+                    autoBackupStore = backups,
+                    loadExecutor = ManualExecutor()
+                )
+
+                val result = coordinator.restoreAutoBackup(target.id)
+                assertTrue(result.isSuccess)
+                assertEquals("旧备份${targetIndex + 1}", persisted!!.courses.single().name)
+                val infos = coordinator.autoBackupInfo.value
+                assertEquals(AUTO_BACKUP_MAX_COUNT, infos.size)
+                assertEquals(AUTO_BACKUP_MAX_COUNT, infos.map { it.id }.toSet().size)
+                assertTrue(infos.any { it.id == target.id })
+                assertTrue(infos.any { it.reason == AUTO_BACKUP_REASON_BEFORE_RESTORE })
+                assertNotNull(backups.loadEnvelope(target.id))
+                assertEquals(AUTO_BACKUP_MAX_COUNT, backups.listInfo().size)
+            } finally {
+                dir.deleteRecursively()
+            }
         }
     }
 

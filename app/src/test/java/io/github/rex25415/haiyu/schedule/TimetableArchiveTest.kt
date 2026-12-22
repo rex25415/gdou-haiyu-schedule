@@ -220,6 +220,38 @@ class TimetableArchiveTest {
     }
 
     @Test
+    fun demoFlagWithRenamedLabelAndImportedShareBaselineAreNotArchived() {
+        // S1：示例中把学期名改成真实名称，demoDataActive 仍然阻止归档（旧 label 兜底保持）。
+        val renamedDemo = AppDataSnapshot(
+            courses = listOf(course(name = "示例课1"), course(name = "示例课2", day = 2)),
+            settings = settings(label = "2025-2026 第一学期").copy(demoDataActive = true)
+        )
+        assertTrue("该示例快照的学期代码确实与下一学期不同", didTermSwitch(renamedDemo.settings, nextTerm))
+        assertFalse(renamedDemo.hasArchivableTimetable())
+        assertNull(buildArchiveOnTermSwitch(renamedDemo, nextTerm, nowMs = 7000L))
+
+        // demoDataActive=false 且 label 正常：保持原行为，真实教务课表跨学期仍归档。
+        val real = AppDataSnapshot(courses = listOf(course()), settings = settings())
+        assertTrue(real.hasArchivableTimetable())
+        val realArchive = buildArchiveOnTermSwitch(real, nextTerm, nowMs = 7100L)
+        assertNotNull(realArchive)
+        assertEquals(listOf("海洋科学导论"), realArchive!!.courses.map { it.name })
+
+        // D1：分享码导入的同学课表基线（importedShareBaseline=true）即使旧代码 → 新学期也不得归档。
+        val imported = AppDataSnapshot(
+            courses = listOf(course(name = "同学课1"), course(name = "同学课2", day = 2)),
+            settings = settings().copy(importedShareBaseline = true)
+        )
+        assertTrue(didTermSwitch(imported.settings, nextTerm))
+        assertFalse(imported.hasArchivableTimetable())
+        assertNull(buildArchiveOnTermSwitch(imported, nextTerm, nowMs = 7200L))
+        // 标记清回 false 后，同样内容的真实基线跨学期恢复正常归档（下一次真实同步）。
+        val afterFirstSync = imported.copy(settings = imported.settings.copy(importedShareBaseline = false))
+        assertTrue(afterFirstSync.hasArchivableTimetable())
+        assertNotNull(buildArchiveOnTermSwitch(afterFirstSync, nextTerm, nowMs = 7300L))
+    }
+
+    @Test
     fun practiceOnlyOrExamOnlyOldTimetableStillArchivesOnTermSwitch() {
         val practiceOnly = AppDataSnapshot(
             practiceCourses = listOf(PracticeCourseItem(id = "p", name = "金工实习")),

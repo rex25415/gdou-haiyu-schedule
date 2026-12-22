@@ -11,6 +11,7 @@ import io.github.rex25415.haiyu.schedule.data.RepositoryJson
 import io.github.rex25415.haiyu.schedule.data.RepositoryTransferCoordinator
 import io.github.rex25415.haiyu.schedule.data.SHARE_BUNDLE_FORMAT_V1
 import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
+import io.github.rex25415.haiyu.schedule.data.buildStableIcsCourseUidBases
 import io.github.rex25415.haiyu.schedule.data.decodeAndNormalizeFullBackupJson
 import io.github.rex25415.haiyu.schedule.data.normalizeFullBackupSnapshot
 import io.github.rex25415.haiyu.schedule.data.normalizeScheduleShareBundle
@@ -32,6 +33,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * F8 导入信任边界：分享码与全量备份共用同一套校验/规范化规则。
@@ -866,9 +868,15 @@ class ImportTrustBoundaryTest {
         val harness = CoordinatorHarness(AppDataSnapshot())
         assertTrue(harness.coordinator.importFullBackupJson(snapshotJson(dirty)).isSuccess)
         val ics = IcsExporter.buildIcsCalendarContent(harness.state, now = Instant.EPOCH)
+        // S3：UID 来自语义哈希（学期起点 + 课名/教师/星期/节次/有效周次），不再使用随机课程 id。
+        val importedBase = buildStableIcsCourseUidBases(
+            harness.state.courses,
+            LocalDate.of(2026, 8, 31),
+            harness.state.settings.totalWeeks
+        ).single()
         assertEquals(2, ics.split("BEGIN:VEVENT").size - 1)
-        assertTrue(ics.contains("UID:c1-w1@haiyu-schedule.local"))
-        assertTrue(ics.contains("UID:c1-w2@haiyu-schedule.local"))
+        assertTrue(ics.contains("UID:$importedBase-w1@haiyu-schedule.local"))
+        assertTrue(ics.contains("UID:$importedBase-w2@haiyu-schedule.local"))
         assertFalse(ics.contains("-w99@"))
         assertFalse(ics.contains("-w2147483647@"))
 
@@ -887,9 +895,14 @@ class ImportTrustBoundaryTest {
             settings = AppSettings(semesterStartDate = "2026-08-31", totalWeeks = 20)
         )
         val directIcs = IcsExporter.buildIcsCalendarContent(directDirty, now = Instant.EPOCH)
+        val dirtyBase = buildStableIcsCourseUidBases(
+            directDirty.courses.take(1),
+            LocalDate.of(2026, 8, 31),
+            20
+        ).single()
         assertEquals(2, directIcs.split("BEGIN:VEVENT").size - 1)
-        assertTrue(directIcs.contains("UID:dirty-w1@haiyu-schedule.local"))
-        assertTrue(directIcs.contains("UID:dirty-w20@haiyu-schedule.local"))
+        assertTrue(directIcs.contains("UID:$dirtyBase-w1@haiyu-schedule.local"))
+        assertTrue(directIcs.contains("UID:$dirtyBase-w20@haiyu-schedule.local"))
         assertFalse(directIcs.contains("w21@"))
         assertFalse(directIcs.contains("w99@"))
         assertFalse(directIcs.contains("bad-day"))

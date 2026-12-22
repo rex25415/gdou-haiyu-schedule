@@ -322,92 +322,27 @@ class AppRepository internal constructor(
         practiceCourses: List<PracticeCourseItem> = emptyList()
     ): GdouCampus? {
         return synchronized(stateLock) {
-        val current = _state.value
-        // 只保留用户自己添加的 manual 课；周次覆盖生成的单周副本会按最新教务基线重建
-        val manualCourses = current.courses.filter { it.isManual && it.rescheduleMoveId.isBlank() }
-        // Preserve user's local notes & attendance counts across re-syncs!
-        val mergedCourses = mergeSyncedCourseMetadata(current.courses, courses)
-        val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-        val syncEpochMs = System.currentTimeMillis()
-        val detectedCampus = GdouCampus.fromIdOrNull(detectedCampusId)
-        // 真实课表同步成功：总同步时间与课表新鲜度时刻一起推进，并清除示例态（P1-3：即使教务返回缺学期名也不能残留示例态）。
-        val nextSettings = applySyncedCoursesSettings(current.settings, nowLabel, syncEpochMs).copy(
-            campus = detectedCampus ?: current.settings.campus,
-            semesterStartDate = semesterStartDate?.takeIf { it.isNotBlank() } ?: current.settings.semesterStartDate,
-            totalWeeks = (totalWeeks ?: current.settings.totalWeeks).coerceIn(1, 30),
-            academicYearLabel = academicYearLabel?.takeIf { it.isNotBlank() } ?: current.settings.academicYearLabel,
-            lastSyncYearCode = yearCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncYearCode,
-            lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode
-        )
-        // 覆盖记录绑定学年/学期：只应用当前学期的记录，其他学期的原样保留（切回去仍可重建，不再被裁剪）
-        val termScope = nextSettings.termScope()
-        val (applicableMoves, otherTermMoves) = partitionCourseWeekMovesForTerm(
-            current.settings.courseWeekMoves,
-            termScope
-        )
-        val moveApplied = applyCourseWeekMoves(mergedCourses, applicableMoves)
-        val coloredCourses = assignStableCourseColors(moveApplied.syncedCourses + moveApplied.generatedCourses)
-        val retainedMoves = otherTermMoves + moveApplied.activeMoves + moveApplied.inactiveMoves
-        val nextCourses = coloredCourses + manualCourses
-        // 「调课动态」：比较提交前的 effective 课表与本次提交后的新 effective 课表（覆盖副本与手工课不参与噪音检测）
-        suppressNextExamHistoryForTermSwitch = isTermSwitchForCourses(current, nextSettings)
-        val courseHistoryEvent = buildCourseSyncHistoryEvent(
-            previous = current,
-            nextCourses = nextCourses,
-            nextSettings = nextSettings,
-            epochMs = syncEpochMs,
-            nextPracticeCount = practiceCourses.size
-        )
-        val nextSyncEvents = if (courseHistoryEvent != null) {
-            appendSyncHistoryEvent(current.syncEvents, courseHistoryEvent)
-        } else current.syncEvents
-        // 「历史学期课表」：真实切学期且旧课表有非示例/非纯手工内容时，先把旧学期 effective 课表留档再覆盖
-        val archiveOnTermSwitch = buildArchiveOnTermSwitch(
-            previous = current,
-            nextSettings = nextSettings,
-            nowMs = syncEpochMs
-        )
-        val nextArchivedTimetables = if (archiveOnTermSwitch != null) {
-            upsertArchivedTimetable(current.archivedTimetables, archiveOnTermSwitch)
-        } else current.archivedTimetables
-        // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
-        val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
-        val cleanedGrades = current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) }
-        val cleanedExams = current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) }
-        persist(
-            current.copy(
-                courses = nextCourses,
+            val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+            val syncEpochMs = System.currentTimeMillis()
+            // 状态变换抽到纯函数 planReplaceSyncedCourses（含调课动态/历史学期/示例清理、清除 demoDataActive
+            // 与 importedShareBaseline 标记），同一快照一次 persist；本处只负责时钟、锁与考试历史抑制标记。
+            val plan = planReplaceSyncedCourses(
+                current = _state.value,
+                courses = courses,
+                semesterStartDate = semesterStartDate,
+                totalWeeks = totalWeeks,
+                academicYearLabel = academicYearLabel,
+                yearCode = yearCode,
+                semesterCode = semesterCode,
+                detectedCampusId = detectedCampusId,
                 practiceCourses = practiceCourses,
-                tasks = cleanedTasks,
-                grades = cleanedGrades,
-                exams = cleanedExams,
-                settings = nextSettings.copy(courseWeekMoves = retainedMoves),
-                syncEvents = nextSyncEvents,
-                archivedTimetables = nextArchivedTimetables
+                syncEpochMs = syncEpochMs,
+                nowLabel = nowLabel
             )
-        )
-        detectedCampus
+            suppressNextExamHistoryForTermSwitch = plan.suppressExamHistoryForTermSwitch
+            persist(plan.snapshot)
+            plan.detectedCampus
         }
-    }
-
-    private fun isLegacyOrFlaggedDemoTask(t: TodoTaskItem): Boolean {
-        if (t.isDemo) return true
-        return t.note.startsWith("示例：") ||
-            (t.title == "高数第 5 章课后习题" && t.courseName == "高等数学A(上)") ||
-            (t.title == "数据结构实验报告（链表与栈）" && t.courseName == "数据结构与算法实验")
-    }
-
-    private fun isLegacyOrFlaggedDemoGrade(g: GradeItem): Boolean {
-        if (g.isDemo) return true
-        if (g.isSimulated) return false
-        return (g.courseName == "线性代数" && g.teacher == "王启明" && g.score == "91") ||
-            (g.courseName == "C语言程序设计" && g.teacher == "林海涛" && g.score == "95") ||
-            (g.courseName == "大学物理B" && g.teacher == "赵志远" && g.score == "84")
-    }
-
-    private fun isLegacyOrFlaggedDemoExam(e: ExamItem): Boolean {
-        if (e.isDemo) return true
-        return e.courseName.contains("[示例]")
     }
 
     fun upsertCourse(course: CourseItem) {
@@ -812,7 +747,10 @@ class AppRepository internal constructor(
                 isDemo = true
             )
         )
-        saveSafetySnapshot("加载示例课表")
+        // 已处于示例态（重复加载示例）时不覆盖单槽撤销快照：保留「加载示例」前留下的真实数据撤销槽。
+        if (shouldSaveUndoSnapshotBeforeBulkOverwrite(current)) {
+            saveSafetySnapshot("加载示例课表")
+        }
         suppressNextExamHistoryForTermSwitch = false
         persist(
             current.copy(
@@ -829,7 +767,8 @@ class AppRepository internal constructor(
                     totalWeeks = 20,
                     academicYearLabel = "${campus.label}示例课表",
                     courseWeekMoves = emptyList(),
-                    demoDataActive = true
+                    demoDataActive = true,
+                    importedShareBaseline = false
                 ),
                 syncEvents = emptyList(),
                 archivedTimetables = emptyList()
@@ -841,7 +780,10 @@ class AppRepository internal constructor(
     fun clearAllAcademicData() {
         synchronized(stateLock) {
         val current = _state.value
-        saveSafetySnapshot("清空本地学术数据")
+        // 退出示例/清空示例数据时不覆盖单槽撤销快照：保留「加载示例」前留下的真实数据撤销槽。
+        if (shouldSaveUndoSnapshotBeforeBulkOverwrite(current)) {
+            saveSafetySnapshot("清空本地学术数据")
+        }
         suppressNextExamHistoryForTermSwitch = false
         persist(
             current.copy(
@@ -851,7 +793,11 @@ class AppRepository internal constructor(
                 levelExams = emptyList(),
                 exams = emptyList(),
                 tasks = emptyList(),
-                settings = current.settings.copy(courseWeekMoves = emptyList(), demoDataActive = false),
+                settings = current.settings.copy(
+                    courseWeekMoves = emptyList(),
+                    demoDataActive = false,
+                    importedShareBaseline = false
+                ),
                 syncEvents = emptyList(),
                 // 清空学业数据时一并清掉历史学期档案；操作前的自动快照（saveSafetySnapshot）可撤销恢复
                 archivedTimetables = emptyList()
