@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -355,7 +356,7 @@ internal fun RemindersCategoryBody(
     val context = LocalContext.current
     // 下次简报的「今天/明天」与预览内容只在「提醒与简报」展开时按 30 秒粒度对齐时钟，
     // 跨过设定时刻或午夜后标签自动切换；该协程随本组收起而取消，不是后台轮询。
-    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000L)
