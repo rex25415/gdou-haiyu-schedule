@@ -15,6 +15,7 @@ import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -329,17 +330,14 @@ class AppRepository internal constructor(
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         val syncEpochMs = System.currentTimeMillis()
         val detectedCampus = GdouCampus.fromIdOrNull(detectedCampusId)
-        val nextSettings = current.settings.copy(
+        // 真实课表同步成功：总同步时间与课表新鲜度时刻一起推进，并清除示例态（P1-3：即使教务返回缺学期名也不能残留示例态）。
+        val nextSettings = applySyncedCoursesSettings(current.settings, nowLabel, syncEpochMs).copy(
             campus = detectedCampus ?: current.settings.campus,
             semesterStartDate = semesterStartDate?.takeIf { it.isNotBlank() } ?: current.settings.semesterStartDate,
             totalWeeks = (totalWeeks ?: current.settings.totalWeeks).coerceIn(1, 30),
             academicYearLabel = academicYearLabel?.takeIf { it.isNotBlank() } ?: current.settings.academicYearLabel,
             lastSyncYearCode = yearCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncYearCode,
-            lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode,
-            lastSyncTime = nowLabel,
-            lastSyncEpochMs = syncEpochMs,
-            // 成功同步到真实教务课表后，示例标记必须清除（P1-3：即使教务返回缺学期名也不能残留示例态）。
-            demoDataActive = false
+            lastSyncSemesterCode = semesterCode?.takeIf { it.isNotBlank() } ?: current.settings.lastSyncSemesterCode
         )
         // 覆盖记录绑定学年/学期：只应用当前学期的记录，其他学期的原样保留（切回去仍可重建，不再被裁剪）
         val termScope = nextSettings.termScope()
@@ -700,22 +698,16 @@ class AppRepository internal constructor(
         levelExamsAuthoritative: Boolean
     ) {
         synchronized(stateLock) {
-        val current = _state.value
-        val simulated = current.grades.filter { it.isSimulated }
-        // 教务分项与用户手写备忘分字段保存；同步只更新 breakdown，userMemo 按稳定身份继承
-        val merged = mergeSyncedGrades(current.grades, grades)
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         val syncEpochMs = System.currentTimeMillis()
         persist(
-            current.copy(
-                grades = merged + simulated,
-                levelExams = resolveSyncedLevelExams(current.levelExams, levelExams, levelExamsAuthoritative),
-                // 已同步到真实教务成绩：示例态不再纯粹，清除标记（避免退出示例时把真实成绩当示例清掉）。
-                settings = current.settings.copy(
-                    lastSyncTime = nowLabel,
-                    lastSyncEpochMs = syncEpochMs,
-                    demoDataActive = false
-                )
+            applySyncedGradesSnapshot(
+                current = _state.value,
+                grades = grades,
+                levelExams = levelExams,
+                levelExamsAuthoritative = levelExamsAuthoritative,
+                nowLabel = nowLabel,
+                syncEpochMs = syncEpochMs
             )
         )
         }
@@ -740,46 +732,18 @@ class AppRepository internal constructor(
 
     fun replaceSyncedExams(exams: List<ExamItem>) {
         synchronized(stateLock) {
-        val current = _state.value
-        val manual = current.exams.filter { it.isManual }
-        val pinnedKeys = current.exams
-            .filter { !it.isManual && it.isPinned }
-            .map { "${it.courseName.trim()}|${it.examTimeRaw.trim()}" }
-            .toSet()
-        val pinnedNames = current.exams
-            .filter { !it.isManual && it.isPinned }
-            .map { it.courseName.trim() }
-            .toSet()
-        val merged = exams.map { ex ->
-            val wasPinned = "${ex.courseName.trim()}|${ex.examTimeRaw.trim()}" in pinnedKeys ||
-                ex.courseName.trim() in pinnedNames
-            if (wasPinned) ex.copy(isPinned = true) else ex
-        }
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         val syncEpochMs = System.currentTimeMillis()
-        val nextExams = merged + manual
         // 学期切换后的首次考试同步不把整批旧考试当“移除+新增”；消费掉 replaceSyncedCourses 留下的标记
         val suppressExamHistory = suppressNextExamHistoryForTermSwitch
         suppressNextExamHistoryForTermSwitch = false
-        val examHistoryEvent = buildExamSyncHistoryEvent(
-            previous = current,
-            nextExams = nextExams,
-            epochMs = syncEpochMs,
-            suppressForTermSwitch = suppressExamHistory
-        )
-        val nextSyncEvents = if (examHistoryEvent != null) {
-            appendSyncHistoryEvent(current.syncEvents, examHistoryEvent)
-        } else current.syncEvents
         persist(
-            current.copy(
-                exams = nextExams,
-                // 同上：真实考试同步后清除示例标记；示例课表仍可用设置里的清空数据入口处理。
-                settings = current.settings.copy(
-                    lastSyncTime = nowLabel,
-                    lastSyncEpochMs = syncEpochMs,
-                    demoDataActive = false
-                ),
-                syncEvents = nextSyncEvents
+            applySyncedExamsSnapshot(
+                current = _state.value,
+                exams = exams,
+                nowLabel = nowLabel,
+                syncEpochMs = syncEpochMs,
+                suppressExamHistoryForTermSwitch = suppressExamHistory
             )
         )
         }
@@ -930,4 +894,103 @@ class AppRepository internal constructor(
             throw IllegalStateException("AppRepository 尚未就绪：请在 AppStartup Ready 之后访问（启动壳阶段不能读取仓库）")
         }
     }
+}
+
+// ==================== 同步落库的纯状态迁移（不依赖 Android / 系统时钟，JVM 单测直接覆盖） ====================
+
+/**
+ * 真实课表同步成功后的设置迁移（[AppRepository.replaceSyncedCourses] 的设置部分）：
+ * - 推进总同步时间 `lastSyncTime/lastSyncEpochMs`；
+ * - 同时把课表新鲜度时刻 [AppSettings.lastCoursesSyncEpochMs] 推到本次同步；
+ * - 清除示例态 `demoDataActive`：真实教务课表已替换示例课，提醒/简报/指标恢复正常。
+ */
+internal fun applySyncedCoursesSettings(settings: AppSettings, nowLabel: String, syncEpochMs: Long): AppSettings =
+    settings.copy(
+        lastSyncTime = nowLabel,
+        lastSyncEpochMs = syncEpochMs,
+        lastCoursesSyncEpochMs = syncEpochMs,
+        demoDataActive = false
+    )
+
+/**
+ * 仅成绩 / 仅考试同步成功后的设置迁移（[AppRepository.replaceSyncedGrades] / [AppRepository.replaceSyncedExams] 的设置部分）：
+ * - 成绩、考试同步确实写入了真实数据，继续推进总同步时间 `lastSyncTime/lastSyncEpochMs`；
+ * - **不得推进课表新鲜度**：[AppSettings.lastCoursesSyncEpochMs] 取同步前的课表时刻原值
+ *   （旧数据未单独记录时先固化为同步前的 [AppSettings.lastSyncEpochMs]），这样首页 `已 N 天未同步`
+ *   与简报首行在只同步成绩/考试后仍然按旧课表时间展示；
+ * - **不得清除示例态**：示例课仍在，`demoDataActive` 原样保留，提醒/简报/指标/陈旧提示继续抑制；
+ *   只有真实课表同步、分享码导入、清空或恢复快照才会改变示例标记。
+ */
+internal fun applySyncedGradesOrExamsSettings(settings: AppSettings, nowLabel: String, syncEpochMs: Long): AppSettings =
+    settings.copy(
+        lastSyncTime = nowLabel,
+        lastSyncEpochMs = syncEpochMs,
+        lastCoursesSyncEpochMs = effectiveCourseSyncEpochMs(settings)
+    )
+
+/**
+ * 成绩 / 等级考同步的纯落库迁移（[AppRepository.replaceSyncedGrades] 的状态部分）：
+ * 合并成绩（保留用户备忘与模拟项）、按权威标记解析等级考、推进总同步时间；
+ * 不推进课表新鲜度、不清除示例态（见 [applySyncedGradesOrExamsSettings]）。
+ */
+internal fun applySyncedGradesSnapshot(
+    current: AppDataSnapshot,
+    grades: List<GradeItem>,
+    levelExams: List<LevelExamItem>,
+    levelExamsAuthoritative: Boolean,
+    nowLabel: String,
+    syncEpochMs: Long
+): AppDataSnapshot {
+    val simulated = current.grades.filter { it.isSimulated }
+    // 教务分项与用户手写备忘分字段保存；同步只更新 breakdown，userMemo 按稳定身份继承
+    val merged = mergeSyncedGrades(current.grades, grades)
+    return current.copy(
+        grades = merged + simulated,
+        levelExams = resolveSyncedLevelExams(current.levelExams, levelExams, levelExamsAuthoritative),
+        settings = applySyncedGradesOrExamsSettings(current.settings, nowLabel, syncEpochMs)
+    )
+}
+
+/**
+ * 考试同步的纯落库迁移（[AppRepository.replaceSyncedExams] 的状态部分）：
+ * 合并手工考试、继承置顶、记录考试变化历史、推进总同步时间；
+ * 不推进课表新鲜度、不清除示例态（见 [applySyncedGradesOrExamsSettings]）。
+ * [suppressExamHistoryForTermSwitch] 对应仓库里刚切过学期时的一次性抑制标记。
+ */
+internal fun applySyncedExamsSnapshot(
+    current: AppDataSnapshot,
+    exams: List<ExamItem>,
+    nowLabel: String,
+    syncEpochMs: Long,
+    suppressExamHistoryForTermSwitch: Boolean = false
+): AppDataSnapshot {
+    val manual = current.exams.filter { it.isManual }
+    val pinnedKeys = current.exams
+        .filter { !it.isManual && it.isPinned }
+        .map { "${it.courseName.trim()}|${it.examTimeRaw.trim()}" }
+        .toSet()
+    val pinnedNames = current.exams
+        .filter { !it.isManual && it.isPinned }
+        .map { it.courseName.trim() }
+        .toSet()
+    val merged = exams.map { ex ->
+        val wasPinned = "${ex.courseName.trim()}|${ex.examTimeRaw.trim()}" in pinnedKeys ||
+            ex.courseName.trim() in pinnedNames
+        if (wasPinned) ex.copy(isPinned = true) else ex
+    }
+    val nextExams = merged + manual
+    val examHistoryEvent = buildExamSyncHistoryEvent(
+        previous = current,
+        nextExams = nextExams,
+        epochMs = syncEpochMs,
+        suppressForTermSwitch = suppressExamHistoryForTermSwitch
+    )
+    val nextSyncEvents = if (examHistoryEvent != null) {
+        appendSyncHistoryEvent(current.syncEvents, examHistoryEvent)
+    } else current.syncEvents
+    return current.copy(
+        exams = nextExams,
+        settings = applySyncedGradesOrExamsSettings(current.settings, nowLabel, syncEpochMs),
+        syncEvents = nextSyncEvents
+    )
 }

@@ -51,6 +51,7 @@ import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GridRowDensity
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
 import io.github.rex25415.haiyu.schedule.ui.demoExitConfirmCopy
 import io.github.rex25415.haiyu.schedule.ui.demoLoadConfirmCopy
 import io.github.rex25415.haiyu.schedule.ui.isDemoSchedule
@@ -182,26 +183,29 @@ fun ScheduleScreen(
         }
     }
 
-    // 同步过期保护：只在学期进行中、已有真实课表、且距上次成功同步超过 7 天时温和提示。
-    // 以 currentMinuteOfDay（每 2 分钟更新）作为刷新触发，不额外轮询；同步成功后 lastSyncEpochMs
-    // 变化会让这里的提示自动消失。
+    // 同步过期保护：只在学期进行中、已有真实课表、且距上次成功同步课表超过 7 天时温和提示。
+    // 以 currentMinuteOfDay（每 2 分钟更新）作为刷新触发，不额外轮询；课表新鲜度只看课表同步时刻
+    // （effectiveCourseSyncEpochMs：旧数据回退总 lastSyncEpochMs），仅成绩/考试同步不会让提示消失，
+    // 只有真实课表同步（或导入/清空/恢复等改变课表/示例态）才会。
+    val courseSyncEpochMs = effectiveCourseSyncEpochMs(settings)
     val staleSyncDays = remember(
-        settings.lastSyncEpochMs,
+        courseSyncEpochMs,
         today,
         currentMinuteOfDay,
         termWeekInfo.phase,
-        snapshot.courses.isNotEmpty()
+        snapshot.courses.isNotEmpty(),
+        settings.demoDataActive
     ) {
         val nowMs = System.currentTimeMillis()
         if (AgendaBuilder.shouldShowStaleSyncWarning(
                 termPhase = termWeekInfo.phase,
                 hasCourses = snapshot.courses.isNotEmpty(),
-                lastSyncEpochMs = settings.lastSyncEpochMs,
+                lastSyncEpochMs = courseSyncEpochMs,
                 nowMs = nowMs,
                 isDemoData = settings.demoDataActive
             )
         ) {
-            AgendaBuilder.daysSinceSync(settings.lastSyncEpochMs, nowMs)
+            AgendaBuilder.daysSinceSync(courseSyncEpochMs, nowMs)
         } else {
             null
         }

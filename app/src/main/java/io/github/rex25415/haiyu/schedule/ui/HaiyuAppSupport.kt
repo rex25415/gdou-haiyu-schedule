@@ -65,6 +65,54 @@ internal fun extractGradeSkipReason(message: String): String? {
     return skipMatch?.groupValues?.get(1)?.trim()
 }
 
+/**
+ * 一次同步完成后的结果摘要（纯数据，可提升到根层保存）：
+ * 长同步跑在根作用域，切走「教务」Tab 后页面组合会被销毁；把这个摘要留在根层，
+ * 非活跃时用 toast 提示完整摘要，回到教务页时仍能弹出同一套结果对话框（含查看成绩/考试/课表跳转）。
+ */
+data class SyncCompletionResult(
+    /** 引擎摘要，例如「同步完成：课表 24 条 · 成绩 8 门 · 考试 3 场」；也用于按 " · " 拆成弹窗 bullet。 */
+    val summaryText: String,
+    /** 成绩变化摘要（「成绩有更新：…」），无变化或首次同步该学期时为 null。 */
+    val gradeDigest: String? = null,
+    /** 本次实际同步模式："all" / "courses" / "grades" / "exams"。 */
+    val mode: String = "all"
+) {
+    /** 结果弹窗与完成提示共用的完整摘要：摘要文本 + 成绩变化摘要（各自非空才拼接）。 */
+    val fullSummary: String
+        get() = listOfNotNull(
+            summaryText.trim().takeIf { it.isNotEmpty() },
+            gradeDigest?.trim()?.takeIf { it.isNotEmpty() }
+        ).joinToString(" · ")
+}
+
+/**
+ * 同步完成后的轻提示文案（纯函数）：
+ * - [detailVisible] = true 表示当前正展示结果对话框（含成绩变化摘要），不再重复 toast，返回 null；
+ * - [detailVisible] = false（用户已切走教务 Tab / 页面不在）时必须带完整 [summaryText] 摘要
+ *   与 [gradeDigest]（「成绩有更新：新增 N 门…」），不再只提示「同步完成，数据已离线保存」；
+ * - 摘要与 digest 都为空时回退到原有兜底文案。
+ */
+internal fun syncCompletedMessage(summaryText: String, gradeDigest: String?, detailVisible: Boolean): String? {
+    if (detailVisible) return null
+    return SyncCompletionResult(summaryText = summaryText, gradeDigest = gradeDigest).fullSummary
+        .ifEmpty { "同步完成，数据已离线保存" }
+}
+
+/**
+ * 同步结果弹窗底部脚注（纯函数，按本次实际同步模式说明落库结果）：
+ * - 全量 `all` / 仅课表 `courses`：真实课表落库会应用当前校区作息并刷新桌面小组件（沿用原文案）；
+ * - 仅成绩 `grades`：只保存成绩、绩点与等级考，不声称已应用作息规则或刷新小组件；
+ * - 仅考试 `exams`：只保存考试安排，同样不改课表/作息/小组件；
+ * - 其他未知模式：仅说明数据已保存，不超出实际能力承诺。
+ */
+internal fun syncCompletionFooter(mode: String, campusLabel: String): String = when (mode) {
+    "all", "courses" -> "已自动应用「$campusLabel」作息规则并刷新桌面小组件。"
+    "grades" -> "成绩、绩点与等级考已保存到本机；课表与作息规则未改动。"
+    "exams" -> "考试安排已保存到本机；课表与作息规则未改动。"
+    else -> "本次同步的数据已保存到本机。"
+}
+
 /** 旧版安装提示里的版本号（去掉可能带上的 v/V 前缀）。 */
 internal fun legacyVersionLabel(versionName: String): String =
     versionName.removePrefix("v").removePrefix("V")

@@ -8,6 +8,7 @@ import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.CourseWeekMove
 import io.github.rex25415.haiyu.schedule.model.GradeItem
+import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -36,6 +37,10 @@ class FoundationSchemaTest {
         assertTrue(settings.widgetFollowsAppLock)
         assertEquals(420, settings.dailyBriefingMinuteOfDay)
         assertTrue(settings.lastSeenNoticeKeys.isEmpty())
+        // 第 10 轮：课表同步时刻与总同步时刻分离；旧数据/新装默认 0（读取时回退 lastSyncEpochMs）
+        assertEquals(0L, settings.lastCoursesSyncEpochMs)
+        assertEquals(0L, settings.lastSyncEpochMs)
+        assertEquals(0L, effectiveCourseSyncEpochMs(settings))
         // 既有字段不受影响
         assertFalse(settings.dailyBriefingEnabled)
         // AppSettings 数据类默认 settingsVersion 仍是 0（只有新建快照/迁移后的快照才是当前版本 4）
@@ -76,6 +81,7 @@ class FoundationSchemaTest {
         assertTrue("旧 JSON 没有 widgetFollowsAppLock 时按默认 true 解析", decoded.settings.widgetFollowsAppLock)
         assertEquals(420, decoded.settings.dailyBriefingMinuteOfDay)
         assertTrue(decoded.settings.lastSeenNoticeKeys.isEmpty())
+        assertEquals("旧 JSON 没有 lastCoursesSyncEpochMs 时默认 0", 0L, decoded.settings.lastCoursesSyncEpochMs)
 
         val migrated = migrateAppSnapshot(decoded)
 
@@ -95,6 +101,8 @@ class FoundationSchemaTest {
         assertEquals(decoded.archivedTimetables, migrated.archivedTimetables)
         assertEquals("2025-2026 第一学期", migrated.settings.academicYearLabel)
         assertEquals(123456L, migrated.settings.lastSyncEpochMs)
+        assertEquals("迁移不伪造独立的课表时刻，保持 0 由读取方回退旧总同步时间", 0L, migrated.settings.lastCoursesSyncEpochMs)
+        assertEquals(123456L, effectiveCourseSyncEpochMs(migrated.settings))
         assertEquals("我的备注", migrated.grades.single().userMemo)
         assertEquals("我的笔记", migrated.courses.single().note)
         // 幂等：已迁移的快照再迁移返回同一对象
@@ -231,7 +239,9 @@ class FoundationSchemaTest {
                 widgetFollowsAppLock = false,
                 dailyBriefingEnabled = true,
                 dailyBriefingMinuteOfDay = 1290,
-                lastSeenNoticeKeys = listOf("2025-2026|notice-a", "2025-2026|notice-b")
+                lastSeenNoticeKeys = listOf("2025-2026|notice-a", "2025-2026|notice-b"),
+                lastSyncEpochMs = 1_700_000_000_000L,
+                lastCoursesSyncEpochMs = 1_699_999_000_000L
             ),
             schemaVersion = 1
         )
@@ -247,6 +257,9 @@ class FoundationSchemaTest {
         assertFalse("显式关闭的 widgetFollowsAppLock 应随 JSON 往返保留", restored.settings.widgetFollowsAppLock)
         assertEquals(1290, restored.settings.dailyBriefingMinuteOfDay)
         assertEquals(listOf("2025-2026|notice-a", "2025-2026|notice-b"), restored.settings.lastSeenNoticeKeys)
+        assertEquals(1_700_000_000_000L, restored.settings.lastSyncEpochMs)
+        assertEquals("课表同步时刻应随 JSON 往返保留", 1_699_999_000_000L, restored.settings.lastCoursesSyncEpochMs)
+        assertEquals(1_699_999_000_000L, effectiveCourseSyncEpochMs(restored.settings))
         // 未开启时也正常
         val defaultRoundTrip = json.decodeFromString(
             AppDataSnapshot.serializer(),
@@ -274,5 +287,6 @@ class FoundationSchemaTest {
         assertEquals("2025-2026 第一学期", migrated.settings.academicYearLabel)
         assertEquals(420, migrated.settings.dailyBriefingMinuteOfDay)
         assertTrue(migrated.settings.lastSeenNoticeKeys.isEmpty())
+        assertEquals(0L, migrated.settings.lastCoursesSyncEpochMs)
     }
 }
