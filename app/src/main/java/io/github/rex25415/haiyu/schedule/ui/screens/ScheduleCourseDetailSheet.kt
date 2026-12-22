@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,11 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -54,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -137,13 +141,15 @@ internal fun ScheduleCourseDetailSheet(
                                 copiedInline = false
                             }
                         }
-                        Surface(
-                            color = if (copiedInline) detailPalette.accent else detailPalette.onContainer.copy(alpha = 0.08f),
-                            shape = RoundedCornerShape(999.dp),
+                        val copyShape = RoundedCornerShape(999.dp)
+                        // 触控修正：外层 ≥48dp 可点盒承担 clickable，内层仍是原约 26dp 高的紧凑复制胶囊；
+                        // 回调与复制成功态（已复制 1.6s 后复原）完全不变。
+                        Box(
                             modifier = Modifier
                                 .padding(start = 6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable {
+                                .heightIn(min = 48.dp)
+                                .clip(copyShape)
+                                .clickable(role = Role.Button) {
                                     val summary = buildString {
                                         append("《${currentDetail.name}》\n")
                                         append("${GdouTimeRules.dayOfWeekLabel(currentDetail.dayOfWeek)} 第${currentDetail.startSection}-${currentDetail.endSection}节（${resolved.startTime}-${resolved.endTime}")
@@ -155,25 +161,31 @@ internal fun ScheduleCourseDetailSheet(
                                     }
                                     onCopyCourseInfo(summary)
                                     copiedInline = true
-                                }
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            Surface(
+                                color = if (copiedInline) detailPalette.accent else detailPalette.onContainer.copy(alpha = 0.08f),
+                                shape = copyShape
                             ) {
-                                Icon(
-                                    imageVector = if (copiedInline) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                    contentDescription = "复制本课信息",
-                                    tint = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = if (copiedInline) "已复制" else "复制",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedInline) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = "复制本课信息",
+                                        tint = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = if (copiedInline) "已复制" else "复制",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -413,16 +425,23 @@ internal fun ScheduleCourseDetailSheet(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         linkedTasks.forEach { t ->
+                            // 触控修正：整行 ≥48dp 且由 Row 的 toggleable 统一处理点按（Role.Checkbox 语义），
+                            // 内层 Checkbox 只负责 26dp 视觉并置 onCheckedChange = null，避免与行回调重复触发。
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onToggleTaskDone(t.id) }
+                                    .heightIn(min = 48.dp)
+                                    .toggleable(
+                                        value = t.isDone,
+                                        role = Role.Checkbox,
+                                        onValueChange = { onToggleTaskDone(t.id) }
+                                    )
                                     .padding(vertical = 2.dp)
                             ) {
                                 Checkbox(
                                     checked = t.isDone,
-                                    onCheckedChange = { onToggleTaskDone(t.id) },
+                                    onCheckedChange = null,
                                     modifier = Modifier.size(26.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -471,7 +490,8 @@ internal fun ScheduleCourseDetailSheet(
                         TextButton(
                             onClick = { editingInlineNote = !editingInlineNote },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
+                            // 触控修正：原 height(26.dp) 把 M3 TextButton 钳到 26dp；改为 ≥48dp 命中，文案/字号不变。
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text(
                                 text = if (editingInlineNote) "取消" else if (currentDetail.note.isBlank()) "+ 记一条" else "编辑",

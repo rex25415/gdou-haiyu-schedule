@@ -1969,7 +1969,9 @@ fun EmptyClassroomPane(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(44.dp)
+                                                // 触控修正：楼栋收藏星原 44dp 命中盒改为 48dp（图标仍 20dp）；
+                                                // 外层楼栋行本身已 heightIn(min = 48.dp)，行高不变。
+                                                .size(48.dp)
                                                 .clip(CircleShape)
                                                 .clickable(role = Role.Button) {
                                                     onToggleFavoriteBuilding(queryCampus, buildingName)

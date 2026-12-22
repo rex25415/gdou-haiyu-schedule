@@ -144,7 +144,8 @@ fun FreeSlotMatcherBottomSheet(
                                 onSavePartnerProfile("", "")
                                 onShowMessage("已清除已保存的对端课表")
                             },
-                            modifier = Modifier.size(32.dp)
+                            // 触控修正：原 32dp 外盒改为 48dp（图标仍 18dp）；这是「清除对比」低频但不可误触的操作。
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
@@ -242,7 +243,8 @@ fun FreeSlotMatcherBottomSheet(
                         IconButton(
                             onClick = { if (activeWeek > 1) activeWeek-- },
                             enabled = activeWeek > 1,
-                            modifier = Modifier.size(34.dp)
+                            // 触控修正：M3 IconButton 的最小交互尺寸会被调用方 .size(34.dp) 钳死，改为显式 48dp 命中。
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一周")
                         }
@@ -261,7 +263,7 @@ fun FreeSlotMatcherBottomSheet(
                         IconButton(
                             onClick = { if (activeWeek < totalWeeks) activeWeek++ },
                             enabled = activeWeek < totalWeeks,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一周")
                         }

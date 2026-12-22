@@ -3,6 +3,7 @@ package io.github.rex25415.haiyu.schedule.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -53,7 +54,9 @@ import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
  * 行尾固定一枚 [ScheduleScopeChip]（仅周视图显示）：把原来看不出含义的眼睛图标换成带文字的
  * `仅本周 ▾ / 全部周 ▾`（默认仅本周；两态同为 3 个全角字，宽度恒定，切换不会挤压左侧状态胶囊）。它不新增一整行：无状态时它就是这一行唯一的胶囊，
  * 有状态时与状态胶囊同一行；日视图只画所选单日，范围胶囊隐藏（设置值保持不变）。
- * 所有胶囊视觉 32dp 高，可点触控由 clickable 的外扩命中区保证（实测 ≥ 42–48dp），不额外撑高首屏。
+ * 触控命中区（第 10 轮无障碍修正）：Compose 的 clickable 不会自动外扩命中区，原注释「由外扩命中区保证」
+ * 与实现不符。现在每个胶囊改成「外层 ≥48dp 高的可点容器 + 内层 32dp 视觉胶囊居中」：文字、颜色、圆角、
+ * FlowRow 排列与回调不变，只把命中高度从 32dp 补到 48dp；每行状态胶囊因此比原来高约 16dp。
  *
  * v5.1（M-1）：范围胶囊固定在行尾后，FlowRow 的可用宽度变窄（360dp≈237dp、411dp/1.3×≈274dp）。
  * 状态胶囊文字改为最多 2 行 + 省略号（见 [STATUS_CHIP_TEXT_MAX_LINES]），长 DDL 标签的
@@ -214,13 +217,12 @@ internal fun ScheduleScopeChip(
     } else {
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.95f))
     }
-    Surface(
-        color = container,
-        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-        border = border,
+    val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    // 外层 48dp 命中盒承担 clickable / 语义，内层 Surface 保持原 32dp 视觉胶囊。
+    Box(
         modifier = modifier
-            .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+            .heightIn(min = 48.dp)
+            .clip(shape)
             .clickable(
                 role = Role.Button,
                 onClickLabel = scopeChipOnClickLabel(showNonCurrentWeekCourses),
@@ -229,35 +231,43 @@ internal fun ScheduleScopeChip(
             .semantics(mergeDescendants = true) {
                 contentDescription = scopeChipContentDescription(showNonCurrentWeekCourses)
                 stateDescription = scopeChipStateDescription(showNonCurrentWeekCourses)
-            }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+        Surface(
+            color = container,
+            shape = shape,
+            border = border,
+            modifier = Modifier.heightIn(min = 32.dp)
         ) {
-            Icon(
-                imageVector = if (showNonCurrentWeekCourses) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = scopeChipLabel(showNonCurrentWeekCourses),
-                fontSize = 11.5.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = content,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = content.copy(alpha = 0.78f),
-                modifier = Modifier.size(14.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+            ) {
+                Icon(
+                    imageVector = if (showNonCurrentWeekCourses) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = scopeChipLabel(showNonCurrentWeekCourses),
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = content,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = content.copy(alpha = 0.78f),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }
@@ -273,12 +283,12 @@ private fun ScheduleStatusChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = containerColor,
-        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+    val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    // 外层 48dp 命中盒承担 clickable / 语义；内层 Surface 保持原 32dp 视觉胶囊（文字 2 行时仍可自然长高）。
+    Box(
         modifier = modifier
-            .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
+            .heightIn(min = 48.dp)
+            .clip(shape)
             .clickable(
                 role = Role.Button,
                 onClickLabel = contentDescription,
@@ -286,31 +296,38 @@ private fun ScheduleStatusChip(
             )
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription
-            }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+        Surface(
+            color = containerColor,
+            shape = shape,
+            modifier = Modifier.heightIn(min = 32.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = text,
-                fontSize = 11.5.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.15.sp,
-                color = contentColor,
-                // M-1：长标签（如长标题临期 DDL）允许 2 行，防止尾部倒计时 / +N 被无提示硬裁；极窄/2.0× 时以省略号收尾。
-                maxLines = STATUS_CHIP_TEXT_MAX_LINES,
-                softWrap = true,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = text,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.15.sp,
+                    color = contentColor,
+                    // M-1：长标签（如长标题临期 DDL）允许 2 行，防止尾部倒计时 / +N 被无提示硬裁；极窄/2.0× 时以省略号收尾。
+                    maxLines = STATUS_CHIP_TEXT_MAX_LINES,
+                    softWrap = true,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
