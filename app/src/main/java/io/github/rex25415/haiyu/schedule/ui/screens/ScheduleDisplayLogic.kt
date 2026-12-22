@@ -375,6 +375,19 @@ internal fun isLargeFontScale(fontScale: Float): Boolean = fontScale >= LARGE_FO
  */
 internal fun defaultDayViewForFontScale(fontScale: Float): Boolean = isLargeFontScale(fontScale)
 
+/**
+ * 日视图「选中日」在真实日期跨天后的对齐规则：
+ * - 只有原来的选中日就是「旧的今天」（selectedDay == previousTodayDow）时才跟随到新的今天；
+ * - 用户手动选过别的星期（selectedDay != previousTodayDow）时保持不变，不打扰手动查看；
+ * - 跨周（如周日 7 → 周一 1）同样按星期值跟随，selectedDay 与 today 均为 1..7（周一..周日）。
+ * 调用方只在 today 真的变化时调用，并以「上一次已对齐的 today」作为 previousTodayDow 的来源。
+ */
+internal fun alignedDayAfterDateChange(
+    selectedDay: Int,
+    previousTodayDow: Int,
+    newTodayDow: Int
+): Int = if (selectedDay == previousTodayDow) newTodayDow else selectedDay
+
 /** 周网格局部 Density 使用的 fontScale：1.0× 不变；大字时封顶 1.15×（dp 尺寸不缩放）。 */
 internal fun weekGridContentFontScale(fontScale: Float): Float =
     fontScale.coerceIn(1f, WEEK_GRID_MAX_FONT_SCALE)
