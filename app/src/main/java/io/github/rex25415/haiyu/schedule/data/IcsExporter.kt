@@ -5,13 +5,75 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.CourseItem
 import java.io.File
+import java.security.MessageDigest
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+
+internal const val ICS_UID_DOMAIN = "haiyu-schedule.local"
+private const val ICS_UID_HASH_HEX_LENGTH = 24
+
+/**
+ * 稳定 UID 的课程级前缀（不含 `-w<week>@domain`）。
+ * 教务每次同步都会重新生成随机 `CourseItem.id`（调课副本也会新建 UUID），所以 UID 不能依赖 id；
+ * 这里只对跨同步稳定的语义字段做 SHA-256：学期起点（周一，决定事件日期所在学期）、课名、教师、星期、
+ * 起止节次、有效周次（排序去重）以及单周调课归属 `rescheduleMoveId`。地点/备注/学分等可变展示字段不参与，
+ * 改教室不会换 UID；改名/改时间/改周次/换学期起点时 UID 变化是新事件，符合日历语义。
+ *
+ * 完全相同语义的多门课（真重复行）按出现顺序追加稳定序号（1、2、…）后再哈希，保证不碰撞且多次导出稳定；
+ * 极少数哈希前缀碰撞会用稳定盐值重算直到唯一。前缀固定 24 位十六进制（96 bit），
+ * 连同 `-w<week>@haiyu-schedule.local` 全长 <= 52 字节，远低于 RFC 5545 的 75 octets 折行阈值。
+ */
+internal fun buildStableIcsCourseUidBases(
+    courses: List<CourseItem>,
+    semesterStartMonday: LocalDate,
+    maxWeek: Int = IMPORT_MAX_TOTAL_WEEKS
+): List<String> {
+    val occurrenceBySemantic = HashMap<String, Int>()
+    val usedBases = HashMap<String, String>()
+    return courses.map { course ->
+        val effectiveWeeks = course.weeks
+            .asSequence()
+            .filter { it in 1..maxWeek }
+            .distinct()
+            .sorted()
+            .joinToString(",")
+        val semantic = listOf(
+            "v1",
+            semesterStartMonday.toString(),
+            course.name.trim(),
+            course.teacher.trim(),
+            course.dayOfWeek.toString(),
+            course.startSection.toString(),
+            course.endSection.toString(),
+            effectiveWeeks,
+            course.rescheduleMoveId.trim()
+        ).joinToString("\u001F")
+        val occurrence = (occurrenceBySemantic[semantic] ?: 0) + 1
+        occurrenceBySemantic[semantic] = occurrence
+        val key = "$semantic\u001F#$occurrence"
+        var salt = 0
+        var base: String
+        while (true) {
+            val input = if (salt == 0) key else "$key\u001F$salt"
+            base = sha256Hex(input).take(ICS_UID_HASH_HEX_LENGTH)
+            if (usedBases.putIfAbsent(base, key) == null) break
+            salt += 1
+        }
+        base
+    }
+}
+
+private fun sha256Hex(text: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { byte -> "%02x".format(byte) }
+}
 
 object IcsExporter {
 
@@ -74,9 +136,11 @@ object IcsExporter {
         sb.append("X-WR-CALNAME:海屿空间-${escapeIcs(snapshot.settings.academicYearLabel)}\r\n")
         sb.append("X-WR-TIMEZONE:Asia/Shanghai\r\n")
 
-        snapshot.courses.forEach { course ->
+        // UID 跨同步稳定：按语义字段哈希，不依赖每次同步都重新生成的随机 course.id（S3）。
+        val uidBases = buildStableIcsCourseUidBases(snapshot.courses, startMonday, safeTotalWeeks)
+        snapshot.courses.forEachIndexed { courseIndex, course ->
             // 星期越界（非 1..7）的脏课程不生成事件，避免把日期推到本周之外。
-            if (course.dayOfWeek !in IMPORT_MIN_DAY_OF_WEEK..IMPORT_MAX_DAY_OF_WEEK) return@forEach
+            if (course.dayOfWeek !in IMPORT_MIN_DAY_OF_WEEK..IMPORT_MAX_DAY_OF_WEEK) return@forEachIndexed
             val resolved = GdouTimeRules.resolveCourseTime(course, campus)
             val startTime = GdouTimeRules.parseLocalTime(resolved.startTime)
             val endTime = GdouTimeRules.parseLocalTime(resolved.endTime)
@@ -109,7 +173,7 @@ object IcsExporter {
                         if (course.note.isNotBlank()) add("备注：${course.note}")
                     }
                     sb.append("BEGIN:VEVENT\r\n")
-                    sb.append("UID:${escapeIcs("${course.id}-w${week}@haiyu-schedule.local")}\r\n")
+                    sb.append("UID:${uidBases[courseIndex]}-w${week}@${ICS_UID_DOMAIN}\r\n")
                     sb.append("DTSTAMP:${nowStamp}\r\n")
                     sb.append("DTSTART:${dtStart}\r\n")
                     sb.append("DTEND:${dtEnd}\r\n")
