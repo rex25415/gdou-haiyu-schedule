@@ -138,6 +138,9 @@ fun HaiyuApp(
     // 网页层是否已明确落在 WebVPN 拒绝页；关闭弹窗时随事件交给父页，避免「关掉就失忆」。
     var activeWebSheetDenied by remember { mutableStateOf(false) }
     var lastGradeSkipReason by rememberSaveable { mutableStateOf<String?>(null) }
+    // 同步结果摘要提升到根层：长同步跑在根 scope，切走「教务」Tab 后该页组合会被销毁；
+    // 结果暂存在这里，非活跃时用完整摘要 toast 提示，回到教务页仍能弹出同一套结果对话框（含成绩变化与跳转）。
+    var pendingSyncCompletion by remember { mutableStateOf<SyncCompletionResult?>(null) }
 
     // In-App GitHub Releases Updater state
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
@@ -728,6 +731,8 @@ fun HaiyuApp(
                                     },
                                     onExamsSynced = { exams -> ui.replaceSyncedExams(exams) },
                                     onGradeSkipReasonChanged = { reason -> lastGradeSkipReason = reason },
+                                    pendingSyncCompletion = pendingSyncCompletion,
+                                    onPendingSyncCompletionChanged = { pendingSyncCompletion = it },
                                     onShowMessage = { msg ->
                                         extractGradeSkipReason(msg)?.let { lastGradeSkipReason = it }
                                         showToast(msg)
@@ -1094,6 +1099,7 @@ fun HaiyuApp(
                     cancelHostSync()
                     ui.clearJwBrowserSession()
                     isJwLoggedIn = false
+                    pendingSyncCompletion = null
                     showToast("已退出教务账号并清除登录缓存，本地课表与成绩不受影响")
                 }
             )

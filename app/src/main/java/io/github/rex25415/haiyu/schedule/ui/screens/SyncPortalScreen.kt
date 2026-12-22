@@ -115,6 +115,9 @@ import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
 import io.github.rex25415.haiyu.schedule.ui.HaiyuLogoutConfirmDialog
+import io.github.rex25415.haiyu.schedule.ui.SyncCompletionResult
+import io.github.rex25415.haiyu.schedule.ui.syncCompletedMessage
+import io.github.rex25415.haiyu.schedule.ui.syncCompletionFooter
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
@@ -185,6 +188,9 @@ fun SyncPortalScreen(
     onGradesSynced: (List<GradeItem>, List<LevelExamItem>) -> String?,
     onExamsSynced: (List<ExamItem>) -> Unit,
     onGradeSkipReasonChanged: (String?) -> Unit = {},
+    /** 根层暂存的同步结果摘要：切走教务 Tab 后完成的长同步回来仍可弹出同一套结果对话框。 */
+    pendingSyncCompletion: SyncCompletionResult? = null,
+    onPendingSyncCompletionChanged: (SyncCompletionResult?) -> Unit = {},
     onShowMessage: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenCampusServices: () -> Unit = {},
     onOpenShareCode: () -> Unit = {},
@@ -242,7 +248,6 @@ fun SyncPortalScreen(
     var pendingAutoActionAfterAuth by remember { mutableStateOf<String?>(null) } // "quick" | "all" | "courses" | "exams" | "empty_room" | null
     var returnScheduleAfterQuickRefresh by remember { mutableStateOf(false) }
     var termOptionsDialog by remember { mutableStateOf<TermOptionsPayload?>(null) }
-    var syncSuccessSummary by remember { mutableStateOf<String?>(null) }
     var evalInterceptBanner by remember { mutableStateOf<String?>(null) }
     var showSingleSyncMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -263,6 +268,8 @@ fun SyncPortalScreen(
     var emptyClassroomSummary by remember { mutableStateOf("") }
     // 首查/刷新失败时保留原因，提供给空教室面板做持久内联错误态；新查询开始时清空。
     var emptyClassroomQueryError by remember { mutableStateOf<String?>(null) }
+    // 该错误是否来自登录态过期（AuthExpired）：重新认证成功（Ready）后必须清掉，避免继续显示「请先完成教务登录」。
+    var emptyClassroomAuthExpired by remember { mutableStateOf(false) }
     var inspectedClassroom by remember { mutableStateOf<ClassroomDaySchedule?>(null) }
     var isInspectingRoom by remember { mutableStateOf(false) }
     var isQueryingEmptyRooms by remember { mutableStateOf(false) }
@@ -545,8 +552,11 @@ fun SyncPortalScreen(
                 if (gOk != null) {
                     val gradeDigest = onGradesSynced(gOk.data.grades, gOk.data.levelExams)
                     extractGradeSkipReason(res.summaryText)?.let { onGradeSkipReasonChanged(it) }
-                    syncSuccessSummary = if (gradeDigest != null) res.summaryText + " · " + gradeDigest else res.summaryText
-                    if (!isScreenActive) onShowMessage(if (gradeDigest != null) "成绩同步完成 · $gradeDigest" else "成绩同步完成")
+                    // 活跃：结果交给根层状态弹出完整结果对话框（含成绩变化）；非活跃：完整摘要 + 成绩变化摘要 toast。
+                    syncCompletedMessage(res.summaryText, gradeDigest, isScreenActive)?.let(onShowMessage)
+                    onPendingSyncCompletionChanged(
+                        SyncCompletionResult(summaryText = res.summaryText, gradeDigest = gradeDigest, mode = mode)
+                    )
                 } else {
                     onShowMessage(res.errorText ?: "成绩同步失败")
                 }
@@ -619,12 +629,22 @@ fun SyncPortalScreen(
                         sessionLatencyMs = result.latencyMs
                         lastWebVpnDenied = false
                         sessionStatusHint = "连接正常"
+                        // Q1：空教室查询曾因登录态过期失败并引导重新认证 —— 现在已登录成功，
+                        // 旧的「请先完成教务登录…」错误已失真，必须清掉，避免空态继续展示旧原因。
+                        if (emptyClassroomAuthExpired) {
+                            emptyClassroomQueryError = null
+                            emptyClassroomAuthExpired = false
+                        }
                         if (autoTriggerAction) {
                             val pending = pendingAutoActionAfterAuth
                             pendingAutoActionAfterAuth = null
                             when (pending) {
                                 "quick" -> runQuickRefreshInWorkbench(result.channel)
-                                "empty_room" -> activePortalMode = 1
+                                "empty_room" -> {
+                                    activePortalMode = 1
+                                    emptyClassroomQueryError = null
+                                    emptyClassroomAuthExpired = false
+                                }
                                 "all", "courses", "exams" -> startSyncFlow(pending)
                                 else -> startSyncFlow("all")
                             }
@@ -1059,6 +1079,7 @@ fun SyncPortalScreen(
                         emptyQueryJob?.cancel()
                         isQueryingEmptyRooms = true
                         emptyClassroomQueryError = null
+                        emptyClassroomAuthExpired = false
                         emptyQueryJob = scope.launch {
                             try {
                                 when (
@@ -1081,6 +1102,7 @@ fun SyncPortalScreen(
                                     }
                                     is NativeCallResult.AuthExpired -> if (emptyQueryGate.isCurrent(queryToken)) {
                                         emptyClassroomQueryError = res.message
+                                        emptyClassroomAuthExpired = true
                                         sessionState = PortalSessionUiState.NEEDS_AUTH
                                         recordWebVpnDenied(res.isWebVpnDenied)
                                         if (res.isWebVpnDenied) {
@@ -1846,9 +1868,32 @@ fun SyncPortalScreen(
             onDismiss = { showLogoutConfirm = false },
             onConfirm = {
                 showLogoutConfirm = false
+                // F1：退出/清除登录缓存前先作废所有在途请求并取消对应协程——
+                // - 旧 verify 回来时 token 已失效（verifyGate.invalidate），不得把刚设置的 NEEDS_AUTH
+                //   覆盖成 NETWORK_ERROR（引擎 epoch 仍会把底层结果改写成「会话已退出，请求已作废」，这里在 UI 层丢弃）；
+                // - 在途空教室查询 / 查房结果同样作废，不得在退出后回写结果或重新弹出认证弹层；
+                // - 被取消协程的 finally 因 token 失效不会再回写 loading 标记，因此这里显式复位。
+                verifyGate.invalidate()
+                verifyJob?.cancel()
+                verifyJob = null
+                emptyQueryGate.invalidate()
+                emptyQueryJob?.cancel()
+                emptyQueryJob = null
+                inspectRoomGate.invalidate()
+                inspectRoomJob?.cancel()
+                inspectRoomJob = null
+                // 在途的通道探测/切换也不再自动发起校验或提示切换结果。
+                channelIntentGate.invalidate()
+                isPostAuthConnecting = false
+                isQueryingEmptyRooms = false
+                isInspectingRoom = false
+                inspectedClassroom = null
+                emptyClassroomQueryError = null
+                emptyClassroomAuthExpired = false
                 nativeEngine.clearAllCookiesAndCache()
                 try { android.webkit.WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
                 sessionState = PortalSessionUiState.NEEDS_AUTH
+                sessionLatencyMs = null
                 lastWebVpnDenied = false
                 evalInterceptBanner = null
                 pendingAutoActionAfterAuth = null
@@ -2042,11 +2087,13 @@ fun SyncPortalScreen(
                         termOptionsDialog = null
                         if (yOpt != null && sOpt != null) {
                             val label = "${yOpt.text} ${sOpt.text}"
+                            // 先捕获本次同步模式：切走 Tab 后本页状态会随组合销毁，结果摘要/跳转仍须按原模式呈现。
+                            val resultMode = pendingSyncMode
                             launchHostSync syncBlock@{
                                 syncStatusText = "正在同步 $label 数据..."
                                 val outcome = nativeEngine.syncModules(
                                     channel = activeChannel,
-                                    mode = pendingSyncMode,
+                                    mode = resultMode,
                                     academicYear = yOpt.value,
                                     semesterCode = sOpt.value,
                                     termLabel = label,
@@ -2071,7 +2118,7 @@ fun SyncPortalScreen(
                                             channel = activeChannel,
                                             resumeUrl = expired.resumeUrl,
                                             isMfa = expired.isMfa,
-                                            autoActionAfter = pendingSyncMode
+                                            autoActionAfter = resultMode
                                         )
                                     } else {
                                         onShowMessage(
@@ -2106,8 +2153,16 @@ fun SyncPortalScreen(
                                 }
                                 if (outcome.summaryText.isNotBlank()) {
                                     extractGradeSkipReason(outcome.summaryText)?.let { onGradeSkipReasonChanged(it) }
-                                    syncSuccessSummary = if (gradeDigest != null) outcome.summaryText + " · " + gradeDigest else outcome.summaryText
-                                    if (!isScreenActive) onShowMessage("同步完成，数据已离线保存")
+                                    // U2：页面还在 → 根层结果状态弹出完整结果对话框（不重复 toast）；
+                                    // 已切走 Tab → 根层保留结果待回到教务页再弹，同时 toast 必须带完整摘要 + 成绩变化摘要。
+                                    syncCompletedMessage(outcome.summaryText, gradeDigest, isScreenActive)?.let(onShowMessage)
+                                    onPendingSyncCompletionChanged(
+                                        SyncCompletionResult(
+                                            summaryText = outcome.summaryText,
+                                            gradeDigest = gradeDigest,
+                                            mode = resultMode
+                                        )
+                                    )
                                 } else {
                                     onShowMessage(outcome.errorText ?: "同步未获取到有效数据")
                                 }
@@ -2123,16 +2178,17 @@ fun SyncPortalScreen(
     }
 
     // Sync Completion Summary Dialog (ONLY AlertDialog, ZERO overlapping Snackbar!)
-    if (syncSuccessSummary != null) {
-        val rawBody = syncSuccessSummary!!.removePrefix("同步完成：").trim()
+    // 摘要来自根层状态：切走教务 Tab 后完成的同步回来自动弹出同一套结果对话框（含成绩变化与查看成绩/考试/课表）。
+    pendingSyncCompletion?.let { completion ->
+        val rawBody = completion.fullSummary.removePrefix("同步完成：").trim()
         val bulletLines = rawBody.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
-        val confirmLabel = when (pendingSyncMode) {
+        val confirmLabel = when (completion.mode) {
             "grades" -> "查看成绩"
             "exams" -> "查看考试"
             else -> "查看课表"
         }
         AlertDialog(
-            onDismissRequest = { syncSuccessSummary = null },
+            onDismissRequest = { onPendingSyncCompletionChanged(null) },
             title = { Text("数据已离线保存") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2146,7 +2202,7 @@ fun SyncPortalScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "已自动应用「${settings.campus.label}」作息规则并刷新桌面小组件。",
+                        text = syncCompletionFooter(completion.mode, settings.campus.label),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -2155,8 +2211,8 @@ fun SyncPortalScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        syncSuccessSummary = null
-                        when (pendingSyncMode) {
+                        onPendingSyncCompletionChanged(null)
+                        when (completion.mode) {
                             "grades" -> onSyncFinishedJumpAcademic(1)
                             "exams" -> onSyncFinishedJumpAcademic(2)
                             else -> onSyncFinishedJumpSchedule()
@@ -2165,7 +2221,7 @@ fun SyncPortalScreen(
                 ) { Text(confirmLabel) }
             },
             dismissButton = {
-                TextButton(onClick = { syncSuccessSummary = null }) { Text("留在此页") }
+                TextButton(onClick = { onPendingSyncCompletionChanged(null) }) { Text("留在此页") }
             }
         )
     }
