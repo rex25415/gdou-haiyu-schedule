@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
@@ -40,6 +41,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -253,7 +257,21 @@ private fun AgendaItemCard(
         .fillMaxWidth()
         .then(
             if (isTask) {
-                Modifier.clickable(role = Role.Checkbox) { onToggleTaskDone(item.id) }
+                // 顺手 3：DDL 行用 toggleable 暴露复选框角色 + 切换动作，并补读屏可听的状态与操作标签；
+                // 行为保持不变：点按一次即标记完成（该项随后从议程消失）。
+                Modifier
+                    .toggleable(
+                        value = false,
+                        role = Role.Checkbox,
+                        onValueChange = { onToggleTaskDone(item.id) }
+                    )
+                    .semantics {
+                        stateDescription = "未完成，点按标记完成"
+                        onClick(label = "标记完成") {
+                            onToggleTaskDone(item.id)
+                            true
+                        }
+                    }
             } else {
                 Modifier.clickable(role = Role.Button) { onOpenDate(item.date) }
             }

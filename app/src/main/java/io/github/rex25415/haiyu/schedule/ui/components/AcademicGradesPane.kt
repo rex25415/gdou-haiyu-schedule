@@ -55,9 +55,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -133,6 +137,16 @@ internal fun filterAcademicGrades(
         termMatch && natureMatch && queryMatch
     }
 }
+
+/**
+ * 学业子 Tab 切走再回来 / 进程重建后，[termTags]（可选的学期列表）可能因同步而变化：
+ * - 原来选中的学期仍在新列表里：保留选择（rememberSaveable 恢复的值不被无条件重置）；
+ * - 已不存在的学期（或首次进入）：回落到「全部学期」。
+ */
+internal fun alignedSelectedTerm(
+    selectedTerm: String,
+    termTags: List<String>
+): String = if (selectedTerm in termTags) selectedTerm else "全部学期"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -214,20 +228,34 @@ internal fun AcademicGradesPane(
     val termTags = remember(grades) {
         listOf("全部学期") + grades.map { "${it.academicYear} ${it.semester}" }.distinct().sortedDescending()
     }
-    var selectedTerm by remember(termTags) { mutableStateOf("全部学期") }
-    var selectedNatureFilter by remember { mutableStateOf(GradeNatureFilter.ALL) }
-    var calcMode by remember { mutableStateOf(GpaCalcMode.EFFECTIVE_BEST) }
-    var searchQuery by remember { mutableStateOf("") }
-    var showSearchField by remember { mutableStateOf(false) }
+    // U5：成绩页筛选 / 口径 / 搜索状态用 rememberSaveable，配合 AcademicScreen 的
+    // rememberSaveableStateHolder：切到考试/作业再切回成绩时保持原筛选与搜索。
+    // 注意：rememberSaveable 不接收 termTags 作为 key（否则 termTags 变化会清掉恢复值），
+    // 改为下面的 LaunchedEffect(termTags) 只在已选学期不再存在时回落「全部学期」。
+    var selectedTerm by rememberSaveable { mutableStateOf("全部学期") }
+    var selectedNatureFilter by rememberSaveable { mutableStateOf(GradeNatureFilter.ALL) }
+    var calcMode by rememberSaveable { mutableStateOf(GpaCalcMode.EFFECTIVE_BEST) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showSearchField by rememberSaveable { mutableStateOf(false) }
     var showTermDropdown by remember { mutableStateOf(false) }
     var showCalcModeDropdown by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showAnalyticsSheet by remember { mutableStateOf(false) }
     var showPracticeSheet by remember { mutableStateOf(false) }
     var showDedupDetailDialog by remember { mutableStateOf(false) }
-    var collapsedTerms by remember { mutableStateOf(setOf<String>()) }
+    var collapsedTerms by rememberSaveable(
+        stateSaver = listSaver(
+            save = { it.toList() },
+            restore = { it.toSet() }
+        )
+    ) { mutableStateOf(setOf<String>()) }
     var selectedGradeDetail by remember { mutableStateOf<GradeItem?>(null) }
     var showEditTargetsDialog by remember { mutableStateOf(false) }
+
+    // 同步新增/移除学期后：选中项仍在 tags 中则保留，已不存在才回到「全部学期」（沿用原重置语义）。
+    LaunchedEffect(termTags) {
+        selectedTerm = alignedSelectedTerm(selectedTerm, termTags)
+    }
 
     val retakeOrFailedCount = remember(grades) { grades.count { isRetakeOrFailedGrade(it) } }
 
@@ -1405,89 +1433,99 @@ internal fun EmptyAcademicHint(
     extraNotice: String? = null,
     onJumpToSync: () -> Unit
 ) {
-    Column(
+    // 空态可纵向滚动并保持居中（与 TasksContent 空态同款）：小屏 / 1.3×、2.0× 大字号下
+    // 标题、说明、跳过提示与「前往广海教务同步」主 CTA 不会被挤出视口且始终可达；1.0× 下布局等价。
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = HaiyuEditorial.PageHorizontal, vertical = 24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.Center
     ) {
-        HaiyuTideMark(
-            modifier = Modifier.width(76.dp).height(26.dp),
-            color = MaterialTheme.colorScheme.primary,
-            alpha = 0.6f,
-            strokeWidth = 1.3.dp
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(48.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = HaiyuEditorial.PageHorizontal, vertical = 24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.School,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = desc,
-            style = MaterialTheme.typography.bodySmall,
-            lineHeight = 19.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 340.dp)
-        )
-        if (!extraNotice.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(12.dp))
+            HaiyuTideMark(
+                modifier = Modifier.width(76.dp).height(26.dp),
+                color = MaterialTheme.colorScheme.primary,
+                alpha = 0.6f,
+                strokeWidth = 1.3.dp
+            )
+            Spacer(modifier = Modifier.height(16.dp))
             Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                border = BorderStroke(
-                    HaiyuEditorial.Hairline,
-                    MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.14f)
-                ),
-                modifier = Modifier
-                    .widthIn(max = 480.dp)
-                    .fillMaxWidth()
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(48.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Info,
+                        imageVector = Icons.Rounded.School,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.size(16.dp).padding(top = 2.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = extraNotice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(18.dp))
-        Button(
-            onClick = onJumpToSync,
-            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-            modifier = Modifier.heightIn(min = 48.dp)
-        ) {
-            Text("前往广海教务同步")
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodySmall,
+                lineHeight = 19.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 340.dp)
+            )
+            if (!extraNotice.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                    border = BorderStroke(
+                        HaiyuEditorial.Hairline,
+                        MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.14f)
+                    ),
+                    modifier = Modifier
+                        .widthIn(max = 480.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(16.dp).padding(top = 2.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = extraNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+            Button(
+                onClick = onJumpToSync,
+                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("前往广海教务同步")
+            }
         }
     }
 }

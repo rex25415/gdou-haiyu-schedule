@@ -70,7 +70,15 @@ fun TimetableArchiveSheet(
     val selectedArchive = selectedArchiveId?.let { id -> sortedArchives.firstOrNull { it.id == id } }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        // 详情态下系统返回 / 点遮罩 / 下滑只回到档案列表，不直接关掉整个「历史学期课表」Sheet；
+        // 列表态才交给调用方关闭。
+        onDismissRequest = {
+            if (selectedArchiveId != null) {
+                selectedArchiveId = null
+            } else {
+                onDismiss()
+            }
+        },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         if (selectedArchive != null) {
@@ -346,7 +354,8 @@ private fun ArchiveDetailContent(
             .padding(bottom = 14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+            // 返回键触控区 ≥48dp（仅外盒从 38dp 补到 48dp，箭头图标仍为 22dp，视觉不变）。
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "返回历史学期列表",

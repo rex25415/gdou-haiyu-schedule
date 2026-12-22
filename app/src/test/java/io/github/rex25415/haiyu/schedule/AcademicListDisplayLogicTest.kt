@@ -7,6 +7,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.GRADES_PRIVACY_ONCE_TEXT
 import io.github.rex25415.haiyu.schedule.ui.components.GpaCalcMode
 import io.github.rex25415.haiyu.schedule.ui.components.GradeNatureFilter
 import io.github.rex25415.haiyu.schedule.ui.components.SupersededGradeInfo
+import io.github.rex25415.haiyu.schedule.ui.components.alignedSelectedTerm
 import io.github.rex25415.haiyu.schedule.ui.components.compactGradeDedupHint
 import io.github.rex25415.haiyu.schedule.ui.components.computeGradeMetrics
 import io.github.rex25415.haiyu.schedule.ui.components.deduplicateEffectiveGrades
@@ -374,5 +375,26 @@ class AcademicListDisplayLogicTest {
         assertEquals("隐私遮罩已开启 · 成绩仅本次可见", GRADES_PRIVACY_ONCE_TEXT)
         assertTrue(GRADES_PRIVACY_ONCE_TEXT.contains("仅本次可见"))
         assertEquals("重新隐藏", GRADES_PRIVACY_HIDE_LABEL)
+    }
+
+    // -----------------------------------------------------------------------
+    // U5 学业子 Tab 状态保留：已选学期在学期列表变化后的对齐
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun alignedSelectedTerm_keepsSelectionThatStillExistsAfterTabSwitchOrSync() {
+        val tags = listOf("全部学期", "2025-2026 2", "2025-2026 1")
+        // 切成绩 → 考试 → 回成绩：rememberSaveable 恢复的学期仍在 tags 中，必须保留。
+        assertEquals("2025-2026 2", alignedSelectedTerm("2025-2026 2", tags))
+        assertEquals("全部学期", alignedSelectedTerm("全部学期", tags))
+    }
+
+    @Test
+    fun alignedSelectedTerm_fallsBackToAllTermsOnlyWhenSelectedTermDisappeared() {
+        val tagsWithoutOldTerm = listOf("全部学期", "2025-2026 2")
+        // 同步移除/更换学期后，原来选中的「2025-2026 1」不再存在 → 回落「全部学期」。
+        assertEquals("全部学期", alignedSelectedTerm("2025-2026 1", tagsWithoutOldTerm))
+        // 空列表（例如仅剩等级考/实践记录）同样安全回落。
+        assertEquals("全部学期", alignedSelectedTerm("2025-2026 2", listOf("全部学期")))
     }
 }

@@ -57,6 +57,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +140,9 @@ fun AcademicScreen(
     var tabIndex by remember {
         mutableIntStateOf(if (requestedSubTab in 0..2) requestedSubTab else smartDefaultTab)
     } // 0 = Tasks DDL, 1 = Grades & GPA, 2 = Exams
+    // U5：三个子 Tab 的内容各自通过 SaveableStateProvider 保留 rememberSaveable 状态，
+    // 切到考试/作业再切回成绩时，学期/性质筛选、GPA 口径、搜索与作业搜索/筛选不丢。
+    val subTabStateHolder = rememberSaveableStateHolder()
     LaunchedEffect(subTabRequestNonce) {
         if (subTabRequestNonce > 0 && requestedSubTab in 0..2) {
             tabIndex = requestedSubTab
@@ -299,62 +304,64 @@ fun AcademicScreen(
                 )
             }
 
-            when (tabIndex) {
-                0 -> TasksContent(
-                    tasks = snapshot.tasks,
-                    now = nowDateTime,
-                    onAddClick = {
-                        editingTask = null
-                        showAddTaskDialog = true
-                    },
-                    onEditTask = { task ->
-                        editingTask = task
-                        showAddTaskDialog = true
-                    },
-                    onToggleDone = onToggleTaskDone,
-                    onDeleteTask = { id ->
-                        pendingDeleteTask = snapshot.tasks.firstOrNull { it.id == id }
-                    },
-                    onPostponeTask = { task ->
-                        postponeTaskOneDay(task)?.let(onAddTask)
-                    },
-                    onClearCompleted = { showClearCompletedConfirm = true }
-                )
+            subTabStateHolder.SaveableStateProvider(key = tabIndex) {
+                when (tabIndex) {
+                    0 -> TasksContent(
+                        tasks = snapshot.tasks,
+                        now = nowDateTime,
+                        onAddClick = {
+                            editingTask = null
+                            showAddTaskDialog = true
+                        },
+                        onEditTask = { task ->
+                            editingTask = task
+                            showAddTaskDialog = true
+                        },
+                        onToggleDone = onToggleTaskDone,
+                        onDeleteTask = { id ->
+                            pendingDeleteTask = snapshot.tasks.firstOrNull { it.id == id }
+                        },
+                        onPostponeTask = { task ->
+                            postponeTaskOneDay(task)?.let(onAddTask)
+                        },
+                        onClearCompleted = { showClearCompletedConfirm = true }
+                    )
 
-                1 -> io.github.rex25415.haiyu.schedule.ui.components.AcademicGradesPane(
-                    grades = snapshot.grades,
-                    isDark = isDark,
-                    levelExams = snapshot.levelExams,
-                    practiceCourses = snapshot.practiceCourses,
-                    creditTargets = snapshot.settings.creditTargets,
-                    lastGradeSkipReason = lastGradeSkipReason,
-                    onJumpToSync = onJumpToSync,
-                    onUpdateGrade = onUpdateGrade,
-                    onUpdateCreditTargets = onUpdateCreditTargets,
-                    onDeleteGrade = onDeleteGrade,
-                    privacyShieldEnabled = privacyShieldEnabled,
-                    gradesRevealed = gradesRevealedForVisit,
-                    onRevealGrades = { gradesRevealedForVisit = true },
-                    onHideGrades = { gradesRevealedForVisit = false }
-                )
+                    1 -> io.github.rex25415.haiyu.schedule.ui.components.AcademicGradesPane(
+                        grades = snapshot.grades,
+                        isDark = isDark,
+                        levelExams = snapshot.levelExams,
+                        practiceCourses = snapshot.practiceCourses,
+                        creditTargets = snapshot.settings.creditTargets,
+                        lastGradeSkipReason = lastGradeSkipReason,
+                        onJumpToSync = onJumpToSync,
+                        onUpdateGrade = onUpdateGrade,
+                        onUpdateCreditTargets = onUpdateCreditTargets,
+                        onDeleteGrade = onDeleteGrade,
+                        privacyShieldEnabled = privacyShieldEnabled,
+                        gradesRevealed = gradesRevealedForVisit,
+                        onRevealGrades = { gradesRevealedForVisit = true },
+                        onHideGrades = { gradesRevealedForVisit = false }
+                    )
 
-                else -> io.github.rex25415.haiyu.schedule.ui.components.AcademicExamsPane(
-                    exams = snapshot.exams,
-                    now = nowDateTime.withSecond(0).withNano(0),
-                    semesterStartDate = snapshot.settings.semesterStartDate,
-                    totalWeeks = snapshot.settings.totalWeeks,
-                    onJumpToSync = onJumpToSync,
-                    onEditExam = { exam ->
-                        editingExam = exam
-                        showAddExamDialog = true
-                    },
-                    onDeleteExam = { id ->
-                        pendingDeleteExam = snapshot.exams.firstOrNull { it.id == id }
-                    },
-                    onToggleExamPin = onToggleExamPin,
-                    onCopyExamsText = onCopyExamsText,
-                    onJumpToExamWeek = onJumpToExamWeek
-                )
+                    else -> io.github.rex25415.haiyu.schedule.ui.components.AcademicExamsPane(
+                        exams = snapshot.exams,
+                        now = nowDateTime.withSecond(0).withNano(0),
+                        semesterStartDate = snapshot.settings.semesterStartDate,
+                        totalWeeks = snapshot.settings.totalWeeks,
+                        onJumpToSync = onJumpToSync,
+                        onEditExam = { exam ->
+                            editingExam = exam
+                            showAddExamDialog = true
+                        },
+                        onDeleteExam = { id ->
+                            pendingDeleteExam = snapshot.exams.firstOrNull { it.id == id }
+                        },
+                        onToggleExamPin = onToggleExamPin,
+                        onCopyExamsText = onCopyExamsText,
+                        onJumpToExamWeek = onJumpToExamWeek
+                    )
+                }
             }
         }
     }
@@ -596,8 +603,9 @@ private fun TasksContent(
     }
 
     val today = now.toLocalDate()
-    var taskQuery by remember { mutableStateOf("") }
-    var taskFilter by remember { mutableStateOf(TaskListFilter.ALL) }
+    // U5：作业搜索词与筛选 chip 随子 Tab 切换 / 旋屏 / 进程重建保留（由外层 SaveableStateProvider 承载）。
+    var taskQuery by rememberSaveable { mutableStateOf("") }
+    var taskFilter by rememberSaveable { mutableStateOf(TaskListFilter.ALL) }
     val pendingCount = remember(tasks) { tasks.count { !it.isDone } }
     val doneCount = remember(tasks) { tasks.count { it.isDone } }
     val filteredTasks = remember(tasks, taskQuery, taskFilter, now) {

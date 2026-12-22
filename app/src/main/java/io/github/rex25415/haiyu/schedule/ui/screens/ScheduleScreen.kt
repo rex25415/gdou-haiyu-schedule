@@ -282,6 +282,20 @@ fun ScheduleScreen(
 
     val selectedWeek = selectedWeekState.coerceIn(1, totalWeeks)
     var selectedDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
+    // U1 日视图跨天跟随：只有原本停在「旧的今天」时才跟随新的今天；用户手动选的星期不被打扰。
+    // 进程重建时 lastAlignedToday 直接以当前 today 初始化，不会把 rememberSaveable 恢复的选中日冲掉。
+    var lastAlignedToday by remember { mutableStateOf(today) }
+    LaunchedEffect(today) {
+        val previousToday = lastAlignedToday
+        lastAlignedToday = today
+        if (previousToday != today) {
+            selectedDayOfWeek = alignedDayAfterDateChange(
+                selectedDay = selectedDayOfWeek,
+                previousTodayDow = previousToday.dayOfWeek.value,
+                newTodayDow = today.dayOfWeek.value
+            )
+        }
+    }
     var showWeekPicker by remember { mutableStateOf(false) }
     var showToolsMenu by remember { mutableStateOf(false) }
     var showBellRefDialog by remember { mutableStateOf(false) }

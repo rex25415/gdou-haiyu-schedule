@@ -8,6 +8,7 @@ import io.github.rex25415.haiyu.schedule.data.TermWeekInfo
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleHeroKind
+import io.github.rex25415.haiyu.schedule.ui.screens.alignedDayAfterDateChange
 import io.github.rex25415.haiyu.schedule.ui.screens.buildScheduleHeroState
 import io.github.rex25415.haiyu.schedule.ui.screens.compactClassGroupLabel
 import io.github.rex25415.haiyu.schedule.ui.screens.conflictChipLabel
@@ -535,6 +536,40 @@ class ScheduleDisplayLogicTest {
         )
         assertEquals("地点待定", state.locationText)
         assertTrue(state.accessibilityLabel.contains("地点待定"))
+    }
+
+    // -----------------------------------------------------------------------
+    // U1 日视图「选中日」跨天对齐
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun alignedDay_stayingOnTodayFollowsNewToday() {
+        // 周一(1) → 周二(2)：原来停在今天，跟随到新的今天。
+        assertEquals(2, alignedDayAfterDateChange(selectedDay = 1, previousTodayDow = 1, newTodayDow = 2))
+        // 周中任意一天同样跟随。
+        assertEquals(4, alignedDayAfterDateChange(selectedDay = 3, previousTodayDow = 3, newTodayDow = 4))
+    }
+
+    @Test
+    fun alignedDay_selectedOtherDayIsNotDisturbed() {
+        // 用户手动选了周五(5)，跨天只换 today：保持周五。
+        assertEquals(5, alignedDayAfterDateChange(selectedDay = 5, previousTodayDow = 1, newTodayDow = 2))
+        // 即使用户选的恰好是新的今天，但原来不是停在旧今天，也不额外改写（结果本就相同）。
+        assertEquals(2, alignedDayAfterDateChange(selectedDay = 2, previousTodayDow = 1, newTodayDow = 2))
+    }
+
+    @Test
+    fun alignedDay_sundayToMondayFollowsAcrossWeekBoundary() {
+        // 周日(7) 停在今天 → 跨周后的周一(1)，选中日跟随到新一周的周一。
+        assertEquals(1, alignedDayAfterDateChange(selectedDay = 7, previousTodayDow = 7, newTodayDow = 1))
+        // 周日手动选了周三(3)：跨周不打扰。
+        assertEquals(3, alignedDayAfterDateChange(selectedDay = 3, previousTodayDow = 7, newTodayDow = 1))
+    }
+
+    @Test
+    fun alignedDay_sameDayIsUnchanged() {
+        assertEquals(3, alignedDayAfterDateChange(selectedDay = 3, previousTodayDow = 3, newTodayDow = 3))
+        assertEquals(6, alignedDayAfterDateChange(selectedDay = 6, previousTodayDow = 3, newTodayDow = 3))
     }
 
     // -----------------------------------------------------------------------
