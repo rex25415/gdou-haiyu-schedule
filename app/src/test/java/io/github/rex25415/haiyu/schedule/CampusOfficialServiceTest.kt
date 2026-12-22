@@ -1,6 +1,11 @@
 package io.github.rex25415.haiyu.schedule
 
+import io.github.rex25415.haiyu.schedule.data.CampusCalendarEntry
+import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
+import io.github.rex25415.haiyu.schedule.data.CampusOfficialFeed
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
+import io.github.rex25415.haiyu.schedule.data.mergeOfficialFeed
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -86,6 +91,143 @@ class CampusOfficialServiceTest {
         assertFalse(CampusOfficialService.isAllowedExternalPortalUrl("https://gdou.edu.cn.phish.com/"))
         assertFalse(CampusOfficialService.isAllowedExternalPortalUrl("javascript:alert(1)"))
         assertFalse(CampusOfficialService.isAllowedExternalPortalUrl(""))
+    }
+
+    // ---------------- Q3：公告回退不能冒充新鲜 ----------------
+
+    private val oldNotice = CampusNoticeItem(
+        title = "往期公告",
+        date = "2026-11-01",
+        url = "https://jwc.gdou.edu.cn/info/1166/13000.htm"
+    )
+    private val oldCalendar = CampusCalendarEntry(
+        title = "广东海洋大学2025-2026学年校历表",
+        publishDate = "2025-04-23",
+        articleUrl = "https://jwc.gdou.edu.cn/info/1167/10533.htm"
+    )
+
+    @Test
+    fun mergeOfficialFeed_noticeFallbackKeepsOldTimestampWhileCalendarRefreshes() {
+        val oldFetchedAt = 1_700_000_000_000L
+        val nowMs = oldFetchedAt + 60 * 60 * 1000L
+        val existing = CampusOfficialFeed(
+            notices = listOf(oldNotice),
+            latestCalendar = oldCalendar,
+            fetchedAtMillis = oldFetchedAt,
+            fromCache = true
+        )
+        val refreshedCalendar = CampusCalendarEntry(
+            title = "广东海洋大学2026-2027学年校历表",
+            publishDate = "2026-07-09",
+            articleUrl = "https://jwc.gdou.edu.cn/info/1167/11863.htm"
+        )
+
+        val merged = mergeOfficialFeed(
+            existing = existing,
+            notices = emptyList(),
+            latestCalendar = refreshedCalendar,
+            nowMs = nowMs
+        )
+
+        assertEquals("公告抓取为空时必须回退旧公告", listOf(oldNotice), merged.notices)
+        assertEquals("校历确实刷新成功，应保留新校历", refreshedCalendar, merged.latestCalendar)
+        assertEquals("旧公告不得盖上 now 时间戳冒充新鲜", oldFetchedAt, merged.fetchedAtMillis)
+        assertTrue("公告来自旧缓存应标记 fromCache", merged.fromCache)
+        assertTrue(
+            "保留旧时间后年龄仍超 15 分钟 TTL，loader 不会跳过重抓",
+            nowMs - merged.fetchedAtMillis >= CampusOfficialService.CACHE_TTL_MS
+        )
+    }
+
+    @Test
+    fun mergeOfficialFeed_freshNoticesRefreshTimestampAndKeepOriginalFreshness() {
+        val oldFetchedAt = 1_700_000_000_000L
+        val nowMs = oldFetchedAt + 60 * 60 * 1000L
+        val existing = CampusOfficialFeed(
+            notices = listOf(oldNotice),
+            latestCalendar = oldCalendar,
+            fetchedAtMillis = oldFetchedAt,
+            fromCache = true
+        )
+        val freshNotice = CampusNoticeItem(
+            title = "关于期末考试安排的通知",
+            date = "2026-12-20",
+            url = "https://jwc.gdou.edu.cn/info/1001/1234.htm",
+            categoryLabel = "考试/考核"
+        )
+        val refreshedCalendar = oldCalendar.copy(title = "广东海洋大学2026-2027学年校历表")
+
+        val merged = mergeOfficialFeed(
+            existing = existing,
+            notices = listOf(freshNotice),
+            latestCalendar = refreshedCalendar,
+            nowMs = nowMs
+        )
+
+        assertEquals(listOf(freshNotice), merged.notices)
+        assertEquals(refreshedCalendar, merged.latestCalendar)
+        assertEquals("确实抓到新公告时保持原有的新鲜时间语义", nowMs, merged.fetchedAtMillis)
+        assertFalse("新抓到的公告不属于缓存回退", merged.fromCache)
+        assertTrue(nowMs - merged.fetchedAtMillis < CampusOfficialService.CACHE_TTL_MS)
+    }
+
+    @Test
+    fun mergeOfficialFeed_emptyNoticesWithoutExistingNeverPretendsFresh() {
+        val nowMs = 1_700_000_060_000L
+        val calendar = oldCalendar.copy(title = "仅校历成功")
+
+        val merged = mergeOfficialFeed(
+            existing = null,
+            notices = emptyList(),
+            latestCalendar = calendar,
+            nowMs = nowMs
+        )
+
+        assertTrue(merged.notices.isEmpty())
+        assertEquals(calendar, merged.latestCalendar)
+        assertEquals("无旧公告可回退时不得写入 now 时间戳", 0L, merged.fetchedAtMillis)
+        assertFalse(merged.fromCache)
+    }
+
+    @Test
+    fun legacyCachedFeedJsonWithoutNewerFieldsDecodesAndFallbackPreservesOldTimestamp() {
+        // 旧版本落盘的缓存 JSON 没有后来新增的可选字段；解码必须成功，且回退时仍保留旧公告时间。
+        val legacyJson = """
+            {
+              "notices": [
+                {"title":"往期公告","date":"2026-11-01","url":"https://jwc.gdou.edu.cn/info/1166/13000.htm"}
+              ],
+              "latestCalendar": {
+                "title":"广东海洋大学2025-2026学年校历表",
+                "publishDate":"2025-04-23",
+                "articleUrl":"https://jwc.gdou.edu.cn/info/1167/10533.htm"
+              },
+              "fetchedAtMillis": 1700000000000
+            }
+        """.trimIndent()
+        val codec = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+        val legacy = codec.decodeFromString(CampusOfficialFeed.serializer(), legacyJson)
+        assertFalse("旧缓存缺少 fromCache 时使用默认值 false", legacy.fromCache)
+        assertEquals(1_700_000_000_000L, legacy.fetchedAtMillis)
+        assertEquals("往期公告", legacy.notices.single().title)
+        assertEquals("教务通知", legacy.notices.single().categoryLabel)
+
+        val merged = mergeOfficialFeed(
+            existing = legacy,
+            notices = emptyList(),
+            latestCalendar = legacy.latestCalendar?.copy(title = "校历刷新成功"),
+            nowMs = 1_700_003_600_000L
+        )
+        assertEquals("旧缓存回退后仍保留原 fetchedAtMillis", 1_700_000_000_000L, merged.fetchedAtMillis)
+        assertTrue(merged.fromCache)
+        val roundTrip = codec.decodeFromString(
+            CampusOfficialFeed.serializer(),
+            codec.encodeToString(CampusOfficialFeed.serializer(), merged)
+        )
+        assertEquals("带默认值的模型可无损序列化/反序列化", merged, roundTrip)
     }
 
 }
