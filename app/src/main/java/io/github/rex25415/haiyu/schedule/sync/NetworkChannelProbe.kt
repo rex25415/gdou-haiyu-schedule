@@ -61,6 +61,9 @@ object NetworkChannelProbe {
     ): Boolean {
         if (cachedResult == null || cachedSignature != currentSignature) return false
         if (ignoreBlocked && cachedResult.state == CampusNetworkState.OFFLINE_OR_BLOCKED) return false
+        // 时钟回拨防护（与 SyncSessionGuard.isFresh 同口径）：缓存时间晚于当前时间说明时钟被调早，
+        // 该结果不能按「负数年龄 < TTL」长期命中，必须视为过期重新探测。
+        if (nowMs < cachedAtMs) return false
         return nowMs - cachedAtMs < maxAgeMs
     }
 
