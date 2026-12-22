@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.AgendaBuilder
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
+import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.applySyncedCoursesSettings
 import io.github.rex25415.haiyu.schedule.data.applySyncedExamsSnapshot
 import io.github.rex25415.haiyu.schedule.data.applySyncedGradesOrExamsSettings
@@ -13,6 +14,7 @@ import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
 import io.github.rex25415.haiyu.schedule.reminder.shouldScheduleDailyBriefing
 import io.github.rex25415.haiyu.schedule.reminder.shouldScheduleRealWorldReminders
@@ -372,5 +374,45 @@ class SyncTruthTest {
             syncEpochMs = nowMs
         )
         assertTrue(recorded.syncEvents.any { it.kind == "exam" && it.changes.isNotEmpty() })
+    }
+
+    @Test
+    fun shareCodeImport_stillReplacesDemoStateWithRealTimetable() {
+        // 示例态边界：除真实课表同步外，导入真实同学的课表（分享码）同样会清掉示例态；
+        // 分享码导入不是教务同步，不推进「上次同步/课表同步」时刻（维持既有行为）。
+        val demo = AppDataSnapshot(
+            courses = listOf(demoCourse()),
+            settings = AppSettings(
+                demoDataActive = true,
+                lastSyncTime = "12-01 08:00",
+                lastSyncEpochMs = 5_000L,
+                lastCoursesSyncEpochMs = 4_000L
+            )
+        )
+        val bundle = ScheduleShareBundle(
+            campus = GdouCampus.HAIBIN,
+            semesterStartDate = "2026-08-31",
+            totalWeeks = 19,
+            academicYearLabel = "2026-2027 第一学期",
+            courses = listOf(
+                CourseItem(
+                    id = "",
+                    name = "导入课程",
+                    dayOfWeek = 2,
+                    startSection = 1,
+                    endSection = 2,
+                    weeks = listOf(1, 2)
+                )
+            )
+        )
+
+        val imported = applyScheduleShareBundle(demo, bundle)
+
+        assertFalse("导入真实课表后示例标记必须清除", imported.settings.demoDataActive)
+        assertEquals(listOf("导入课程"), imported.courses.map { it.name })
+        assertEquals("12-01 08:00", imported.settings.lastSyncTime)
+        assertEquals(5_000L, imported.settings.lastSyncEpochMs)
+        assertEquals(4_000L, imported.settings.lastCoursesSyncEpochMs)
+        assertEquals(4_000L, effectiveCourseSyncEpochMs(imported.settings))
     }
 }
