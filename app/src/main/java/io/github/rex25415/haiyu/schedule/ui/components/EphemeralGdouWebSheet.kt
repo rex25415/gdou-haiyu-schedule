@@ -89,6 +89,7 @@ import io.github.rex25415.haiyu.schedule.sync.GdouJsBridge
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncCallback
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
+import io.github.rex25415.haiyu.schedule.sync.OffCampusLoginCopy
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -604,69 +605,50 @@ fun EphemeralGdouWebSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "学校 WebVPN 提示「未在本地用户库注册」",
+                            text = OffCampusLoginCopy.WEBVPN_DENIED_TITLE,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Text(
-                            text = "你的学号密码没错，但学校 WebVPN 通常仅对已开通校园网的学号放行。\n• 在校内连一下校园网点「切校园网直连」刷新一次，整学期课表即可永久离线保存；\n• 在校外也可直接导入同班同学的分享码免登录看课，或试企微扫码：",
+                            text = OffCampusLoginCopy.WEBVPN_DENIED_CARD_BODY,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
+                        // L6：主按钮只保留零成本分享码出路，次按钮关闭返回；去掉校外会徒劳失败的直连切换
+                        // 与通常无效的扫码旁路。两枚按钮显式 ≥48dp 命中。
                         Button(
                             onClick = {
                                 onDismiss()
                                 onOpenShareCode()
                             },
                             shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
-                            Text("免登录 · 导入同班分享码", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                OffCampusLoginCopy.WEBVPN_DENIED_PRIMARY_ACTION,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        OutlinedButton(
+                            onClick = { onDismiss() },
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    onSwitchRequest(
-                                        WebSheetRequest(
-                                            mode = WebSheetMode.AUTH_ONLY,
-                                            channel = SyncChannel.ON_CAMPUS,
-                                            startUrl = GdouSyncScript.URL_ON_CAMPUS,
-                                            titleHint = "校园网直连认证",
-                                            preferDesktopUa = false
-                                        )
-                                    )
-                                },
-                                shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("切校园网直连", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    onSwitchRequest(
-                                        WebSheetRequest(
-                                            mode = WebSheetMode.AUTH_ONLY,
-                                            channel = SyncChannel.WEBVPN,
-                                            startUrl = "https://webvpn.gdou.edu.cn/login",
-                                            titleHint = "企业微信扫码打通网关",
-                                            preferDesktopUa = true,
-                                            activateWeComTab = true,
-                                            holdOnWebVpnLogin = true
-                                        )
-                                    )
-                                },
-                                shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("试企微扫码", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            }
+                            Text(
+                                OffCampusLoginCopy.WEBVPN_DENIED_CLOSE_ACTION,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }

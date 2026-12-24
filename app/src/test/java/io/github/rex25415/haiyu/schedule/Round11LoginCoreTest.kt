@@ -6,6 +6,7 @@ import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import io.github.rex25415.haiyu.schedule.sync.InMemoryGdouCookieStore
 import io.github.rex25415.haiyu.schedule.sync.LoginTruthPolicy
 import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
+import io.github.rex25415.haiyu.schedule.sync.OffCampusLoginCopy
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import kotlinx.coroutines.runBlocking
@@ -320,5 +321,51 @@ class Round11LoginCoreTest {
             assertFalse("stale wengine_vpn_ticket must be cleared on real gateway denial", engine.hasWebVpnTicketCookie())
             assertTrue("no WFW request when bridge/CAS unavailable: ${server.requests.map { it.path }}", server.requests.none { it.path == "/sso/jziotlogin" })
         }
+    }
+
+    // ---------------- L6 ----------------
+
+    @Test
+    fun redCardCopyHasNoForbiddenPromisesAndOnlyKeepsShareCodeAndCloseActions() {
+        val all = OffCampusLoginCopy.redCardStrings() + OffCampusLoginCopy.engineReasonStrings()
+        assertTrue(all.all { it.isNotBlank() })
+        for (word in OffCampusLoginCopy.FORBIDDEN_WORDS) {
+            assertFalse("copy must not contain forbidden '$word': $all", all.any { it.contains(word) })
+        }
+        val body = OffCampusLoginCopy.WEBVPN_DENIED_CARD_BODY
+        assertTrue("body must point to share code: $body", body.contains("分享码"))
+        assertTrue("body must point to on-campus direct only for campus users: $body", body.contains("校园网直连"))
+        assertTrue("body must say password may be fine: $body", body.contains("不代表") || body.contains("不一定"))
+        assertTrue("body must reassure local data: $body", body.contains("本机已保存的数据不受影响"))
+        assertTrue("primary action must be share code", OffCampusLoginCopy.WEBVPN_DENIED_PRIMARY_ACTION.contains("分享码"))
+
+        val source = locateMainSource("ui/components/EphemeralGdouWebSheet.kt")
+        val cardStart = source.indexOf("if (isWebVpnAccessDenied)")
+        val cardEnd = source.indexOf("AndroidView", cardStart)
+        assertTrue("red card block not found", cardStart >= 0 && cardEnd > cardStart)
+        val cardBlock = source.substring(cardStart, cardEnd)
+        for (word in listOf("永久离线保存", "校园网点", "试企微扫码", "先试企微扫码", "切校园网直连")) {
+            assertFalse("red card block must not retain '$word'", cardBlock.contains(word))
+        }
+        assertFalse("red card block must not open channel switch/WebView bypass", cardBlock.contains("onSwitchRequest"))
+        assertTrue("red card must use core-owned title copy", cardBlock.contains("OffCampusLoginCopy.WEBVPN_DENIED_TITLE"))
+        assertTrue("red card must use core-owned body copy", cardBlock.contains("OffCampusLoginCopy.WEBVPN_DENIED_CARD_BODY"))
+        assertTrue("red card must use core-owned primary copy", cardBlock.contains("OffCampusLoginCopy.WEBVPN_DENIED_PRIMARY_ACTION"))
+        assertTrue("red card must use core-owned close copy", cardBlock.contains("OffCampusLoginCopy.WEBVPN_DENIED_CLOSE_ACTION"))
+        assertTrue("red card primary must open share code", cardBlock.contains("onOpenShareCode()"))
+        assertTrue("red card secondary must dismiss", cardBlock.contains("onClick = { onDismiss() }"))
+        assertTrue("red card buttons must keep 48dp min touch height", Regex("""heightIn\(min = 48\.dp\)""").findAll(cardBlock).count() >= 2)
+    }
+
+    private fun locateMainSource(relative: String): String {
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            val direct = java.io.File(dir, "src/main/java/io/github/rex25415/haiyu/schedule/$relative")
+            if (direct.isFile) return direct.readText(Charsets.UTF_8)
+            val nested = java.io.File(dir, "app/src/main/java/io/github/rex25415/haiyu/schedule/$relative")
+            if (nested.isFile) return nested.readText(Charsets.UTF_8)
+            dir = dir.parentFile
+        }
+        error("无法定位 $relative (user.dir=${System.getProperty("user.dir")})")
     }
 }
