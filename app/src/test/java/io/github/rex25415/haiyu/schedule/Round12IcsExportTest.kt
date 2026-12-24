@@ -251,7 +251,7 @@ class Round12IcsExportTest {
     }
 
     @Test
-    fun invalidExamAndTaskFieldsAreSkippedIndividuallyWithoutDroppingValidContent() {
+    fun invalidExamAndTaskFieldsAreSkippedIndividuallyAndLegacyHourIsNormalized() {
         val badExams = listOf(
             exam(id = "bad-date", name = "坏日期考试", timeRaw = "2026-02-30(09:00-10:00)"),
             exam(id = "bad-text", name = "坏文本考试", timeRaw = "考试时间待定"),
@@ -261,17 +261,23 @@ class Round12IcsExportTest {
             task(id = "bad-day", title = "坏日期作业", dueDate = "2026-02-30"),
             task(id = "bad-empty-day", title = "空日期作业", dueDate = ""),
             task(id = "bad-hour", title = "坏小时作业", dueTime = "25:00"),
-            task(id = "bad-minute", title = "坏分钟作业", dueTime = "09:60"),
-            task(id = "bad-unpadded", title = "不补零作业", dueTime = "9:00")
+            task(id = "bad-minute", title = "坏分钟作业", dueTime = "09:60")
         )
+        // D2（dueTime 口径统一）合并后：`9:00` 是合法的旧数据格式，统一解析为 09:00 并照常导出，
+        // 不再被当作非法项丢弃；非法的小时/分钟仍逐项跳过。
+        val legacyHourTasks = listOf(task(id = "good-legacy-hour", title = "不补零作业", dueTime = "9:00"))
         val mixed = snapshot(
             exams = badExams + exam(id = "good", name = "有效考试"),
-            tasks = badTasks + task(id = "good", title = "有效作业")
+            tasks = badTasks + legacyHourTasks + task(id = "good", title = "有效作业")
         )
         val unfolded = unfold(export(mixed))
-        assertEquals(2, eventBlocks(export(mixed)).size)
+        assertEquals(3, eventBlocks(export(mixed)).size)
         assertTrue(unfolded.contains("SUMMARY:考试｜有效考试\r\n"))
         assertTrue(unfolded.contains("SUMMARY:截止｜有效作业\r\n"))
+        assertTrue(unfolded.contains("SUMMARY:截止｜不补零作业\r\n"))
+        assertTrue(unfolded.contains("截止时间：09:00"))
+        // 合法旧格式已导出到截止日当天，不得把 09:00 当无效项或跨日错位。
+        assertTrue(unfolded.contains("DTSTART;VALUE=DATE:20261231\r\n"))
         (badExams.map { it.courseName } + badTasks.map { it.title }).forEach { skipped ->
             assertFalse("非法项不应生成事件：$skipped", unfolded.contains(skipped))
         }
