@@ -723,6 +723,11 @@ fun HaiyuApp(
                                     onConsumeAutoStartSync = { pendingAutoSyncOnEnter = false },
                                     externalAuthTrigger = externalAuthTrigger,
                                     onConsumeExternalAuthTrigger = { externalAuthTrigger = ExternalAuthTrigger() },
+                                    // F1：探针自动降级/自动恢复改道时只关闭此前自动打开的弹层，不调用 onDismissed（避免误记拒绝）。
+                                    onCancelAuthSheet = {
+                                        activeWebSheetSession = null
+                                        activeWebSheetDenied = false
+                                    },
                                     onOpenWebSheet = { req, onAuthDone, onDismissed ->
                                         activeWebSheetDenied = false
                                         activeWebSheetSession = ActiveWebSheetSession(

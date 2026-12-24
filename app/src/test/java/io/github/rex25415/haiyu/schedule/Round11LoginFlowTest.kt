@@ -5,10 +5,13 @@ import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
 import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
 import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 
@@ -18,6 +21,17 @@ import java.io.File
  * 不替代行为测试。
  */
 class Round11LoginFlowTest {
+
+    // C3 的共享手选状态是进程级 @Volatile：每个用例前后都复位，避免测试间互相污染。
+    @Before
+    fun resetSharedManualSelectionBefore() {
+        PortalChannelSelection.resetManualSelectionForTests()
+    }
+
+    @After
+    fun resetSharedManualSelectionAfter() {
+        PortalChannelSelection.resetManualSelectionForTests()
+    }
 
     // ---------- L7：初始通道（校园网优先，默认偏好/空缓存不得先弹 WebVPN） ----------
 
@@ -123,12 +137,23 @@ class Round11LoginFlowTest {
             )
         )
         assertEquals(
-            SyncChannel.WFW_LEGACY,
+            SyncChannel.WEBVPN,
             PortalChannelSelection.resolveInitialChannel(
                 lastReadyChannel = SyncChannel.WFW_LEGACY,
                 preferOffCampusChannel = true,
                 freshProbeState = CampusNetworkState.OFF_CAMPUS_ONLY,
                 cellularOnly = false
+            )
+        )
+        // 仅显式实验开关（不接生产）可回到 WFW。
+        assertEquals(
+            SyncChannel.WFW_LEGACY,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = SyncChannel.WFW_LEGACY,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+                cellularOnly = false,
+                experimentalAllowLegacyWfw = true
             )
         )
     }
@@ -235,13 +260,27 @@ class Round11LoginFlowTest {
     @Test
     fun probeAutoRestoreUsesPureFunctionAndClearsDeniedState() {
         val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
-        assertTrue(src.contains("PortalChannelSelection.shouldAutoRestoreToCampus("))
-        // 恢复分支内必须清理拒绝状态：定位调用后的分支片段并断言。
-        val idx = src.indexOf("PortalChannelSelection.shouldAutoRestoreToCampus(")
+        assertTrue(src.contains("PortalChannelSelection.onProbeResult("))
+        assertFalse(
+            "降级/恢复判定应统一走纯函数，不得再保留内联分支",
+            src.contains("NetworkChannelProbe.shouldAutoFallbackToOffCampus(activeChannel.isOffCampus, probe.state)")
+        )
+        // 自动改道分支内：复位手选（C4）、清理拒绝状态、关闭自动打开的认证层、清 pending。
+        val idx = src.indexOf("PortalChannelSelection.onProbeResult(")
         assertTrue(idx >= 0)
-        val branch = src.substring(idx, (idx + 1400).coerceAtMost(src.length))
+        val branch = src.substring(idx, (idx + 2600).coerceAtMost(src.length))
+        assertTrue("自动降级/恢复后应复位手选标记", branch.contains("manualChannelSelected = false"))
+        assertTrue(
+            "复位后的手选状态必须同步到进程内共享对象",
+            branch.contains("PortalChannelSelection.updateManualSelection(false, settings.preferOffCampusChannel)")
+        )
         assertTrue("恢复校园网直连后应清 lastWebVpnDenied", branch.contains("lastWebVpnDenied = false"))
-        assertTrue("恢复校园网直连后应写回 off-campus 偏好 false", branch.contains("onUpdateChannelPrefs(false, settings.preferDesktopUa, false)"))
+        assertTrue("自动改道前须关闭已自动打开的认证弹层", branch.contains("onCancelAuthSheet()"))
+        assertTrue("自动改道后清理 pending", branch.contains("pendingAutoActionAfterAuth = null"))
+        assertTrue(
+            "自动改道后按新通道写回偏好",
+            branch.contains("onUpdateChannelPrefs(transition.nextChannel.isOffCampus, settings.preferDesktopUa, false)")
+        )
     }
 
     // ---------- L8：被拒后空教室登录入口不再重开 WebVPN 认证层 ----------
@@ -475,6 +514,293 @@ class Round11LoginFlowTest {
             home.contains("showToast(OffCampusAccessGuide.deniedReason(outcome.reason, outcome.isWebVpnDenied))")
         )
         assertFalse("首页快刷不得再直接展示引擎旧 reason", home.contains("showToast(outcome.reason)"))
+    }
+
+    // ---------- Critic 收尾：F1 首帧等探针/关弹层、F3 旧 WFW 偏好、C3 共享手选、C4 自动改道复位 ----------
+
+    @Test
+    fun firstFrameAutoStartAwaitsRealProbeOnlyWhenNeeded() {
+        assertTrue(
+            "autoStart + 无新鲜探针 + 非手选 + 非外部触发：必须先等真实探针再 verify/openAuthSheet",
+            PortalChannelSelection.shouldAwaitProbeBeforeAutoStart(
+                autoStartSyncOnEnter = true,
+                hasFreshProbe = false,
+                manualChannelSelected = false,
+                externalAuthTriggerNonce = 0
+            )
+        )
+        assertFalse(
+            "autoStartOnEnter=false 的普通入口不等待、不延迟",
+            PortalChannelSelection.shouldAwaitProbeBeforeAutoStart(
+                autoStartSyncOnEnter = false,
+                hasFreshProbe = false,
+                manualChannelSelected = false,
+                externalAuthTriggerNonce = 0
+            )
+        )
+        assertFalse(
+            "手动选过 WebVPN 不等待、不重复弹层",
+            PortalChannelSelection.shouldAwaitProbeBeforeAutoStart(
+                autoStartSyncOnEnter = true,
+                hasFreshProbe = false,
+                manualChannelSelected = true,
+                externalAuthTriggerNonce = 0
+            )
+        )
+        assertFalse(
+            "已有 45s 新鲜探针不等待",
+            PortalChannelSelection.shouldAwaitProbeBeforeAutoStart(
+                autoStartSyncOnEnter = true,
+                hasFreshProbe = true,
+                manualChannelSelected = false,
+                externalAuthTriggerNonce = 0
+            )
+        )
+        assertFalse(
+            "外部认证触发由既有 externalAuthTrigger 流程处理，不在此等待",
+            PortalChannelSelection.shouldAwaitProbeBeforeAutoStart(
+                autoStartSyncOnEnter = true,
+                hasFreshProbe = false,
+                manualChannelSelected = false,
+                externalAuthTriggerNonce = 3
+            )
+        )
+        // F1 核心组合：未知探针时先落的 ON_CAMPUS 只是临时默认；真实探针回 OFF_CAMPUS_ONLY 后必须解析为 WEBVPN，
+        // 而不是用临时默认去打开校园网认证层。
+        assertEquals(
+            SyncChannel.ON_CAMPUS,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = null,
+                preferOffCampusChannel = true,
+                freshProbeState = null,
+                cellularOnly = false
+            )
+        )
+        assertEquals(
+            SyncChannel.WEBVPN,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = null,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+                cellularOnly = false
+            )
+        )
+        assertEquals(
+            SyncChannel.ON_CAMPUS,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = null,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+                cellularOnly = false
+            )
+        )
+    }
+
+    @Test
+    fun firstFrameAwaitAndCancelAuthSheetAreWired() {
+        val screen = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        assertTrue(screen.contains("onCancelAuthSheet: () -> Unit = {}"))
+        assertTrue(screen.contains("PortalChannelSelection.shouldAwaitProbeBeforeAutoStart("))
+        assertTrue(screen.contains("val entryProbeGate = remember { CompletableDeferred<NetworkProbeResult>() }"))
+
+        val initStart = screen.indexOf("LaunchedEffect(Unit)")
+        assertTrue(initStart >= 0)
+        val initBlock = screen.substring(initStart, (initStart + 2800).coerceAtMost(screen.length))
+        val awaitIdx = initBlock.indexOf("val probe = entryProbeGate.await()")
+        val resolveIdx = initBlock.indexOf("PortalChannelSelection.resolveInitialChannel(", awaitIdx.coerceAtLeast(0))
+        val verifyIdx = initBlock.indexOf("verifySessionNow(activeChannel, false, true, true, \"正在连接广海教务...\")")
+        assertTrue("autoStart 首帧必须先 await 真实探针", awaitIdx > 0)
+        assertTrue("拿到探针后必须重新 resolveInitialChannel 决定通道/续登地址", resolveIdx > awaitIdx)
+        assertTrue("重新选路必须发生在 verifySessionNow 之前", verifyIdx > resolveIdx)
+
+        val probeStart = screen.indexOf("LaunchedEffect(probeTrigger)")
+        assertTrue(probeStart >= 0)
+        val probeBlock = screen.substring(probeStart, (probeStart + 3200).coerceAtMost(screen.length))
+        assertTrue("探针协程必须把同一结果交给首帧等待方", probeBlock.contains("entryProbeGate.complete(probe)"))
+        assertTrue(
+            "首帧等待方负责统一选路/校验时，探针协程不得再重复改道/弹层",
+            probeBlock.contains("if (initialAutoStartAwaitingProbe) {") && probeBlock.contains("return@LaunchedEffect")
+        )
+
+        val transIdx = screen.indexOf("val transition = PortalChannelSelection.onProbeResult(")
+        assertTrue(transIdx >= 0)
+        val transBlock = screen.substring(transIdx, (transIdx + 2500).coerceAtMost(screen.length))
+        assertTrue("仅在自动降级/自动恢复分支关闭已开认证弹层", transBlock.contains("onCancelAuthSheet()"))
+        assertTrue("自动改道清理 pending", transBlock.contains("pendingAutoActionAfterAuth = null"))
+        assertTrue("自动降级/恢复后复位手选并同步共享状态", transBlock.contains("manualChannelSelected = false") &&
+            transBlock.contains("PortalChannelSelection.updateManualSelection(false, settings.preferOffCampusChannel)"))
+
+        val app = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt")
+        val cancelIdx = app.indexOf("onCancelAuthSheet = {")
+        assertTrue("HaiyuApp 必须向 SyncPortalScreen 接上 onCancelAuthSheet", cancelIdx >= 0)
+        val cancelBlock = app.substring(cancelIdx, (cancelIdx + 500).coerceAtMost(app.length))
+        val closeIdx = cancelBlock.indexOf("},")
+        val cancelLambda = cancelBlock.substring(0, if (closeIdx > 0) closeIdx else cancelBlock.length)
+        assertTrue(cancelLambda.contains("activeWebSheetSession = null"))
+        assertTrue(cancelLambda.contains("activeWebSheetDenied = false"))
+        assertFalse("取消自动弹层不得调用 onDismissed（避免误记 WebVPN 被拒）", cancelLambda.contains("onDismissed"))
+    }
+
+    @Test
+    fun legacyWfwPreferenceNeverSelectsWfwInProduction() {
+        // F3：旧持久化 preferOffCampusChannel=true + preferLegacyWfw=true 的升级用户；
+        // 生产调用点不再把该设置传给选路（实验参数默认 false），任何默认/手选/蜂窝/校外路径都不得得到 WFW。
+        for (state in listOf(null, CampusNetworkState.PROBING, CampusNetworkState.OFF_CAMPUS_ONLY, CampusNetworkState.OFFLINE_OR_BLOCKED)) {
+            assertEquals(
+                "state=$state 旧设置默认选路应为 WEBVPN",
+                SyncChannel.WEBVPN,
+                PortalChannelSelection.resolveInitialChannel(
+                    lastReadyChannel = null,
+                    preferOffCampusChannel = true,
+                    freshProbeState = state,
+                    cellularOnly = true
+                )
+            )
+            assertEquals(
+                "state=$state 旧设置下手选校外也应为 WEBVPN",
+                SyncChannel.WEBVPN,
+                PortalChannelSelection.resolveInitialChannel(
+                    lastReadyChannel = null,
+                    preferOffCampusChannel = true,
+                    freshProbeState = state,
+                    cellularOnly = false,
+                    manualOffCampusSelected = true
+                )
+            )
+        }
+        assertEquals(
+            SyncChannel.WEBVPN,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = SyncChannel.WFW_LEGACY,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+                cellularOnly = false
+            )
+        )
+        // 只有显式实验开关（不接生产）才可能得到 WFW_LEGACY。
+        assertEquals(
+            SyncChannel.WFW_LEGACY,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = null,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+                cellularOnly = false,
+                experimentalAllowLegacyWfw = true
+            )
+        )
+        val screen = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        val home = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppSync.kt")
+        assertFalse("SyncPortalScreen 不得再把持久 preferLegacyWfw 传给 WebSheet/选路", screen.contains("preferLegacyWfw = settings.preferLegacyWfw"))
+        assertFalse("HaiyuAppSync 不得再把持久 preferLegacyWfw 传给选路", home.contains("preferLegacyWfw = snap.settings.preferLegacyWfw"))
+        assertTrue("openAuthSheet/openFullBrowser/quickRefresh 的 WebSheet 调用均应显式 preferLegacyWfw=false", Regex("preferLegacyWfw = false").findAll(screen).count() >= 3)
+        assertFalse("生产选路不得启用实验 WFW 开关", screen.contains("experimentalAllowLegacyWfw = true") || home.contains("experimentalAllowLegacyWfw = true"))
+    }
+
+    @Test
+    fun homeQuickRefreshHonorsSharedManualOffCampusSelection() {
+        // C3：校园网内手选「校外 WebVPN」后（manual=true, pref=true），首页快刷即使探针为校园网可直连，
+        // 也必须把 manualOffCampusSelected 传给纯函数并继续走 WEBVPN。
+        PortalChannelSelection.updateManualSelection(manualChannelSelected = true, preferOffCampusChannel = true)
+        assertTrue(PortalChannelSelection.manualOffCampusSelected)
+        val homeChannel = PortalChannelSelection.resolveInitialChannel(
+            lastReadyChannel = SyncChannel.WEBVPN,
+            preferOffCampusChannel = true,
+            freshProbeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            cellularOnly = false,
+            manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected
+        )
+        assertEquals("手选校外 WebVPN 后首页快刷在校园网探针下仍应走 WEBVPN", SyncChannel.WEBVPN, homeChannel)
+
+        // 自动降级/恢复后手选复位（manual=false）：同一校园网探针应回到 ON_CAMPUS。
+        PortalChannelSelection.updateManualSelection(manualChannelSelected = false, preferOffCampusChannel = true)
+        assertFalse(PortalChannelSelection.manualOffCampusSelected)
+        assertEquals(
+            SyncChannel.ON_CAMPUS,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = SyncChannel.WEBVPN,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+                cellularOnly = false,
+                manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected
+            )
+        )
+        // manual=true 但 pref=false 是手选校园网（或切换失败残留），不算手选校外。
+        PortalChannelSelection.updateManualSelection(manualChannelSelected = true, preferOffCampusChannel = false)
+        assertFalse(PortalChannelSelection.manualOffCampusSelected)
+        PortalChannelSelection.updateManualSelection(manualChannelSelected = false, preferOffCampusChannel = false)
+        assertFalse(PortalChannelSelection.manualOffCampusSelected)
+
+        val home = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppSync.kt")
+        assertTrue(
+            "HaiyuAppSync 首页快刷必须读取共享手选状态并传给选路纯函数",
+            home.contains("manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected")
+        )
+        val screen = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        assertTrue(screen.contains("LaunchedEffect(manualChannelSelected, settings.preferOffCampusChannel)"))
+        assertTrue(
+            "SyncPortalScreen 必须把手选状态同步到共享对象",
+            screen.contains("PortalChannelSelection.updateManualSelection(manualChannelSelected, settings.preferOffCampusChannel)")
+        )
+    }
+
+    @Test
+    fun autoFallbackClearsManualFlagAndCampusReturnAutoRestores() {
+        // C4 回归路径：手动选校园网直连（manual=true）→ 离开校园网，探针 OFF_CAMPUS_ONLY 自动降级到 WEBVPN
+        // → 自动改道复位手选（不是用户手选）→ 回到校园网探针 ON_CAMPUS_DIRECT_READY 自动恢复直连。
+        val fallback = PortalChannelSelection.onProbeResult(
+            probeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+            activeChannel = SyncChannel.ON_CAMPUS,
+            manualChannelSelected = true,
+            sessionReady = false
+        )
+        assertNotNull("校园网通道遇到校外探针应自动降级", fallback)
+        assertEquals(SyncChannel.WEBVPN, fallback!!.nextChannel)
+        // 屏幕自动改道分支对任何 transition 都执行 manualChannelSelected=false（见上面的接线 tripwire）。
+        var manualAfterFallback = false
+        var channelAfterFallback = fallback.nextChannel
+        assertEquals(SyncChannel.WEBVPN, channelAfterFallback)
+        assertFalse(manualAfterFallback)
+
+        val restore = PortalChannelSelection.onProbeResult(
+            probeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            activeChannel = channelAfterFallback,
+            manualChannelSelected = manualAfterFallback,
+            sessionReady = false,
+            lastWebVpnDenied = true
+        )
+        assertNotNull("自动降级后回到校园网必须能自动恢复直连，不得被陈旧手选标记挡住", restore)
+        assertEquals(SyncChannel.ON_CAMPUS, restore!!.nextChannel)
+        assertTrue("恢复直连时清拒绝状态", restore.clearWebVpnDenied)
+        channelAfterFallback = restore.nextChannel
+        manualAfterFallback = false
+
+        // 再次手动选 WebVPN（manual=true）后，探针回校园网不得自动切走（手选保留）。
+        assertNull(
+            PortalChannelSelection.onProbeResult(
+                probeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+                activeChannel = SyncChannel.WEBVPN,
+                manualChannelSelected = true,
+                sessionReady = false
+            )
+        )
+        // 已在手选 WebVPN 时探针 OFF_CAMPUS 不触发改道；已连接时不自动改道。
+        assertNull(
+            PortalChannelSelection.onProbeResult(
+                probeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+                activeChannel = SyncChannel.WEBVPN,
+                manualChannelSelected = true,
+                sessionReady = false
+            )
+        )
+        assertNull(
+            PortalChannelSelection.onProbeResult(
+                probeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+                activeChannel = SyncChannel.ON_CAMPUS,
+                manualChannelSelected = false,
+                sessionReady = true
+            )
+        )
+        // 自动恢复分支同样复位手选/共享状态（源码接线 tripwire 在 probeAutoRestoreUsesPureFunctionAndClearsDeniedState）。
     }
 
     // ---------- L13：SECURITY §4 按实际目的地更新 ----------
