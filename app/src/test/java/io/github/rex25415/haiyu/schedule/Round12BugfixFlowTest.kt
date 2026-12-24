@@ -4,8 +4,12 @@ import io.github.rex25415.haiyu.schedule.ui.ChannelIntent
 import io.github.rex25415.haiyu.schedule.ui.channelWriteBackPolicy
 import io.github.rex25415.haiyu.schedule.ui.components.pendingEmptyRoomRetryNonce
 import io.github.rex25415.haiyu.schedule.ui.components.shouldAutoRunEmptyRoomQuery
+import io.github.rex25415.haiyu.schedule.ui.screens.WeekJumpTakeover
+import io.github.rex25415.haiyu.schedule.ui.screens.planWeekJumpTakeover
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldAdoptPagerPageAsSelectedWeek
+import io.github.rex25415.haiyu.schedule.ui.screens.shouldRecheckAfterAuthSheetCancel
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -229,11 +233,68 @@ class Round12BugfixFlowTest {
         )
         assertTrue(
             "用户开始拖拽时放弃程序化目标",
-            src.contains("if (isPagerDragged) {\n            programmaticWeekJumpToken += 1\n            programmaticWeekTarget = null\n        }")
+            src.contains("if (isPagerDragged) {\n            programmaticWeekJumpToken += 1\n            programmaticWeekJumpJob?.cancel()\n            programmaticWeekJumpJob = null\n            programmaticWeekTarget = null\n        }")
         )
         assertFalse(
             "不得再保留无条件把 currentPage 写回 selectedWeekState 的旧同步 effect",
             src.contains("LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned) {\n        if (pagerRestoreAligned && !isDayViewMode) {")
+        )
+    }
+
+    // ---------- Critic A #3（P3）：旧动画在途 + 新目标=当前页必须接管 ----------
+
+    @Test
+    fun weekJumpTakeoverCancelsStaleAnimationWhenNewTargetIsCurrentPage() {
+        assertEquals(
+            "已在目标页且无旧动画：只清标记",
+            WeekJumpTakeover.NONE,
+            planWeekJumpTakeover(currentPage = 4, targetPage = 4, hasPendingProgrammaticWeekJump = false, isDayViewMode = false)
+        )
+        assertEquals(
+            "旧动画在途 + 新目标恰为当前已路过的页：必须落位接管，不能只清标记让旧动画继续跑到旧目标",
+            WeekJumpTakeover.SCROLL_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 4, targetPage = 4, hasPendingProgrammaticWeekJump = true, isDayViewMode = false)
+        )
+        assertEquals(
+            "无旧动画且不在目标页：正常动画跳周",
+            WeekJumpTakeover.ANIMATE_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 0, targetPage = 15, hasPendingProgrammaticWeekJump = false, isDayViewMode = false)
+        )
+        assertEquals(
+            "旧动画在途且新目标为另一页：取消旧动画后以新目标动画",
+            WeekJumpTakeover.ANIMATE_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 0, targetPage = 15, hasPendingProgrammaticWeekJump = true, isDayViewMode = false)
+        )
+        assertEquals(
+            "日视图始终直接落位",
+            WeekJumpTakeover.SCROLL_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 3, targetPage = 7, hasPendingProgrammaticWeekJump = false, isDayViewMode = true)
+        )
+        assertEquals(
+            "日视图 + 旧动画在途 + 当前即目标：同样落位接管",
+            WeekJumpTakeover.SCROLL_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 7, targetPage = 7, hasPendingProgrammaticWeekJump = true, isDayViewMode = true)
+        )
+    }
+
+    @Test
+    fun weekJumpTakeoverWiringCancelsJobAndScrollsToTarget() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/ScheduleScreen.kt")
+        assertTrue("必须持有当前程序化跳周 Job 以便显式取消", src.contains("var programmaticWeekJumpJob by remember { mutableStateOf<Job?>(null) }"))
+        assertTrue("jumpToWeek 必须走纯函数接管判定", src.contains("when (planWeekJumpTakeover("))
+        val scrollIdx = src.indexOf("WeekJumpTakeover.SCROLL_TO_PAGE -> {")
+        val animateIdx = src.indexOf("WeekJumpTakeover.ANIMATE_TO_PAGE -> {")
+        assertTrue(scrollIdx >= 0 && animateIdx > scrollIdx)
+        val scrollBlock = src.substring(scrollIdx, animateIdx)
+        assertTrue("接管分支必须先取消旧动画 Job", scrollBlock.contains("programmaticWeekJumpJob?.cancel()"))
+        assertTrue("周网格接管必须立即 scrollToPage 落位新目标", scrollBlock.contains("pagerState.scrollToPage(targetPage)"))
+        assertTrue("日视图接管必须 requestScrollToPage 落位", scrollBlock.contains("pagerState.requestScrollToPage(targetPage)"))
+        assertTrue("落位完成后按代次清标记", scrollBlock.contains("if (programmaticWeekJumpToken == jumpToken) programmaticWeekTarget = null"))
+        val animateBlock = src.substring(animateIdx, (animateIdx + 800).coerceAtMost(src.length))
+        assertTrue("正常动画分支也必须先取消旧 Job", animateBlock.contains("programmaticWeekJumpJob?.cancel()"))
+        assertFalse(
+            "不得保留「已在目标页即只清标记」的旧 else 分支（旧动画会继续跑到旧目标）",
+            src.contains("        } else {\n            programmaticWeekTarget = null\n        }\n    }\n    // 用户开始手动拖拽")
         )
     }
 
@@ -386,6 +447,129 @@ class Round12BugfixFlowTest {
         assertTrue("查询 AuthExpired 必须清空旧结果列表", expiredBlock.contains("emptyClassroomResults = null"))
         assertTrue("查询 AuthExpired 必须清空旧摘要", expiredBlock.contains("emptyClassroomSummary = \"\""))
         assertTrue("AuthExpired 必须保留持久错误文案", expiredBlock.contains("emptyClassroomQueryError = res.message"))
+    }
+
+    // ---------- Critic A #1（P2）：取消跨通道认证后不得永久停在 CHECKING ----------
+
+    @Test
+    fun authSheetCancelRechecksOnlyWhenIntentAdvancedAndStillChecking() {
+        // 复现路径：CHECKING 中从自查页切到另一通道开认证层（意图推进、旧 verify 作废），用户直接关闭弹层。
+        assertTrue(
+            "换通道打开认证后用户直接取消（未拒绝、仍停在 CHECKING）必须补一次校验",
+            shouldRecheckAfterAuthSheetCancel(
+                webVpnDenied = false,
+                channelIntentAdvanced = true,
+                wasChecking = true,
+                sessionStateStillChecking = true
+            )
+        )
+        assertFalse(
+            "webVpnDenied=true 保留拒绝态语义，不得改走补校验（拒绝态已被 recordWebVpnDenied 置为 NEEDS_AUTH 时也无需再查）",
+            shouldRecheckAfterAuthSheetCancel(
+                webVpnDenied = true,
+                channelIntentAdvanced = true,
+                wasChecking = true,
+                sessionStateStillChecking = true
+            )
+        )
+        assertFalse(
+            "同一通道打开认证层不会推进意图/作废旧 verify，取消时不应额外重查（原 verify 仍在途）",
+            shouldRecheckAfterAuthSheetCancel(
+                webVpnDenied = false,
+                channelIntentAdvanced = false,
+                wasChecking = true,
+                sessionStateStillChecking = true
+            )
+        )
+        assertFalse(
+            "打开认证层时并非 CHECKING（如 NEEDS_AUTH/NETWORK_ERROR）取消后不应自动重查",
+            shouldRecheckAfterAuthSheetCancel(
+                webVpnDenied = false,
+                channelIntentAdvanced = true,
+                wasChecking = false,
+                sessionStateStillChecking = true
+            )
+        )
+        assertFalse(
+            "关闭时状态已不是 CHECKING（已被新结果/新意图收敛）不再补校验，避免重复 verify",
+            shouldRecheckAfterAuthSheetCancel(
+                webVpnDenied = false,
+                channelIntentAdvanced = true,
+                wasChecking = true,
+                sessionStateStillChecking = false
+            )
+        )
+    }
+
+    @Test
+    fun portalAuthSheetCancelWiringRechecksWithoutTouchingSuccessOrDeniedPaths() {
+        val src = readMain(portalPath)
+        val openIdx = src.indexOf("fun openAuthSheet(")
+        assertTrue(openIdx >= 0)
+        val block = src.substring(openIdx, (openIdx + 4200).coerceAtMost(src.length))
+        assertTrue("必须先记录通道变更前是否 CHECKING", block.contains("val wasChecking = sessionState == PortalSessionUiState.CHECKING"))
+        assertTrue("必须记录本次是否因换通道推进意图", block.contains("val intentAdvanced = channel != activeChannel"))
+        assertTrue("仅当 intentAdvanced 时推进 ChannelIntent", block.contains("if (intentAdvanced) {\n            // 目标通道与当前通道不同：这是一次新的通道意图，作废此前在途任务的通道写回权。\n            ChannelIntent.next()\n        }"))
+        val dismissIdx = block.indexOf("pendingAutoActionAfterAuth = null")
+        val recheckIdx = block.indexOf("if (shouldRecheckAfterAuthSheetCancel(")
+        assertTrue("取消回调（onDismissed）中必须做补校验判定", dismissIdx >= 0 && recheckIdx > dismissIdx)
+        val recheckBlock = block.substring(recheckIdx, (recheckIdx + 620).coerceAtMost(block.length))
+        assertTrue("判定入参须固定为 webVpnDenied/intentAdvanced/wasChecking/实时 sessionState==CHECKING",
+            recheckBlock.contains("webVpnDenied = webVpnDenied") &&
+                recheckBlock.contains("channelIntentAdvanced = intentAdvanced") &&
+                recheckBlock.contains("wasChecking = wasChecking") &&
+                recheckBlock.contains("sessionStateStillChecking = sessionState == PortalSessionUiState.CHECKING"))
+        assertTrue("补校验必须走 verifySessionNow 的非强制/不自动续作/不弹新认证层参数",
+            recheckBlock.contains("verifySessionNow(activeChannel, false, false, false, \"正在重新校验连接...\")"))
+        assertTrue("认证成功回调仍必须先 next() 再 verify 新代次（不得被补校验影响）",
+            block.contains("ChannelIntent.next()\n                activeChannel = authedChannel"))
+        assertFalse("拒绝态语义（webVpnDenied）不得被补校验绕过或覆盖",
+            block.contains("if (shouldRecheckAfterAuthSheetCancel(\n                        webVpnDenied = false"))
+        // 成功回调（onAuthCompleted）与取消回调（onDismissed）是两个独立 lambda；补校验只允许出现在取消回调里。
+        val successIdx = block.indexOf("{ authedChannel ->")
+        assertTrue(successIdx in 0 until dismissIdx)
+        assertTrue("补校验判定不得出现在认证成功回调里", recheckIdx > dismissIdx && dismissIdx > successIdx)
+        assertTrue("拒绝提示文案/状态写入仍保留在取消回调", block.contains("sessionStatusHint = OffCampusAccessGuide.DENIED_SHORT_REASON"))
+    }
+
+    // ---------- Critic A #2（P3）：startSyncFlow 旧意图的页面 UI/副作用门控 ----------
+
+    @Test
+    fun startSyncFlowGatesEvalBannerAndProbeTriggerByChannelIntent() {
+        val src = readMain(portalPath)
+        val start = src.indexOf("fun startSyncFlow(mode: String) {")
+        val end = src.indexOf("verifySessionNow = { channel, forceReverify", start)
+        assertTrue("找不到 startSyncFlow 区块", start >= 0 && end > start)
+        val block = src.substring(start, end)
+        assertTrue(
+            "成绩同步的评教拦截横幅必须按 writeBack.applyChannelState 门控",
+            block.contains("if (writeBack.applyChannelState && res.evalInterceptMessage != null) {\n                    evalInterceptBanner = res.evalInterceptMessage\n                }")
+        )
+        assertFalse(
+            "不得保留未门控的 evalInterceptMessage 横幅写入",
+            block.contains("if (res.evalInterceptMessage != null) evalInterceptBanner = res.evalInterceptMessage")
+        )
+        assertTrue(
+            "读取学年学期的 EvalIntercept 横幅同样必须门控",
+            block.contains("if (channelWriteBackPolicy(intentToken).applyChannelState) {\n                        evalInterceptBanner = opts.message\n                    }")
+        )
+        assertTrue(
+            "旧意图的网络失败不得再触发探测/自动改道",
+            block.contains("if (opts.isNetworkError && flowChannel == SyncChannel.ON_CAMPUS &&\n                        channelWriteBackPolicy(intentToken).applyChannelState\n                    ) {\n                        probeTrigger++\n                    }")
+        )
+        assertTrue(
+            "数据落库/结果提示不受门控（成绩仍落库）",
+            block.contains("onGradesSynced(") && block.contains("onPendingSyncCompletionChanged(")
+        )
+        assertTrue("失败/拦截提示仍照常给出", block.contains("onShowMessage("))
+
+        // 行为侧：旧代次策略确实禁用页面 UI 写回（复用生产纯函数验证）。
+        val taskToken = ChannelIntent.current()
+        assertTrue("切通道前任务可写页面 UI", channelWriteBackPolicy(taskToken).applyChannelState)
+        ChannelIntent.next()
+        val afterSwitch = channelWriteBackPolicy(taskToken)
+        assertFalse("切通道后旧成绩同步不得再写页面横幅/触发副作用", afterSwitch.applyChannelState)
+        assertTrue("但数据落库仍允许", afterSwitch.applyData)
     }
 
     private fun assertEquals2(message: String, expected: Int, actual: Int) {

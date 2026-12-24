@@ -77,6 +77,7 @@ import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,6 +91,33 @@ internal fun shouldAdoptPagerPageAsSelectedWeek(
     isDayViewMode: Boolean,
     hasPendingProgrammaticWeekJump: Boolean
 ): Boolean = pagerRestoreAligned && !isDayViewMode && !hasPendingProgrammaticWeekJump
+
+/** 新一次 jumpToWeek 对旧程序化跳周动画的接管方式（纯函数，JVM 可测）。 */
+internal enum class WeekJumpTakeover {
+    /** 已在目标页且没有在途的程序化动画：只清标记。 */
+    NONE,
+    /** 立即落位到目标页（日视图，或旧动画在途且新目标恰为当前页：必须先接管取消旧动画）。 */
+    SCROLL_TO_PAGE,
+    /** 正常以 animateScrollToPage 动画跳周。 */
+    ANIMATE_TO_PAGE
+}
+
+/**
+ * P3（Critic A #3）：决定新一次 jumpToWeek 是只清标记、立即落位还是正常动画。
+ * 关键：旧程序化动画在途时（[hasPendingProgrammaticWeekJump]），即使 [currentPage] 恰好等于
+ * [targetPage]（动画刚路过该页），也不能只清标记——那会让旧动画继续跑到旧目标；必须落位接管。
+ */
+internal fun planWeekJumpTakeover(
+    currentPage: Int,
+    targetPage: Int,
+    hasPendingProgrammaticWeekJump: Boolean,
+    isDayViewMode: Boolean
+): WeekJumpTakeover = when {
+    currentPage == targetPage && !hasPendingProgrammaticWeekJump -> WeekJumpTakeover.NONE
+    isDayViewMode -> WeekJumpTakeover.SCROLL_TO_PAGE
+    currentPage == targetPage -> WeekJumpTakeover.SCROLL_TO_PAGE
+    else -> WeekJumpTakeover.ANIMATE_TO_PAGE
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -249,35 +277,61 @@ fun ScheduleScreen(
     // 不得写回 selectedWeekState；被打断（切日视图/切 Tab/新跳转/用户拖拽）时保留用户选中的目标周。
     var programmaticWeekTarget by remember { mutableStateOf<Int?>(null) }
     var programmaticWeekJumpToken by remember { mutableIntStateOf(0) }
+    var programmaticWeekJumpJob by remember { mutableStateOf<Job?>(null) }
     val isPagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
 
     fun jumpToWeek(targetWeek: Int) {
         val clamped = targetWeek.coerceIn(1, totalWeeks)
         selectedWeekState = clamped
         val targetPage = clamped - 1
-        if (pagerState.currentPage != targetPage) {
-            if (isDayViewMode) {
+        when (planWeekJumpTakeover(
+            currentPage = pagerState.currentPage,
+            targetPage = targetPage,
+            hasPendingProgrammaticWeekJump = programmaticWeekTarget != null,
+            isDayViewMode = isDayViewMode
+        )) {
+            WeekJumpTakeover.NONE -> {
+                programmaticWeekJumpJob = null
                 programmaticWeekTarget = null
-                pagerState.requestScrollToPage(targetPage)
-            } else {
+            }
+            WeekJumpTakeover.SCROLL_TO_PAGE -> {
+                // 旧动画在途且新目标恰为当前已路过的页（或日视图）：token 失效 + 显式取消旧动画，
+                // 再立即落位到新目标页，绝不能只清标记让旧动画继续跑到旧目标。
                 val jumpToken = programmaticWeekJumpToken + 1
                 programmaticWeekJumpToken = jumpToken
+                programmaticWeekJumpJob?.cancel()
+                programmaticWeekJumpJob = null
+                if (isDayViewMode) {
+                    programmaticWeekTarget = null
+                    pagerState.requestScrollToPage(targetPage)
+                } else {
+                    programmaticWeekTarget = clamped
+                    programmaticWeekJumpJob = scope.launch {
+                        pagerState.scrollToPage(targetPage)
+                        if (programmaticWeekJumpToken == jumpToken) programmaticWeekTarget = null
+                    }
+                }
+            }
+            WeekJumpTakeover.ANIMATE_TO_PAGE -> {
+                val jumpToken = programmaticWeekJumpToken + 1
+                programmaticWeekJumpToken = jumpToken
+                programmaticWeekJumpJob?.cancel()
                 programmaticWeekTarget = clamped
-                scope.launch {
+                programmaticWeekJumpJob = scope.launch {
                     pagerState.animateScrollToPage(targetPage)
                     // 只有正常落定才解除；被取消（切 Tab/切日视图/被新跳转或用户拖拽取代）时保留目标周，
                     // 让后续对齐/手势接管，绝不把中间页写回 selectedWeekState。
                     if (programmaticWeekJumpToken == jumpToken) programmaticWeekTarget = null
                 }
             }
-        } else {
-            programmaticWeekTarget = null
         }
     }
     // 用户开始手动拖拽：放弃程序化跳转目标，后续以用户滑到的页为准（与原有手势翻周行为一致）。
     LaunchedEffect(isPagerDragged) {
         if (isPagerDragged) {
             programmaticWeekJumpToken += 1
+            programmaticWeekJumpJob?.cancel()
+            programmaticWeekJumpJob = null
             programmaticWeekTarget = null
         }
     }
