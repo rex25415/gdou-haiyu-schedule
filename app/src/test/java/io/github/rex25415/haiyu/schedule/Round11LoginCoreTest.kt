@@ -9,6 +9,7 @@ import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
 import io.github.rex25415.haiyu.schedule.sync.OffCampusLoginCopy
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -355,6 +356,75 @@ class Round11LoginCoreTest {
         assertTrue("red card primary must open share code", cardBlock.contains("onOpenShareCode()"))
         assertTrue("red card secondary must dismiss", cardBlock.contains("onClick = { onDismiss() }"))
         assertTrue("red card buttons must keep 48dp min touch height", Regex("""heightIn\(min = 48\.dp\)""").findAll(cardBlock).count() >= 2)
+    }
+
+    // ---------------- L11 ----------------
+
+    private fun fakeQuickRefreshContext(): android.content.Context {
+        // JVM 单测无 Android 运行时：用 Unsafe 分配未初始化的 ContextWrapper 仅作为「非空 context」哨兵，
+        // 乐观 denied 路径不会调用 Context 的任何方法。
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val field = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = field.get(null)
+        val allocated = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, android.content.ContextWrapper::class.java)
+        return allocated as android.content.Context
+    }
+
+    @Test
+    fun optimisticQuickRefreshOnWebVpnDeniedClearsStaleTicketAndInvalidatesCacheWithoutWfw() = runBlocking {
+        val menuHtml = """<html><title>教学管理信息服务平台</title><body><div id="cdNav"></div></body></html>"""
+        val optionsHits = java.util.concurrent.atomic.AtomicInteger(0)
+        MiniServer { req ->
+            when {
+                req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
+                    optionsHits.incrementAndGet()
+                    Resp(status = 302, headers = listOf("Location" to "/wengine-vpn/denied"))
+                }
+                req.path == "/xtgl/index_initMenu.html" -> Resp(status = 200, body = menuHtml)
+                req.path == "/authserver/login" -> Resp(status = 404, body = "unexpected CAS mint")
+                else -> Resp(status = 404, body = "not found")
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            store.saveResponseCookies(
+                "${server.baseUrl}/",
+                listOf("wengine_vpn_ticket=wrdvpn1-OLD-TICKET; Path=/; HttpOnly")
+            )
+            store.saveResponseCookies(
+                "${server.baseUrl}/authserver/login",
+                listOf("CASTGC=TGT-VALID; Path=/authserver; HttpOnly")
+            )
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true,
+                casLoginBaseOverride = "${server.baseUrl}/authserver/login",
+                webVpnHostOverride = server.baseUrl,
+                wfwHostOverride = server.baseUrl
+            )
+            assertTrue("precondition: old ticket present", engine.hasWebVpnTicketCookie())
+            val outcome = engine.quickRefreshCourses(
+                context = fakeQuickRefreshContext(),
+                preferredChannel = SyncChannel.WEBVPN,
+                savedYear = "2026",
+                savedSem = "3",
+                savedTermLabel = "2026-2027 第一学期",
+                preferLegacyWfw = false
+            )
+            assertTrue("optimistic denied must surface NeedsLogin, got $outcome", outcome is QuickRefreshNativeOutcome.NeedsLogin)
+            val needs = outcome as QuickRefreshNativeOutcome.NeedsLogin
+            assertEquals(SyncChannel.WEBVPN, needs.channel)
+            assertTrue("real gateway denial must keep isWebVpnDenied", needs.isWebVpnDenied)
+            assertFalse("old wengine_vpn_ticket must be cleared after optimistic denied", engine.hasWebVpnTicketCookie())
+            assertFalse("denied channel cache must be invalidated (not warm)", engine.isSessionWarm(SyncChannel.WEBVPN))
+            assertTrue("optimistic attempt should hit options at least once", optionsHits.get() >= 1)
+            assertTrue(
+                "default must not attempt WFW/CAS minting: ${server.requests.map { it.path }}",
+                server.requests.none { it.path == "/sso/jziotlogin" || it.path == "/authserver/login" }
+            )
+            assertFalse("denied reason must not recommend WeCom QR: ${needs.reason}", needs.reason.contains("扫码"))
+        }
     }
 
     private fun locateMainSource(relative: String): String {

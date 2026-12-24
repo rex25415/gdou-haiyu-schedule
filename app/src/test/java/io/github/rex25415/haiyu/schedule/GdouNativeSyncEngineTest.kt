@@ -2970,6 +2970,10 @@ class GdouNativeSyncEngineTest {
         val initMenuHits = AtomicInteger(0)
         val optionsHits = AtomicInteger(0)
         val coursePostHits = AtomicInteger(0)
+        // 稳定并发夹具：乐观路径的 options 先失败时会立刻 cancel 并行的 saved 课表请求；
+        // 若它尚未真正到达服务端，后续只会有续期后的 1 次 POST，导致“>=2 次”断言时序抖动。
+        // 让首轮 options 失败等待首个课表 POST 到达后再返回，确保验证的是「续期后重试」而不是线程调度。
+        val firstCoursePostSeen = CountDownLatch(1)
         LocalMiniHttpServer { req ->
             val cookie = req.headers["cookie"].orEmpty()
             val hasNew = cookie.contains("JSESSIONID=JW-RENEWED")
@@ -2992,10 +2996,12 @@ class GdouNativeSyncEngineTest {
                 }
                 req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
                     optionsHits.incrementAndGet()
+                    if (!hasNew) firstCoursePostSeen.await(2, TimeUnit.SECONDS)
                     MockHttpResp(200, body = if (hasNew) optionsHtml else loginForm)
                 }
                 req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
                     coursePostHits.incrementAndGet()
+                    firstCoursePostSeen.countDown()
                     if (hasNew) {
                         MockHttpResp(
                             200,

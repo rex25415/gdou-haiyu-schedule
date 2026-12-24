@@ -1261,7 +1261,16 @@ class GdouNativeSyncEngine(
                 return@withContext optimisticOutcome
             }
             if (optimisticOutcome is QuickRefreshNativeOutcome.NeedsLogin) {
-                if (optimisticOutcome.isMfa || optimisticOutcome.isWebVpnDenied) {
+                // L11：旧 wengine_vpn_ticket + savedYear/savedSem 时，乐观路径收到真正的网关 denied 不得把残票
+                // 原样留下后永久返回同一失败：先清旧票并失效该通道缓存，下一次会走正常校验（有 CASTGC 时也会先静默换票）。
+                // N7 默认不回退 WFW，因此这里仍原样返回 denied 交给 UI 展示准确权限说明。
+                if (optimisticOutcome.isWebVpnDenied) {
+                    if (optimisticOutcome.channel == SyncChannel.WEBVPN) clearStaleWebVpnTicket()
+                    invalidateSessionCache(optimisticOutcome.channel)
+                    perfPhases["verify"] = 0L
+                    return@withContext optimisticOutcome
+                }
+                if (optimisticOutcome.isMfa) {
                     perfPhases["verify"] = 0L
                     return@withContext optimisticOutcome
                 }
