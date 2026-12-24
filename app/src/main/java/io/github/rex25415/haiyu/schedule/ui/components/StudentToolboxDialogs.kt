@@ -46,6 +46,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,8 +69,10 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -81,8 +84,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -93,7 +98,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.data.ShareCodePreview
+import io.github.rex25415.haiyu.schedule.data.buildShareCodePreview
+import io.github.rex25415.haiyu.schedule.data.normalizeShareCodePreviewError
+import io.github.rex25415.haiyu.schedule.data.shouldStartShareCodePreview
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 import io.github.rex25415.haiyu.schedule.model.normalizeTaskPriority
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
@@ -102,7 +112,10 @@ import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -255,20 +268,87 @@ fun BellScheduleReferenceDialog(
     )
 }
 
+/** 预检成功后暂存的待确认分享码：raw 交给原导入流程，bundle / preview 仅用于确认面板展示。 */
+private data class PendingShareCodeImport(
+    val raw: String,
+    val bundle: ScheduleShareBundle? = null,
+    val preview: ShareCodePreview? = null
+)
+
 /**
  * 同班/室友课表分享码互传弹窗（一键复制 / 粘贴导入，纯离线无账号隐私）
+ *
+ * 导入前预检：宿主提供 [onPreviewCode] 时，点「导入课表」先在后台解析 / 规范化分享码并展示聚合预览，
+ * 用户确认后才调用 [onImportCode] 走原有解析 / 校验 / 安全快照 / 落盘流程；[onPreviewCode] 为空时
+ * 保留旧的直接确认行为。预检只读、不写数据，也不把分享码原文写入日志。
  */
 @Composable
 fun ScheduleShareCodeDialog(
     shareCode: String?,
     onCopyCode: (String) -> Unit,
     onImportCode: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onPreviewCode: ((String) -> Result<ScheduleShareBundle>)? = null,
+    currentCourseCount: Int = 0,
+    currentTermLabel: String = "",
+    currentCampus: GdouCampus = GdouCampus.HUGUANG
 ) {
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var pasteInput by remember { mutableStateOf("") }
     var includeDownloadHint by remember { mutableStateOf(true) }
-    var pendingOverwriteCode by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<PendingShareCodeImport?>(null) }
+    var isPreviewing by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    // 请求 token：输入变化或再次发起预检时自增；旧的后台解析结果回来时因 token 不匹配被丢弃。
+    var previewRequestToken by remember { mutableIntStateOf(0) }
+
+    // 输入一变化：旧错误 / 旧待确认预览立即失效，在途请求的结果也不再允许弹出确认。
+    fun onInputChanged(newText: String) {
+        if (newText == pasteInput) return
+        pasteInput = newText
+        previewRequestToken += 1
+        isPreviewing = false
+        previewError = null
+        pendingImport = null
+    }
+
+    fun startShareCodePreview(raw: String) {
+        val parse = onPreviewCode ?: return
+        if (!shouldStartShareCodePreview(raw, isPreviewing)) return
+        val requestToken = previewRequestToken + 1
+        previewRequestToken = requestToken
+        isPreviewing = true
+        previewError = null
+        pendingImport = null
+        scope.launch {
+            // 解析 / 规范化放到后台线程，避免长分享码阻塞主线程；实现抛异常也按失败结果内联展示。
+            val result: Result<ScheduleShareBundle> = withContext(Dispatchers.Default) {
+                try {
+                    parse(raw)
+                } catch (error: Exception) {
+                    Result.failure(error)
+                }
+            }
+            // 已过期（输入变化 / 新请求 / 弹窗已关闭）：不触碰任何状态。
+            if (previewRequestToken != requestToken) return@launch
+            isPreviewing = false
+            result.onSuccess { bundle ->
+                pendingImport = PendingShareCodeImport(
+                    raw = raw,
+                    bundle = bundle,
+                    preview = buildShareCodePreview(
+                        bundle = bundle,
+                        currentCourseCount = currentCourseCount,
+                        currentTermLabel = currentTermLabel,
+                        currentCampus = currentCampus
+                    )
+                )
+            }.onFailure { error ->
+                previewError = normalizeShareCodePreviewError(error)
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -338,12 +418,23 @@ fun ScheduleShareCodeDialog(
                 Text("导入同学发来的分享码", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     value = pasteInput,
-                    onValueChange = { pasteInput = it },
+                    onValueChange = { onInputChanged(it) },
                     placeholder = { Text("粘贴分享码（支持旧版互导）") },
+                    isError = previewError != null,
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
+                previewError?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -351,7 +442,7 @@ fun ScheduleShareCodeDialog(
                     OutlinedButton(
                         onClick = {
                             val clipText = clipboard.getText()?.text.orEmpty()
-                            if (clipText.isNotBlank()) pasteInput = clipText
+                            if (clipText.isNotBlank()) onInputChanged(clipText)
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
@@ -362,15 +453,41 @@ fun ScheduleShareCodeDialog(
                     }
                     Button(
                         onClick = {
-                            if (pasteInput.isNotBlank()) {
-                                pendingOverwriteCode = pasteInput.trim()
+                            val raw = pasteInput.trim()
+                            if (raw.isNotEmpty()) {
+                                if (onPreviewCode == null) {
+                                    // 兼容旧调用 / 旧测试：没有预检回调时保持直接确认行为。
+                                    pendingImport = PendingShareCodeImport(raw = raw)
+                                } else {
+                                    startShareCodePreview(raw)
+                                }
                             }
                         },
-                        enabled = pasteInput.isNotBlank(),
+                        enabled = pasteInput.isNotBlank() && !isPreviewing,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("导入课表", fontSize = 12.sp)
+                        Text(if (isPreviewing) "校验中…" else "导入课表", fontSize = 12.sp)
+                    }
+                }
+                if (isPreviewing) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "正在校验分享码…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -380,31 +497,90 @@ fun ScheduleShareCodeDialog(
         }
     )
 
-    val codeToImport = pendingOverwriteCode
-    if (codeToImport != null) {
+    val pending = pendingImport
+    if (pending != null) {
         AlertDialog(
-            onDismissRequest = { pendingOverwriteCode = null },
+            onDismissRequest = { pendingImport = null },
             title = { Text("覆盖当前课表并导入？") },
             text = {
-                Text(
-                    "导入会用对方的课表替换本机全部课程，并改用对方的校区与学期设置；" +
-                "本机已有的单周调课/调休记录也会被清除。成绩、考试、作业不受影响。" +
-                    "确认后会自动保存操作前快照，可在「设置 → 外观、备份与关于 → 桌面小组件与数据备份」撤销上一次批量覆盖。"
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pending.preview?.let { preview ->
+                        ShareCodePreviewCard(preview)
+                    }
+                    Text(
+                        "导入会用对方的课表替换本机全部课程，并改用对方的校区与学期设置；" +
+                        "本机已有的单周调课/调休记录也会被清除。成绩、考试、作业不受影响。" +
+                        "确认后会自动保存操作前快照，可在「设置 → 外观、备份与关于 → 桌面小组件与数据备份」撤销上一次批量覆盖。"
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        pendingOverwriteCode = null
-                        onImportCode(codeToImport)
+                        pendingImport = null
+                        onImportCode(pending.raw)
                         onDismiss()
                     }
                 ) { Text("覆盖并导入") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingOverwriteCode = null }) { Text("取消") }
+                TextButton(onClick = { pendingImport = null }) { Text("取消") }
             }
         )
+    }
+}
+
+/** 导入确认面板顶部的聚合预检卡：纸面底 + 发丝线描边，只展示聚合摘要与提醒，不含课程明细。 */
+@Composable
+private fun ShareCodePreviewCard(preview: ShareCodePreview) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+        border = BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "导入前预检",
+                style = HaiyuEditorial.Overline,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                text = preview.summaryLine,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = preview.countLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            preview.switchReminder?.let { reminder ->
+                Text(
+                    text = reminder,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            preview.termFallbackNote?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

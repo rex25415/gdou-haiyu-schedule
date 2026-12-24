@@ -869,6 +869,11 @@ fun ScheduleScreen(
             shareCode = onGetShareCode(),
             onCopyCode = onCopyShareCode,
             onImportCode = onImportShareCode,
+            // 预检复用空课对比已注入的解析入口；currentCourseCount 与导入覆盖的是同一份 snapshot.courses。
+            onPreviewCode = onParsePartnerShareCode,
+            currentCourseCount = snapshot.courses.size,
+            currentTermLabel = settings.academicYearLabel,
+            currentCampus = settings.campus,
             onDismiss = { showShareCodeDialog = false }
         )
     }
