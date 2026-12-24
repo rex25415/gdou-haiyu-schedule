@@ -88,6 +88,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.ClassroomDaySchedule
 import io.github.rex25415.haiyu.schedule.model.CourseItem
@@ -263,12 +266,17 @@ fun SyncPortalScreen(
     var diagnosticDialogText by remember { mutableStateOf<String?>(null) }
     var showOffCampusGuide by rememberSaveable { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
-    // 离线新鲜度每分钟刷新一次即可（只驱动一处“N 分钟前”文案，开销可忽略）。
+    // U4：离线新鲜度只在 RESUMED 期间每 60s 刷新（退后台 / 锁屏自动暂停，不留后台计时器），
+    // 每次回到前台立即校准一次，避免回前台后最多 60s 仍显示退后台前的“刚刚 / N 分钟前”。
+    val lifecycleOwner = LocalLifecycleOwner.current
     var freshnessNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             freshnessNowMs = System.currentTimeMillis()
+            while (true) {
+                delay(60_000L)
+                freshnessNowMs = System.currentTimeMillis()
+            }
         }
     }
 
@@ -1290,14 +1298,18 @@ fun SyncPortalScreen(
                                 ) {
                                     Text("去处理", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "关闭",
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable { evalInterceptBanner = null }
-                                )
+                                // U3：关闭键改为 48dp 命中盒的 IconButton（视觉图标仍 18dp），与同页其他 48dp 触控一致。
+                                IconButton(
+                                    onClick = { evalInterceptBanner = null },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "关闭",
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1523,34 +1535,37 @@ fun SyncPortalScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 lineHeight = 18.sp
                                             )
-                                            Row(
+                                            // U1：两条免费出路不再挤在同一条不可换行 Row 里（360dp / 1.3× 会裁切、2.0× 可挤没），
+                                            // 改为可换行 FlowRow，并给足 48dp 触控高度。
+                                            FlowRow(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(0.dp)
                                             ) {
                                                 if (activeChannel == SyncChannel.WEBVPN) {
                                                     TextButton(
                                                         onClick = onOpenShareCode,
-                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+                                                        modifier = Modifier.heightIn(min = 48.dp)
                                                     ) {
                                                         Text(
                                                             text = "没开校园网？导入分享码 ›",
                                                             fontSize = 11.5.sp,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1
+                                                            softWrap = true
                                                         )
                                                     }
-                                                } else {
-                                                    Spacer(modifier = Modifier.width(1.dp))
                                                 }
                                                 TextButton(
                                                     onClick = { showOffCampusGuide = true },
-                                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
                                                     Text(
                                                         text = "了解校外访问资格 ›",
                                                         fontSize = 11.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1
+                                                        softWrap = true
                                                     )
                                                 }
                                             }

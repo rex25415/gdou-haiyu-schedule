@@ -310,4 +310,60 @@ class Round11LoginFlowTest {
         val block = screen.substring(call, (call + 3500).coerceAtMost(screen.length))
         assertTrue("调用点必须传入 lastWebVpnDenied = lastWebVpnDenied", block.contains("lastWebVpnDenied = lastWebVpnDenied"))
     }
+
+    // ---------- U1 / U3 / U4：登录页触控、换行与回前台校准（Compose 结构源码护栏） ----------
+
+    @Test
+    fun loginCardFreeLinksWrapAndHave48dpTouchTargets() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        val idx = src.indexOf("没开校园网？导入分享码")
+        assertTrue(idx >= 0)
+        val before = src.substring((idx - 1000).coerceAtLeast(0), idx)
+        val after = src.substring(idx, (idx + 1600).coerceAtMost(src.length))
+        assertTrue("两条免费出路应放在可换行 FlowRow 内", before.contains("FlowRow("))
+        assertTrue("分享码文字链不得再 maxLines=1 裁切", !after.substring(0, after.indexOf("了解校外访问资格").coerceAtLeast(0)).contains("maxLines = 1"))
+        val linksBlock = src.substring(
+            src.lastIndexOf("FlowRow(", idx),
+            (idx + 1500).coerceAtMost(src.length)
+        )
+        assertTrue("分享码与资格自查两枚 TextButton 均需 >=48dp 命中", Regex("heightIn\\(min = 48\\.dp\\)").findAll(linksBlock).count() >= 2)
+    }
+
+    @Test
+    fun evalInterceptBannerCloseIs48dpIconButton() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        val start = src.indexOf("if (evalInterceptBanner != null)")
+        val end = src.indexOf("// Contextual Campus-Wi-Fi faster-route tip", start)
+        assertTrue(start >= 0 && end > start)
+        val block = src.substring(start, end)
+        assertTrue("评价拦截横幅关闭键改为 IconButton", block.contains("IconButton("))
+        assertTrue(block.contains("Modifier.size(48.dp)"))
+        assertFalse("不得再让 18dp 图标自身承担点击", block.contains(".clickable { evalInterceptBanner = null }"))
+    }
+
+    @Test
+    fun freshnessTickerPausesOffResumedAndCalibratesImmediatelyOnReturn() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        val start = src.indexOf("var freshnessNowMs by remember")
+        assertTrue(start >= 0)
+        val block = src.substring(start, (start + 700).coerceAtMost(src.length))
+        val resumeIdx = block.indexOf("repeatOnLifecycle(Lifecycle.State.RESUMED)")
+        assertTrue("freshness ticker 必须在 repeatOnLifecycle(RESUMED) 内", resumeIdx > 0)
+        val firstRefresh = block.indexOf("freshnessNowMs = System.currentTimeMillis()", resumeIdx)
+        val firstDelay = block.indexOf("delay(60_000L)", resumeIdx)
+        assertTrue("进入 RESUMED 后应在任何 delay 之前立即校准一次", firstRefresh in (resumeIdx + 1) until firstDelay)
+        assertTrue("不得再保留裸 LaunchedEffect(Unit) while(true)+delay 的旧 ticker", !block.contains("LaunchedEffect(Unit)"))
+    }
+
+    @Test
+    fun guideDialogBottomLinksWrapAndMeet48dp() {
+        val dialog = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/OffCampusGuideDialog.kt")
+        val idx = dialog.indexOf("Text(\"浏览器打开 WebVPN\"")
+        assertTrue(idx >= 0)
+        val before = dialog.substring((idx - 2000).coerceAtLeast(0), idx)
+        assertTrue("弹窗底部次按钮改为可换行 FlowRow", before.contains("FlowRow("))
+        val start = dialog.lastIndexOf("FlowRow(", idx)
+        val block = dialog.substring(start, (idx + 1300).coerceAtMost(dialog.length))
+        assertTrue("弹窗底部各 TextButton 需 >=48dp 命中", Regex("heightIn\\(min = 48\\.dp\\)").findAll(block).count() >= 3)
+    }
 }
