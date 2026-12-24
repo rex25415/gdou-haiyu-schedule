@@ -10,19 +10,42 @@ package io.github.rex25415.haiyu.schedule.sync
 object PortalChannelSelection {
 
     /**
+     * C3：进程内共享的「用户本次会话显式手选校外 WebVPN」状态。
+     * 仅由 SyncPortalScreen 在 `manualChannelSelected / preferOffCampusChannel` 变化时同步；
+     * 首页快刷（HaiyuAppSync）读取它以免把用户手选的 WebVPN 改回校园网直连。
+     * 自动降级 / 自动恢复会清除手选标记；进程退出即清空，不写盘、不新增持久字段。
+     */
+    @Volatile
+    var manualOffCampusSelected: Boolean = false
+        private set
+
+    /** 同步手选状态：只有「手动选过」且「偏好为校外」同时成立才算手选校外 WebVPN。 */
+    fun updateManualSelection(manualChannelSelected: Boolean, preferOffCampusChannel: Boolean) {
+        manualOffCampusSelected = manualChannelSelected && preferOffCampusChannel
+    }
+
+    /** 仅供单测隔离全局状态使用。 */
+    fun resetManualSelectionForTests() {
+        manualOffCampusSelected = false
+    }
+
+    /**
      * 首次进入教务页 / 首页快刷时解析应优先尝试的通道。
      *
      * 判定顺序（越靠前优先级越高）：
-     * 1. 本次会话用户手动选了校外通道 → 保留校外通道（探针 / 默认偏好都不得覆盖）；
-     * 2. 纯蜂窝（`cellularOnly`）→ 校外通道（物理上无法直连校园网；`preferLegacyWfw` 且偏好校外时为兼容通道，默认关闭）；
+     * 1. 本次会话用户手动选了校外通道 → 保留校外 WebVPN（探针 / 默认偏好都不得覆盖）；
+     * 2. 纯蜂窝（`cellularOnly`）→ 校外通道（物理上无法直连校园网）；
      * 3. 新鲜探针明确 `ON_CAMPUS_DIRECT_READY` → 永远 `ON_CAMPUS`（不会被默认 `preferOffCampusChannel=true`、
      *    空的 Cookie 缓存或"上次成功通道"改走 WebVPN）；
-     * 4. 探针确认 `OFF_CAMPUS_ONLY` → 上次已是校外通道（含 `WFW_LEGACY`）则沿用，否则默认 WEBVPN；
-     * 5. 其余（Wi-Fi 上探针尚无结果 / 探测中 / 不可达）：有上次成功通道记录则沿用（保留 `ON_CAMPUS` / `WFW_LEGACY`），
-     *    没有历史则不因默认偏好先弹 WebVPN，落到 `ON_CAMPUS`，
+     * 4. 探针确认 `OFF_CAMPUS_ONLY` → 上次已是 WEBVPN 则沿用，否则默认 WEBVPN；
+     * 5. 其余（Wi-Fi 上探针尚无结果 / 探测中 / 不可达）：有上次成功通道记录则沿用（旧 `WFW_LEGACY`
+     *    记录按默认关闭降级为 WEBVPN），没有历史则不因默认偏好先弹 WebVPN，落到 `ON_CAMPUS`，
      *    之后由探针返回 `OFF_CAMPUS_ONLY` 时自动降级到 WEBVPN。
      *
-     * @param preferOffCampusChannel 仅用于与 `preferLegacyWfw` 组合选校外通道的类型；单独为 true 不足以选 WEBVPN。
+     * F3：生产选路一律不选 `WFW_LEGACY`（N7 默认关闭自动 WFW 回退，旧持久化 `preferLegacyWfw=true`
+     * 不再影响选路）。[experimentalAllowLegacyWfw] 仅保留给显式实验/单测，生产调用点不得传 true。
+     *
+     * @param preferOffCampusChannel 仅为兼容调用方签名保留；单独为 true 不足以选 WEBVPN。
      * @param freshProbeState 45 秒内且同网络指纹的新鲜探针结果；null 表示尚无新鲜结果。
      */
     fun resolveInitialChannel(
@@ -31,20 +54,76 @@ object PortalChannelSelection {
         freshProbeState: CampusNetworkState?,
         cellularOnly: Boolean,
         manualOffCampusSelected: Boolean = false,
-        preferLegacyWfw: Boolean = false
+        experimentalAllowLegacyWfw: Boolean = false
     ): SyncChannel {
-        val offCampus = SyncChannel.preferredOffCampus(
-            preferLegacyWfw = preferLegacyWfw && preferOffCampusChannel
-        )
+        val legacyWfwEnabled = experimentalAllowLegacyWfw && preferOffCampusChannel
+        val offCampus = if (legacyWfwEnabled) SyncChannel.WFW_LEGACY else SyncChannel.WEBVPN
         if (manualOffCampusSelected) return offCampus
         if (cellularOnly) return offCampus
         if (freshProbeState == CampusNetworkState.ON_CAMPUS_DIRECT_READY) return SyncChannel.ON_CAMPUS
         if (freshProbeState == CampusNetworkState.OFF_CAMPUS_ONLY) {
-            // 探针确认校外：上次已在校外通道（含 WFW 兼容通道）则沿用，保留真实成功通道。
-            return lastReadyChannel?.takeIf { it.isOffCampus } ?: offCampus
+            return when (lastReadyChannel) {
+                SyncChannel.WEBVPN -> SyncChannel.WEBVPN
+                SyncChannel.WFW_LEGACY -> if (legacyWfwEnabled) SyncChannel.WFW_LEGACY else SyncChannel.WEBVPN
+                else -> offCampus
+            }
         }
-        lastReadyChannel?.let { return it }
-        return SyncChannel.ON_CAMPUS
+        return when (lastReadyChannel) {
+            null -> SyncChannel.ON_CAMPUS
+            SyncChannel.WFW_LEGACY -> offCampus
+            else -> lastReadyChannel
+        }
+    }
+
+    /**
+     * F1：autoStart 首帧是否需要等待真实探针后再 verify/openAuthSheet。
+     * 只有自动进入、无 45s 新鲜探针、非用户手选、且不是外部认证触发时才等待；
+     * 普通入口（autoStart=false）与手动选 WebVPN 不等待、不重复弹层。
+     */
+    fun shouldAwaitProbeBeforeAutoStart(
+        autoStartSyncOnEnter: Boolean,
+        hasFreshProbe: Boolean,
+        manualChannelSelected: Boolean,
+        externalAuthTriggerNonce: Int
+    ): Boolean = autoStartSyncOnEnter &&
+        !hasFreshProbe &&
+        !manualChannelSelected &&
+        externalAuthTriggerNonce == 0
+
+    /** 探针结果驱动的自动改道（降级 / 恢复）。返回 null 表示保持当前通道不动。 */
+    data class ProbeTransition(
+        val nextChannel: SyncChannel,
+        val clearWebVpnDenied: Boolean
+    )
+
+    /**
+     * C4：把探针回调里的自动降级 / 自动恢复收口为一个纯函数。
+     * 调用方在返回非 null 时必须同时把 `manualChannelSelected` 复位为 false（自动改道不是手选），
+     * 并关闭此前自动打开的认证弹层、清理拒绝状态（当 [ProbeTransition.clearWebVpnDenied] 为 true）。
+     */
+    fun onProbeResult(
+        probeState: CampusNetworkState,
+        activeChannel: SyncChannel,
+        manualChannelSelected: Boolean,
+        sessionReady: Boolean,
+        lastWebVpnDenied: Boolean = false
+    ): ProbeTransition? {
+        if (sessionReady) return null
+        if (NetworkChannelProbe.shouldAutoFallbackToOffCampus(activeChannel.isOffCampus, probeState)) {
+            return ProbeTransition(nextChannel = SyncChannel.WEBVPN, clearWebVpnDenied = false)
+        }
+        if (
+            shouldAutoRestoreToCampus(
+                probeState = probeState,
+                currentlyOffCampus = activeChannel.isOffCampus,
+                manualChannelSelected = manualChannelSelected,
+                sessionReady = sessionReady,
+                lastWebVpnDenied = lastWebVpnDenied
+            )
+        ) {
+            return ProbeTransition(nextChannel = SyncChannel.ON_CAMPUS, clearWebVpnDenied = lastWebVpnDenied)
+        }
+        return null
     }
 
     /**
@@ -66,7 +145,7 @@ object PortalChannelSelection {
         !manualChannelSelected &&
         !sessionReady
 
-    /** 主登录 CTA 实际打开认证弹层时的通道与起始 URL（两者必须同属一个通道，WFW 亦然）。 */
+    /** 主登录 CTA 实际打开认证弹层时的通道与起始 URL（两者必须同属一个通道）。 */
     data class PortalAuthTarget(
         val channel: SyncChannel,
         val resumeUrl: String
@@ -74,7 +153,7 @@ object PortalChannelSelection {
 
     /**
      * L4：未登录主 CTA 不再把通道压成「非校园网即 WEBVPN」的二元：
-     * 目标通道直接沿用当前 [activeChannel]（含 WFW 兼容通道），起始 URL 跟随该通道已有的续登地址；
+     * 目标通道直接沿用当前 [activeChannel]，起始 URL 跟随该通道已有的续登地址；
      * 续登地址为空时退回该通道的认证起点。
      */
     fun primaryAuthTarget(activeChannel: SyncChannel, lastAuthResumeUrl: String): PortalAuthTarget =

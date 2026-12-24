@@ -89,7 +89,8 @@ internal class HaiyuSyncController(
             preferOffCampusChannel = snap.settings.preferOffCampusChannel,
             freshProbeState = freshProbe?.state,
             cellularOnly = NetworkChannelProbe.isCellularOnly(context),
-            preferLegacyWfw = snap.settings.preferLegacyWfw
+            // C3：读取教务页同步的进程内手选状态；手选校外 WebVPN 后首页快刷不得改走校园网直连。
+            manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected
         )
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {

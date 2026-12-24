@@ -129,6 +129,7 @@ import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -184,6 +185,11 @@ fun SyncPortalScreen(
         onAuthCompleted: (SyncChannel) -> Unit,
         onDismissed: (wasFullBrowser: Boolean, webVpnDenied: Boolean) -> Unit
     ) -> Unit,
+    /**
+     * F1：探针自动降级 / 自动恢复改走通道时，关闭此前自动打开的认证弹层。
+     * 只关闭弹层本身，不调用其 onDismissed（避免把自动改道误记为 WebVPN 被拒）；默认空实现兼容预览/测试。
+     */
+    onCancelAuthSheet: () -> Unit = {},
     onLoginStateChanged: (Boolean) -> Unit,
     onUpdateChannelPrefs: (preferOffCampus: Boolean, preferDesktopUa: Boolean, preferLegacyWfw: Boolean) -> Unit,
     onToggleFavoriteBuilding: (GdouCampus, String) -> Unit = { _, _ -> },
@@ -214,6 +220,19 @@ fun SyncPortalScreen(
     }
     // 手动选过通道（含切到校外 WebVPN）在同一 Tab 返回/重建后仍保留；自动降级/被拒不算手动选择。
     var manualChannelSelected by rememberSaveable { mutableStateOf(false) }
+    // F1：autoStart 首帧若既无新鲜探针也未手选，先等一次真实探针再决定通道/是否校验；
+    // 由下方 probe LaunchedEffect 完成后把同一结果交给初始等待方统一选路，避免重复校验。
+    var initialAutoStartAwaitingProbe by remember {
+        mutableStateOf(
+            PortalChannelSelection.shouldAwaitProbeBeforeAutoStart(
+                autoStartSyncOnEnter = autoStartSyncOnEnter,
+                hasFreshProbe = entryFreshProbe != null,
+                manualChannelSelected = manualChannelSelected,
+                externalAuthTriggerNonce = externalAuthTrigger.nonce
+            )
+        )
+    }
+    val entryProbeGate = remember { CompletableDeferred<NetworkProbeResult>() }
     var activeChannel by remember {
         mutableStateOf(
             PortalChannelSelection.resolveInitialChannel(
@@ -222,8 +241,7 @@ fun SyncPortalScreen(
                 freshProbeState = entryFreshProbe?.state,
                 cellularOnly = NetworkChannelProbe.isCellularOnly(context),
                 // 手动选校外时 pref 被写为 true；手动选校园网时 pref 为 false，故两者同时成立才算手动校外。
-                manualOffCampusSelected = manualChannelSelected && settings.preferOffCampusChannel,
-                preferLegacyWfw = settings.preferLegacyWfw
+                manualOffCampusSelected = manualChannelSelected && settings.preferOffCampusChannel
             )
         )
     }
@@ -309,6 +327,10 @@ fun SyncPortalScreen(
     val freshnessLabel = formatSyncFreshness(settings.lastSyncEpochMs, settings.lastSyncTime, freshnessNowMs)
 
     LaunchedEffect(isLoggedIntoJw) { onLoginStateChanged(isLoggedIntoJw) }
+    // C3：把手选状态同步到进程内共享对象，供首页快刷（HaiyuAppSync）读取；不写盘、不新增持久字段。
+    LaunchedEffect(manualChannelSelected, settings.preferOffCampusChannel) {
+        PortalChannelSelection.updateManualSelection(manualChannelSelected, settings.preferOffCampusChannel)
+    }
     DisposableEffect(Unit) {
         onDispose { isScreenActive = false }
     }
@@ -400,7 +422,8 @@ fun SyncPortalScreen(
                 preferDesktopUa = isMfa || activateWeComTab,
                 activateWeComTab = activateWeComTab,
                 holdOnWebVpnLogin = holdOnWebVpnLogin,
-                preferLegacyWfw = settings.preferLegacyWfw
+                // F3：旧持久化 preferLegacyWfw=true 不再驱动 WebSheet（WFW 自动回退默认关闭，仅保留实验入口）。
+                preferLegacyWfw = false
             ),
             { authedChannel ->
                 activeChannel = authedChannel
@@ -440,7 +463,7 @@ fun SyncPortalScreen(
                 titleHint = title,
                 // wfw proxy redirects Desktop UA to direct jw.gdou.edu.cn, so keep Mobile UA on WFW_LEGACY
                 preferDesktopUa = if (activeChannel == SyncChannel.WFW_LEGACY) false else settings.preferDesktopUa,
-                preferLegacyWfw = settings.preferLegacyWfw
+                preferLegacyWfw = false
             ),
             {},
             { wasFullBrowser, _ ->
@@ -775,6 +798,31 @@ fun SyncPortalScreen(
             if (autoStartSyncOnEnter) {
                 onConsumeAutoStartSync()
                 pendingAutoActionAfterAuth = "all"
+                if (initialAutoStartAwaitingProbe) {
+                    // F1：未知探针 + autoStart 时先等共享的真实探针结果，再按结果重算 activeChannel / 续登地址，
+                    // 避免校外 Wi-Fi 首帧先按 ON_CAMPUS 打开校园网认证层。手选 / 普通入口不走此等待。
+                    val probe = entryProbeGate.await()
+                    if (!manualChannelSelected) {
+                        val resolved = PortalChannelSelection.resolveInitialChannel(
+                            lastReadyChannel = nativeEngine.lastReadyChannel,
+                            preferOffCampusChannel = settings.preferOffCampusChannel,
+                            freshProbeState = probe.state,
+                            cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                            manualOffCampusSelected = false
+                        )
+                        if (resolved != activeChannel) {
+                            val wasOffCampus = activeChannel.isOffCampus
+                            activeChannel = resolved
+                            lastAuthResumeUrl = resolved.authStartUrl()
+                            if (resolved == SyncChannel.ON_CAMPUS) {
+                                lastWebVpnDenied = false
+                                onUpdateChannelPrefs(false, settings.preferDesktopUa, false)
+                            } else if (!wasOffCampus) {
+                                onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
+                            }
+                        }
+                    }
+                }
                 verifySessionNow(activeChannel, false, true, true, "正在连接广海教务...")
             } else {
                 verifySessionNow(activeChannel, false, false, false, "正在连接广海教务...")
@@ -791,30 +839,41 @@ fun SyncPortalScreen(
             forceRefresh = probeTrigger > 0
         )
         networkProbe = probe
+        // F1：把同一探针结果交给首帧 autoStart 等待方；若本轮由它统一重算通道并校验，这里不再重复改道/校验。
+        entryProbeGate.complete(probe)
+        if (initialAutoStartAwaitingProbe) {
+            initialAutoStartAwaitingProbe = false
+            return@LaunchedEffect
+        }
         // 用户在探测期间手动选过通道时，旧的自动降级/恢复结果不得再改通道与发起校验。
         if (!channelIntentGate.isCurrent(probeIntent)) return@LaunchedEffect
-        if (sessionState != PortalSessionUiState.READY) {
-            if (NetworkChannelProbe.shouldAutoFallbackToOffCampus(activeChannel.isOffCampus, probe.state)) {
-                activeChannel = SyncChannel.WEBVPN
-                lastAuthResumeUrl = SyncChannel.WEBVPN.authStartUrl()
-                onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
-                verifySessionNow(SyncChannel.WEBVPN, true, false, false, "正在连接校外通道...")
-            } else if (
-                PortalChannelSelection.shouldAutoRestoreToCampus(
-                    probeState = probe.state,
-                    currentlyOffCampus = activeChannel.isOffCampus,
-                    manualChannelSelected = manualChannelSelected,
-                    sessionReady = sessionState == PortalSessionUiState.READY,
-                    lastWebVpnDenied = lastWebVpnDenied
-                )
-            ) {
-                // L9：被拒后回到校园网 Wi-Fi 也必须能自动恢复直连；切换时清理拒绝状态与偏好。
-                activeChannel = SyncChannel.ON_CAMPUS
-                lastWebVpnDenied = false
-                lastAuthResumeUrl = SyncChannel.ON_CAMPUS.authStartUrl()
-                onUpdateChannelPrefs(false, settings.preferDesktopUa, false)
-                verifySessionNow(SyncChannel.ON_CAMPUS, true, false, false, "正在连接校园网教务...")
-            }
+        val transition = PortalChannelSelection.onProbeResult(
+            probeState = probe.state,
+            activeChannel = activeChannel,
+            manualChannelSelected = manualChannelSelected,
+            sessionReady = sessionState == PortalSessionUiState.READY,
+            lastWebVpnDenied = lastWebVpnDenied
+        )
+        if (transition != null) {
+            // C4：自动降级 / 自动恢复都不是用户手选，必须复位手选标记（并同步共享状态），
+            // 否则回校园网后会被陈旧 manual=true 永久挡住自动恢复。
+            manualChannelSelected = false
+            PortalChannelSelection.updateManualSelection(false, settings.preferOffCampusChannel)
+            // L9：自动恢复时清理拒绝状态与偏好。
+            if (transition.clearWebVpnDenied) lastWebVpnDenied = false
+            activeChannel = transition.nextChannel
+            lastAuthResumeUrl = transition.nextChannel.authStartUrl()
+            // F1：此前若已自动打开认证弹层（旧通道），自动改道时关闭它；不调用 onDismissed，避免误记 WebVPN 被拒。
+            onCancelAuthSheet()
+            pendingAutoActionAfterAuth = null
+            onUpdateChannelPrefs(transition.nextChannel.isOffCampus, settings.preferDesktopUa, false)
+            verifySessionNow(
+                transition.nextChannel,
+                true,
+                false,
+                false,
+                if (transition.nextChannel == SyncChannel.ON_CAMPUS) "正在连接校园网教务..." else "正在连接校外通道..."
+            )
         }
     }
 
