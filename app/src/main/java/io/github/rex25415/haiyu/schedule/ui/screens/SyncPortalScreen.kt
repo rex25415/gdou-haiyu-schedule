@@ -88,6 +88,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.ClassroomDaySchedule
 import io.github.rex25415.haiyu.schedule.model.CourseItem
@@ -104,6 +107,7 @@ import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
 import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
 import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
 import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
+import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
@@ -203,17 +207,26 @@ fun SyncPortalScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // L7：首帧选路读取新鲜探针（45s 内且同网络指纹），由纯函数裁决：
+    // 探针确认校园网可直连时绝不因默认 preferOffCampusChannel / 空缓存先选 WebVPN。
+    val entryFreshProbe = remember {
+        NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+    }
+    // 手动选过通道（含切到校外 WebVPN）在同一 Tab 返回/重建后仍保留；自动降级/被拒不算手动选择。
+    var manualChannelSelected by rememberSaveable { mutableStateOf(false) }
     var activeChannel by remember {
         mutableStateOf(
-            when {
-                nativeEngine.lastReadyChannel == SyncChannel.ON_CAMPUS -> SyncChannel.ON_CAMPUS
-                nativeEngine.lastReadyChannel == SyncChannel.WEBVPN -> SyncChannel.WEBVPN
-                NetworkChannelProbe.shouldPreferOffCampusImmediately(context) || settings.preferOffCampusChannel -> SyncChannel.WEBVPN
-                else -> SyncChannel.ON_CAMPUS
-            }
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = nativeEngine.lastReadyChannel,
+                preferOffCampusChannel = settings.preferOffCampusChannel,
+                freshProbeState = entryFreshProbe?.state,
+                cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                // 手动选校外时 pref 被写为 true；手动选校园网时 pref 为 false，故两者同时成立才算手动校外。
+                manualOffCampusSelected = manualChannelSelected && settings.preferOffCampusChannel,
+                preferLegacyWfw = settings.preferLegacyWfw
+            )
         )
     }
-    var manualChannelSelected by remember { mutableStateOf(false) }
     var activePortalMode by rememberSaveable { mutableIntStateOf(requestedMode.coerceIn(0, 1)) }
     var appliedModeRequestNonce by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(modeRequestNonce) {
@@ -239,7 +252,7 @@ fun SyncPortalScreen(
 
     var networkProbe by remember {
         mutableStateOf(
-            NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+            entryFreshProbe
                 ?: NetworkProbeResult(state = CampusNetworkState.PROBING, isOnWifi = false)
         )
     }
@@ -256,12 +269,17 @@ fun SyncPortalScreen(
     var diagnosticDialogText by remember { mutableStateOf<String?>(null) }
     var showOffCampusGuide by rememberSaveable { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
-    // 离线新鲜度每分钟刷新一次即可（只驱动一处“N 分钟前”文案，开销可忽略）。
+    // U4：离线新鲜度只在 RESUMED 期间每 60s 刷新（退后台 / 锁屏自动暂停，不留后台计时器），
+    // 每次回到前台立即校准一次，避免回前台后最多 60s 仍显示退后台前的“刚刚 / N 分钟前”。
+    val lifecycleOwner = LocalLifecycleOwner.current
     var freshnessNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             freshnessNowMs = System.currentTimeMillis()
+            while (true) {
+                delay(60_000L)
+                freshnessNowMs = System.currentTimeMillis()
+            }
         }
     }
 
@@ -301,7 +319,7 @@ fun SyncPortalScreen(
 
     fun openDiagnosticDialog() {
         diagnosticDialogText = OffCampusAccessGuide.buildDiagnosticText(
-            channelLabel = activeChannel.label,
+            channelLabel = OffCampusAccessGuide.shortChannelLabel(activeChannel),
             sessionStateLabel = when (sessionState) {
                 PortalSessionUiState.READY -> "已连接"
                 PortalSessionUiState.CHECKING -> "连接中"
@@ -782,12 +800,17 @@ fun SyncPortalScreen(
                 onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
                 verifySessionNow(SyncChannel.WEBVPN, true, false, false, "正在连接校外通道...")
             } else if (
-                probe.state == CampusNetworkState.ON_CAMPUS_DIRECT_READY &&
-                activeChannel.isOffCampus &&
-                !manualChannelSelected &&
-                !lastWebVpnDenied
+                PortalChannelSelection.shouldAutoRestoreToCampus(
+                    probeState = probe.state,
+                    currentlyOffCampus = activeChannel.isOffCampus,
+                    manualChannelSelected = manualChannelSelected,
+                    sessionReady = sessionState == PortalSessionUiState.READY,
+                    lastWebVpnDenied = lastWebVpnDenied
+                )
             ) {
+                // L9：被拒后回到校园网 Wi-Fi 也必须能自动恢复直连；切换时清理拒绝状态与偏好。
                 activeChannel = SyncChannel.ON_CAMPUS
+                lastWebVpnDenied = false
                 lastAuthResumeUrl = SyncChannel.ON_CAMPUS.authStartUrl()
                 onUpdateChannelPrefs(false, settings.preferDesktopUa, false)
                 verifySessionNow(SyncChannel.ON_CAMPUS, true, false, false, "正在连接校园网教务...")
@@ -849,7 +872,7 @@ fun SyncPortalScreen(
         switchChannel(target)
     }
 
-    val shortChannelLabel = if (activeChannel == SyncChannel.ON_CAMPUS) "校园网直连" else "校外 WebVPN"
+    val shortChannelLabel = OffCampusAccessGuide.shortChannelLabel(activeChannel)
 
     Box(
         modifier = Modifier
@@ -1082,7 +1105,21 @@ fun SyncPortalScreen(
                     isInspectingRoom = isInspectingRoom,
                     onGoToWebLogin = {
                         activePortalMode = 0
-                        openAuthSheet(activeChannel, autoActionAfter = "empty_room")
+                        // L8：被 WebVPN 拒绝后不再重开认证弹层（已有 CASTGC 只会再撞 denied），
+                        // 回同步页提示并展示拒绝说明 / 分享码 / 回校直连；普通未登录沿用续登地址。
+                        val resumeUrl = OffCampusAccessGuide.emptyClassroomLoginResumeUrl(
+                            lastWebVpnDenied = lastWebVpnDenied,
+                            currentResumeUrl = lastAuthResumeUrl.ifBlank { activeChannel.authStartUrl() }
+                        )
+                        if (resumeUrl == null) {
+                            onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
+                        } else {
+                            openAuthSheet(
+                                channel = activeChannel,
+                                resumeUrl = resumeUrl,
+                                autoActionAfter = "empty_room"
+                            )
+                        }
                     },
                     onExecuteQuery = { campusKeyword, weekNumber, dayOfWeek, startSection, endSection, buildingKeyword ->
                         // 新的筛选/点击总是使上一笔查询失效并取消它，旧响应不可覆盖新条件的结果。
@@ -1264,14 +1301,18 @@ fun SyncPortalScreen(
                                 ) {
                                     Text("去处理", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "关闭",
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable { evalInterceptBanner = null }
-                                )
+                                // U3：关闭键改为 48dp 命中盒的 IconButton（视觉图标仍 18dp），与同页其他 48dp 触控一致。
+                                IconButton(
+                                    onClick = { evalInterceptBanner = null },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "关闭",
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1325,11 +1366,10 @@ fun SyncPortalScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (activeChannel.isOffCampus) {
-                                        "暂未连通学校 WebVPN：请检查流量 / Wi-Fi 后重测；校外使用无需连接校园网"
-                                    } else {
-                                        "暂未连通学校服务器，请检查 Wi-Fi 或先完成校园网认证（点此重测）"
-                                    },
+                                    text = OffCampusAccessGuide.offlineBannerText(
+                                        isOffCampusChannel = activeChannel.isOffCampus,
+                                        channelLabel = shortChannelLabel
+                                    ),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.weight(1f)
@@ -1429,8 +1469,9 @@ fun SyncPortalScreen(
                                             }
                                         ) {
                                             Text(
-                                                text = "校外 WebVPN",
-                                                fontSize = 13.sp,
+                                                text = "校外 WebVPN（需校园网权限）",
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 2,
                                                 softWrap = true,
@@ -1497,34 +1538,37 @@ fun SyncPortalScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 lineHeight = 18.sp
                                             )
-                                            Row(
+                                            // U1：两条免费出路不再挤在同一条不可换行 Row 里（360dp / 1.3× 会裁切、2.0× 可挤没），
+                                            // 改为可换行 FlowRow，并给足 48dp 触控高度。
+                                            FlowRow(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(0.dp)
                                             ) {
                                                 if (activeChannel == SyncChannel.WEBVPN) {
                                                     TextButton(
                                                         onClick = onOpenShareCode,
-                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+                                                        modifier = Modifier.heightIn(min = 48.dp)
                                                     ) {
                                                         Text(
                                                             text = "没开校园网？导入分享码 ›",
                                                             fontSize = 11.5.sp,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1
+                                                            softWrap = true
                                                         )
                                                     }
-                                                } else {
-                                                    Spacer(modifier = Modifier.width(1.dp))
                                                 }
                                                 TextButton(
                                                     onClick = { showOffCampusGuide = true },
-                                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
                                                     Text(
                                                         text = "了解校外访问资格 ›",
                                                         fontSize = 11.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1
+                                                        softWrap = true
                                                     )
                                                 }
                                             }
@@ -1666,10 +1710,12 @@ fun SyncPortalScreen(
                                     // Single prominent primary login CTA
                                     Button(
                                         onClick = {
-                                            val targetCh = if (activeChannel == SyncChannel.ON_CAMPUS) SyncChannel.ON_CAMPUS else SyncChannel.WEBVPN
+                                            // L4：目标通道直接沿用当前通道（含 WFW 兼容通道），不再二元压成 WEBVPN；
+                                            // 续登 URL 跟随目标通道，避免清缓存后「WEBVPN 频道 + WFW 起始页」错配。
+                                            val target = PortalChannelSelection.primaryAuthTarget(activeChannel, lastAuthResumeUrl)
                                             openAuthSheet(
-                                                channel = targetCh,
-                                                resumeUrl = lastAuthResumeUrl.ifBlank { targetCh.authStartUrl() },
+                                                channel = target.channel,
+                                                resumeUrl = target.resumeUrl,
                                                 autoActionAfter = "all"
                                             )
                                         },
@@ -1912,7 +1958,7 @@ fun SyncPortalScreen(
                 pendingAutoActionAfterAuth = null
                 returnScheduleAfterQuickRefresh = false
                 manualChannelSelected = false
-                lastAuthResumeUrl = activeChannel.authStartUrl()
+                lastAuthResumeUrl = PortalChannelSelection.resumeUrlAfterClearingAuthCache(activeChannel)
                 sessionStatusHint = "已清除登录缓存，请重新认证"
                 onShowMessage("已退出教务账号并清除登录缓存，本地数据不受影响")
             }
@@ -1938,7 +1984,7 @@ fun SyncPortalScreen(
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
                     ) {
                         Text(
-                            text = "被 WebVPN 拒绝 / 看不懂？点此「校外访问资格自查」›",
+                            text = "不确定有没有校外权限？点此「校外访问资格自查」›",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2011,7 +2057,8 @@ fun SyncPortalScreen(
                 showOffCampusGuide = false
                 onOpenShareCode()
             },
-            primaryActionLabel = if (sessionState == PortalSessionUiState.READY) "切换到校外 WebVPN" else "去 WebVPN 登录"
+            primaryActionLabel = if (sessionState == PortalSessionUiState.READY) "切换到校外 WebVPN" else "去 WebVPN 登录",
+            lastWebVpnDenied = lastWebVpnDenied
         )
     }
 

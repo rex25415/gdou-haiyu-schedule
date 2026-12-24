@@ -89,6 +89,40 @@ object OffCampusAccessGuide {
     fun resumeUrlFor(isWebVpnDenied: Boolean, originalUrl: String): String =
         if (isWebVpnDenied) SyncChannel.WEBVPN.authStartUrl() else originalUrl
 
+    /**
+     * L12：主卡 / 诊断共用的短通道标签。WFW 兼容通道不得再被显示成「校外 WebVPN」。
+     */
+    fun shortChannelLabel(channel: SyncChannel): String = when (channel) {
+        SyncChannel.ON_CAMPUS -> "校园网直连"
+        SyncChannel.WEBVPN -> "校外 WebVPN"
+        SyncChannel.WFW_LEGACY -> "校外兼容通道（自动）"
+    }
+
+    /**
+     * L12：顶部断网横幅文案。旧句「校外使用无需连接校园网」只说明不用连 Wi-Fi，却让未订阅用户
+     * 误以为 WebVPN 也不需要权限；新句同时说明权限前提与未开通时的免费出路（回校直连 / 分享码）。
+     */
+    fun offlineBannerText(isOffCampusChannel: Boolean, channelLabel: String): String =
+        if (isOffCampusChannel) {
+            "暂未连通$channelLabel：请检查流量 / Wi-Fi 后重测；校外无需连接校园网 Wi-Fi，但 WebVPN 仍需账号已开通校园网 / VPN 权限，未开通可回校直连或导入同班分享码"
+        } else {
+            "暂未连通学校服务器，请检查 Wi-Fi 或先完成校园网认证（点此重测）"
+        }
+
+    /**
+     * L8：空教室未登录入口的弹层决策。
+     * 已被 WebVPN 拒绝时返回 null（调用方只回同步页+提示，不再重开注定失败的认证层）；
+     * 普通未登录返回沿用当前通道的续登地址（与 [resumeUrlFor] 同源，拒绝态不会走到这里）。
+     */
+    fun emptyClassroomLoginResumeUrl(lastWebVpnDenied: Boolean, currentResumeUrl: String): String? =
+        if (lastWebVpnDenied) null else resumeUrlFor(false, currentResumeUrl)
+
+    /** L10：资格自查弹窗的主按钮动作。被拒后主按钮改为「导入同班分享码」，WebVPN 登录降为次按钮。 */
+    enum class GuidePrimaryAction { OPEN_SHARE_CODE, OPEN_WEBVPN }
+
+    fun guidePrimaryAction(lastWebVpnDenied: Boolean): GuidePrimaryAction =
+        if (lastWebVpnDenied) GuidePrimaryAction.OPEN_SHARE_CODE else GuidePrimaryAction.OPEN_WEBVPN
+
     /** `lastWebVpnDenied` 内联告警的正文：可行动、不指责用户、不承诺免费/永久。 */
     fun deniedNotice(hasLocalData: Boolean = false): String = buildString {
         appendLine(DENIED_REASON)
@@ -177,7 +211,7 @@ object OffCampusAccessGuide {
         val probeText = when (probe.state) {
             CampusNetworkState.PROBING -> "探测中"
             CampusNetworkState.ON_CAMPUS_DIRECT_READY -> "校园网直连可用"
-            CampusNetworkState.OFF_CAMPUS_ONLY -> "校外通道可用（需 WebVPN）"
+            CampusNetworkState.OFF_CAMPUS_ONLY -> "校外网关入口可达（账号权限另验）"
             CampusNetworkState.OFFLINE_OR_BLOCKED -> "暂未连通"
         }
         appendLine(

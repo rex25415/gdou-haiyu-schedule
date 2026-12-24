@@ -4,6 +4,9 @@ import android.content.Context
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
+import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
+import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
+import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.ui.screens.ExternalAuthTrigger
@@ -79,11 +82,15 @@ internal class HaiyuSyncController(
         val syncToken = beginHostSync() ?: return
         showToast("正在快速刷新课表...")
         val snap = snapshotProvider()
-        val preferred = when (nativeEngine.lastReadyChannel) {
-            SyncChannel.ON_CAMPUS -> SyncChannel.ON_CAMPUS
-            SyncChannel.WEBVPN -> SyncChannel.WEBVPN
-            else -> if (snap.settings.preferOffCampusChannel) SyncChannel.WEBVPN else SyncChannel.ON_CAMPUS
-        }
+        // L7：首页快刷同样先读新鲜探针再选路；探针确认校园网可直连时不因默认偏好或空缓存先走 WebVPN。
+        val freshProbe = NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+        val preferred = PortalChannelSelection.resolveInitialChannel(
+            lastReadyChannel = nativeEngine.lastReadyChannel,
+            preferOffCampusChannel = snap.settings.preferOffCampusChannel,
+            freshProbeState = freshProbe?.state,
+            cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+            preferLegacyWfw = snap.settings.preferLegacyWfw
+        )
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val outcome = nativeEngine.quickRefreshCourses(
@@ -142,7 +149,8 @@ internal class HaiyuSyncController(
                         onSyncRequestedModeChange(0)
                         onSyncModeNonceIncrement()
                         onTabChange(1)
-                        showToast(outcome.reason)
+                        // L14：首页快刷先弹的 toast 与教务页同口径（被拒时用资格说明，不再先推荐企微扫码）。
+                        showToast(OffCampusAccessGuide.deniedReason(outcome.reason, outcome.isWebVpnDenied))
                     }
                     is QuickRefreshNativeOutcome.Error -> {
                         showToast(outcome.message)
