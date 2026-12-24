@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -78,6 +79,17 @@ import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * F2：是否应把 Pager 当前页回写为 selectedWeekState（纯函数，JVM 可测）。
+ * 仅当初始对齐已完成、处于周网格、且没有在途的「程序化跳周」时才回写：
+ * 跳周动画中的 currentPage 只是中间页，绝不能被当成用户选择持久化。
+ */
+internal fun shouldAdoptPagerPageAsSelectedWeek(
+    pagerRestoreAligned: Boolean,
+    isDayViewMode: Boolean,
+    hasPendingProgrammaticWeekJump: Boolean
+): Boolean = pagerRestoreAligned && !isDayViewMode && !hasPendingProgrammaticWeekJump
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -233,6 +245,11 @@ fun ScheduleScreen(
         pageCount = { totalWeeks }
     )
     var lastAlignedCurrentWeek by rememberSaveable { mutableIntStateOf(actualCurrentWeek) }
+    // F2：程序化跳周（animateScrollToPage）的在场标记与代次。动画期间 pager.currentPage 只是中间页，
+    // 不得写回 selectedWeekState；被打断（切日视图/切 Tab/新跳转/用户拖拽）时保留用户选中的目标周。
+    var programmaticWeekTarget by remember { mutableStateOf<Int?>(null) }
+    var programmaticWeekJumpToken by remember { mutableIntStateOf(0) }
+    val isPagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
 
     fun jumpToWeek(targetWeek: Int) {
         val clamped = targetWeek.coerceIn(1, totalWeeks)
@@ -240,10 +257,28 @@ fun ScheduleScreen(
         val targetPage = clamped - 1
         if (pagerState.currentPage != targetPage) {
             if (isDayViewMode) {
+                programmaticWeekTarget = null
                 pagerState.requestScrollToPage(targetPage)
             } else {
-                scope.launch { pagerState.animateScrollToPage(targetPage) }
+                val jumpToken = programmaticWeekJumpToken + 1
+                programmaticWeekJumpToken = jumpToken
+                programmaticWeekTarget = clamped
+                scope.launch {
+                    pagerState.animateScrollToPage(targetPage)
+                    // 只有正常落定才解除；被取消（切 Tab/切日视图/被新跳转或用户拖拽取代）时保留目标周，
+                    // 让后续对齐/手势接管，绝不把中间页写回 selectedWeekState。
+                    if (programmaticWeekJumpToken == jumpToken) programmaticWeekTarget = null
+                }
             }
+        } else {
+            programmaticWeekTarget = null
+        }
+    }
+    // 用户开始手动拖拽：放弃程序化跳转目标，后续以用户滑到的页为准（与原有手势翻周行为一致）。
+    LaunchedEffect(isPagerDragged) {
+        if (isPagerDragged) {
+            programmaticWeekJumpToken += 1
+            programmaticWeekTarget = null
         }
     }
 
@@ -260,8 +295,13 @@ fun ScheduleScreen(
         pagerRestoreAligned = true
     }
     // Keep selectedWeekState & pagerState cleanly synchronized across Week Grid <-> Day View switches
-    LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned) {
-        if (pagerRestoreAligned && !isDayViewMode) {
+    LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned, programmaticWeekTarget) {
+        if (shouldAdoptPagerPageAsSelectedWeek(
+                pagerRestoreAligned = pagerRestoreAligned,
+                isDayViewMode = isDayViewMode,
+                hasPendingProgrammaticWeekJump = programmaticWeekTarget != null
+            )
+        ) {
             selectedWeekState = (pagerState.currentPage + 1).coerceIn(1, totalWeeks)
         }
     }

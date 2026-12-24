@@ -785,7 +785,12 @@ fun EmptyClassroomPane(
      * When omitted, the pane still renders a persistent "no result / retry" state after a failed
      * first query, just without the raw cause.
      */
-    queryError: String? = null
+    queryError: String? = null,
+    /**
+     * F4：重新认证成功后，由父级递增该代次以续作一次「同一查询条件」的空教室查询（默认 0 = 无续查）。
+     * 仅当已登录、当前没有查询在途时触发；仍走既有 triggerFullCampusQuery → onExecuteQuery → UiRequestGate，单飞不变。
+     */
+    retryNonce: Int = 0
 ) {
     // 顺手 2：默认日期 / 周次 / 校区随真实日期对齐。today 在 ON_RESUME 时刷新（跨天、跨周从后台回来即生效）；
     // actualWeek 的计算以 today + 学期起点 + 总周数为键，不再只算一次。
@@ -851,6 +856,8 @@ fun EmptyClassroomPane(
     var collapsedPinnedBuildings by remember(results) { mutableStateOf(setOf<String>()) }
     var showAllBuildings by remember(results, queryCampus) { mutableStateOf(false) }
     var hasAutoQueriedOnEntry by remember { mutableStateOf(false) }
+    // F4：已处理过的续查代次，保证同一个 retryNonce 只触发一次续查。
+    var lastHandledRetryNonce by remember { mutableIntStateOf(0) }
     // 全部筛选组（校区/周次/星期/节次/楼栋/类别/座数/楼层）收进独立的底部 Sheet；
     // 主页面始终只保留“摘要行 + 查看/刷新/原网页”与结果列表，展开筛选不再把计数和首栋楼挤出首屏。
     // 打开/关闭 Sheet 只影响呈现层，筛选值与查询语义全部仍由本文件的同一份状态驱动。
@@ -945,12 +952,23 @@ fun EmptyClassroomPane(
         }
     }
 
-    // Automatically run initial query on entry when already logged in
-    LaunchedEffect(isLoggedIntoJw) {
-        if (isLoggedIntoJw && results == null && !isQuerying && !hasAutoQueriedOnceOrSet(hasAutoQueriedOnEntry)) {
-            hasAutoQueriedOnEntry = true
-            triggerFullCampusQuery()
+    // Automatically run initial query on entry when already logged in;
+    // F4：或续作重新认证成功后的同条件查询（retryNonce 递增，且仍遵守单飞/在途互斥）。
+    LaunchedEffect(isLoggedIntoJw, retryNonce, isQuerying) {
+        if (!shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = isLoggedIntoJw,
+                isQuerying = isQuerying,
+                autoQueriedOnEntry = hasAutoQueriedOnceOrSet(hasAutoQueriedOnEntry),
+                hasResults = results != null,
+                retryNonce = retryNonce,
+                lastHandledRetryNonce = lastHandledRetryNonce
+            )
+        ) return@LaunchedEffect
+        if (retryNonce > 0 && retryNonce != lastHandledRetryNonce) {
+            lastHandledRetryNonce = retryNonce
         }
+        hasAutoQueriedOnEntry = true
+        triggerFullCampusQuery()
     }
     // 会话失效（查询返回 AuthExpired）时立即收起筛选 Sheet，避免与登录弹层叠加；
     // 这是纯呈现层联动，不改变父级 sessionState / queryToken 的既有流转。
@@ -2632,6 +2650,32 @@ fun EmptyClassroomPane(
 }
 
 private fun hasAutoQueriedOnceOrSet(flag: Boolean): Boolean = flag
+
+/**
+ * F4：空教室自动查询/续查判定（纯函数，JVM 可测）。
+ * - 重新认证成功（retryNonce 递增且尚未处理）时只续查一次，即便此前自动首查已消费；
+ * - 普通进入仅在已登录、结果为空且尚未自动查过时首查；
+ * - 未登录或任何查询在途时都不触发，避免并发两次查询。
+ */
+internal fun shouldAutoRunEmptyRoomQuery(
+    isLoggedIntoJw: Boolean,
+    isQuerying: Boolean,
+    autoQueriedOnEntry: Boolean,
+    hasResults: Boolean,
+    retryNonce: Int,
+    lastHandledRetryNonce: Int
+): Boolean {
+    if (!isLoggedIntoJw || isQuerying) return false
+    if (retryNonce > 0 && retryNonce != lastHandledRetryNonce) return true
+    return !hasResults && !autoQueriedOnEntry
+}
+
+/**
+ * F4：只把「尚未被任何查询承接」的续查请求（非 0）传给面板；已承接的传 0。
+ * 这样重登后续查只发生一次，面板切走再回来（remember 重建）也不会重复发起。
+ */
+internal fun pendingEmptyRoomRetryNonce(requestedNonce: Int, consumedNonce: Int): Int =
+    if (requestedNonce > consumedNonce) requestedNonce else 0
 
 // ---- Compose previews (no Robolectric in this module) ----------------------------------------
 // These previews are compile-checked with the production composable. They intentionally use the

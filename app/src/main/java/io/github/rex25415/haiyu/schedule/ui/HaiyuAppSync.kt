@@ -15,6 +15,65 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * 进程内共享的「通道意图代次」（纯 Kotlin，JVM 可测）。
+ *
+ * 用户在教务页手动切换通道、重新探测、认证完成，或首页快刷在途时改选通道，都会调用 [next]
+ * 让旧代次立即失效。异步任务（门户 verify / 快速刷新 / 全量同步 / 首页快刷）开始时用
+ * [current] 捕获代次，收尾写回通道/会话/偏好或弹认证层前用 [isCurrent] 校验：
+ * - 旧任务仍可把已拿到的课表/成绩等数据落库并提示；
+ * - 但绝不能覆盖新意图的 activeChannel、preferOffCampusChannel、sessionState，也不能用旧通道
+ *   打开 WebSheet 或写 externalAuthTrigger。
+ * 必须是进程级对象（不能 remember）：host scope 的长同步可跨 Tab 存活，门户组合重建后仍要作废旧任务。
+ */
+internal object ChannelIntent {
+    private val epoch = AtomicLong(0L)
+
+    fun current(): Long = epoch.get()
+
+    /** 声明新的通道意图；返回新代次，旧代次立即失效。 */
+    fun next(): Long = epoch.incrementAndGet()
+
+    fun isCurrent(token: Long): Boolean = token == epoch.get()
+
+    /** 退出登录/清缓存等终止场景：作废全部在途任务。 */
+    fun invalidate() {
+        epoch.incrementAndGet()
+    }
+
+    /** 仅测试用：代次归零，避免用例间互相污染。 */
+    internal fun resetForTests() {
+        epoch.set(0L)
+    }
+}
+
+/**
+ * 异步任务收尾写回策略（纯函数，JVM 可测）：只有仍持有最新通道意图代次的任务，才可写回
+ * 通道/会话/偏好、触发认证层或 externalAuthTrigger；数据落库与结果提示始终允许。
+ */
+internal data class ChannelWriteBackPolicy(
+    val applyChannelState: Boolean,
+    val applyPreferences: Boolean,
+    val allowAuthSheet: Boolean,
+    val allowExternalAuthTrigger: Boolean,
+    val applyData: Boolean
+)
+
+internal fun channelWriteBackPolicy(
+    taskIntentToken: Long,
+    currentIntentToken: Long = ChannelIntent.current()
+): ChannelWriteBackPolicy {
+    val fresh = taskIntentToken == currentIntentToken
+    return ChannelWriteBackPolicy(
+        applyChannelState = fresh,
+        applyPreferences = fresh,
+        allowAuthSheet = fresh,
+        allowExternalAuthTrigger = fresh,
+        applyData = true
+    )
+}
 
 /**
  * 根同步协调器：持有「单飞 + generation 保护」的同步 lease，并承载快捷刷新的整段编排。
@@ -80,6 +139,8 @@ internal class HaiyuSyncController(
     // Zero-WebView Native Background Quick Refresh (0ms UI jank, ~0MB extra RAM!)
     fun triggerQuickRefreshSchedule() {
         val syncToken = beginHostSync() ?: return
+        // 捕获发起时的通道意图代次：收尾时若用户已在教务页改选通道，旧代次不得写回通道/偏好/触发认证。
+        val intentToken = ChannelIntent.current()
         showToast("正在快速刷新课表...")
         val snap = snapshotProvider()
         // L7：首页快刷同样先读新鲜探针再选路；探针确认校园网可直连时不因默认偏好或空缓存先走 WebVPN。
@@ -102,11 +163,16 @@ internal class HaiyuSyncController(
                     savedTermLabel = snap.settings.academicYearLabel,
                     preferLegacyWfw = false
                 )
+                val writeBack = channelWriteBackPolicy(intentToken)
                 when (outcome) {
                     is QuickRefreshNativeOutcome.Success -> {
-                        onLoginStateChange(true)
-                        if (outcome.channel == SyncChannel.WEBVPN && (!snap.settings.preferOffCampusChannel || snap.settings.preferLegacyWfw)) {
-                            repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+                        if (writeBack.applyChannelState) {
+                            onLoginStateChange(true)
+                            if (outcome.channel == SyncChannel.WEBVPN && (!snap.settings.preferOffCampusChannel || snap.settings.preferLegacyWfw)) {
+                                if (writeBack.applyPreferences) {
+                                    repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
+                                }
+                            }
                         }
                         val diff = GdouNativeSyncEngine.summarizeCourseRefreshDiff(
                             previousCourses = snap.courses,
@@ -131,8 +197,10 @@ internal class HaiyuSyncController(
                         )
                     }
                     is QuickRefreshNativeOutcome.NeedsLogin -> {
+                        // 旧通道的「需要登录」不能覆盖用户刚选的通道，也不能用旧通道拉起认证层/切走 Tab；交由新意图的校验收敛。
+                        if (!writeBack.allowExternalAuthTrigger) return@launch
                         onLoginStateChange(false)
-                        if (outcome.isWebVpnDenied) {
+                        if (outcome.isWebVpnDenied && writeBack.applyPreferences) {
                             repo.updateSettings { it.copy(preferOffCampusChannel = true, preferLegacyWfw = false) }
                         }
                         val trigger = externalAuthTriggerProvider()

@@ -118,8 +118,11 @@ import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
 import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
+import io.github.rex25415.haiyu.schedule.ui.components.pendingEmptyRoomRetryNonce
+import io.github.rex25415.haiyu.schedule.ui.ChannelIntent
 import io.github.rex25415.haiyu.schedule.ui.HaiyuLogoutConfirmDialog
 import io.github.rex25415.haiyu.schedule.ui.SyncCompletionResult
+import io.github.rex25415.haiyu.schedule.ui.channelWriteBackPolicy
 import io.github.rex25415.haiyu.schedule.ui.syncCompletedMessage
 import io.github.rex25415.haiyu.schedule.ui.syncCompletionFooter
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
@@ -308,6 +311,10 @@ fun SyncPortalScreen(
     var emptyClassroomQueryError by remember { mutableStateOf<String?>(null) }
     // 该错误是否来自登录态过期（AuthExpired）：重新认证成功（Ready）后必须清掉，避免继续显示「请先完成教务登录」。
     var emptyClassroomAuthExpired by remember { mutableStateOf(false) }
+    // F4：重新认证成功后递增，通知空教室面板按当前相同的查询条件续查一次（仅在面板已登录且无查询在途时生效）。
+    var emptyRoomRetryNonce by remember { mutableIntStateOf(0) }
+    // 已被某次查询承接的续查代次：只把「尚未承接」的请求传给面板，避免面板重进时重复查询。
+    var emptyRoomRetryConsumedNonce by remember { mutableIntStateOf(0) }
     var inspectedClassroom by remember { mutableStateOf<ClassroomDaySchedule?>(null) }
     var isInspectingRoom by remember { mutableStateOf(false) }
     var isQueryingEmptyRooms by remember { mutableStateOf(false) }
@@ -316,7 +323,8 @@ fun SyncPortalScreen(
     val emptyQueryGate = remember { UiRequestGate() }
     val inspectRoomGate = remember { UiRequestGate() }
     val verifyGate = remember { UiRequestGate() }
-    val channelIntentGate = remember { UiRequestGate() }
+    // 通道意图代次使用进程级 ChannelIntent（见 HaiyuAppSync.kt）：host scope 的长同步可跨 Tab 存活，
+    // 门户组合重建（remember 重置）后，新通道意图仍必须能作废旧任务。
     var emptyQueryJob by remember { mutableStateOf<Job?>(null) }
     var inspectRoomJob by remember { mutableStateOf<Job?>(null) }
     var verifyJob by remember { mutableStateOf<Job?>(null) }
@@ -404,6 +412,10 @@ fun SyncPortalScreen(
         holdOnWebVpnLogin: Boolean = false,
         autoActionAfter: String? = null
     ) {
+        if (channel != activeChannel) {
+            // 目标通道与当前通道不同：这是一次新的通道意图，作废此前在途任务的通道写回权。
+            ChannelIntent.next()
+        }
         activeChannel = channel
         if (autoActionAfter != null) pendingAutoActionAfterAuth = autoActionAfter
         val title = when {
@@ -426,6 +438,8 @@ fun SyncPortalScreen(
                 preferLegacyWfw = false
             ),
             { authedChannel ->
+                // 认证完成确认了新通道意图：作废认证期间可能仍在途的旧任务。
+                ChannelIntent.next()
                 activeChannel = authedChannel
                 isPostAuthConnecting = true
                 sessionState = PortalSessionUiState.CHECKING
@@ -488,8 +502,10 @@ fun SyncPortalScreen(
 
     fun runQuickRefreshInWorkbench(channel: SyncChannel = activeChannel) {
         if (isSyncing) return
+        val intentToken = ChannelIntent.current()
         val previousCoursesSnapshot = courses
         launchHostSync {
+            if (!ChannelIntent.isCurrent(intentToken)) return@launchHostSync
             syncStatusText = "正在刷新课表并检查调课..."
             val outcome = nativeEngine.quickRefreshCourses(
                 context = context,
@@ -501,14 +517,19 @@ fun SyncPortalScreen(
                 onProgress = { msg -> syncStatusText = msg }
             )
             syncStatusText = null
+            val writeBack = channelWriteBackPolicy(intentToken)
             when (outcome) {
                 is QuickRefreshNativeOutcome.Success -> {
-                    activeChannel = outcome.channel
-                    if (outcome.channel == SyncChannel.WEBVPN && (!settings.preferOffCampusChannel || settings.preferLegacyWfw)) {
-                        onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
+                    if (writeBack.applyChannelState) {
+                        activeChannel = outcome.channel
+                        if (outcome.channel == SyncChannel.WEBVPN && (!settings.preferOffCampusChannel || settings.preferLegacyWfw)) {
+                            if (writeBack.applyPreferences) {
+                                onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
+                            }
+                        }
+                        sessionState = PortalSessionUiState.READY
+                        evalInterceptBanner = null
                     }
-                    sessionState = PortalSessionUiState.READY
-                    evalInterceptBanner = null
                     val diff = GdouNativeSyncEngine.summarizeCourseRefreshDiff(
                         previousCourses = previousCoursesSnapshot,
                         nextCourses = outcome.courses,
@@ -536,6 +557,11 @@ fun SyncPortalScreen(
                     }
                 }
                 is QuickRefreshNativeOutcome.NeedsLogin -> {
+                    // 旧通道的「需要登录」不得覆盖用户刚选的通道，也不得用旧通道拉起认证层；交由新意图的校验收敛。
+                    if (!writeBack.allowAuthSheet) {
+                        returnScheduleAfterQuickRefresh = false
+                        return@launchHostSync
+                    }
                     activeChannel = outcome.channel
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     recordWebVpnDenied(outcome.isWebVpnDenied)
@@ -557,7 +583,7 @@ fun SyncPortalScreen(
                 }
                 is QuickRefreshNativeOutcome.Error -> {
                     returnScheduleAfterQuickRefresh = false
-                    if (outcome.isEvalIntercept) evalInterceptBanner = outcome.message
+                    if (writeBack.applyChannelState && outcome.isEvalIntercept) evalInterceptBanner = outcome.message
                     onShowMessage(outcome.message)
                 }
             }
@@ -566,13 +592,18 @@ fun SyncPortalScreen(
 
     fun startSyncFlow(mode: String) {
         if (isSyncing) return
+        val intentToken = ChannelIntent.current()
+        val flowChannel = activeChannel
         pendingSyncMode = mode
         launchHostSync syncBlock@{
+            if (!ChannelIntent.isCurrent(intentToken)) return@syncBlock
             if (mode == "grades") {
                 syncStatusText = "正在同步历史成绩与绩点..."
-                val res = nativeEngine.syncModules(activeChannel, "grades", "", "", "") { syncStatusText = it }
+                val res = nativeEngine.syncModules(flowChannel, "grades", "", "", "") { syncStatusText = it }
                 syncStatusText = null
+                val writeBack = channelWriteBackPolicy(intentToken)
                 if (res.authExpired != null) {
+                    if (!writeBack.allowAuthSheet) return@syncBlock
                     val expired = res.authExpired
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     recordWebVpnDenied(expired.isWebVpnDenied)
@@ -581,7 +612,7 @@ fun SyncPortalScreen(
                         "登录状态已过期，请重新验证后继续同步", expired.isWebVpnDenied
                     )
                     if (isScreenActive && !expired.isWebVpnDenied) {
-                        openAuthSheet(activeChannel, expired.resumeUrl, isMfa = expired.isMfa)
+                        openAuthSheet(flowChannel, expired.resumeUrl, isMfa = expired.isMfa)
                     } else {
                         onShowMessage(
                             if (expired.isWebVpnDenied) OffCampusAccessGuide.DENIED_SHORT_REASON
@@ -616,9 +647,10 @@ fun SyncPortalScreen(
             }
 
             syncStatusText = "正在读取学年学期..."
-            when (val opts = nativeEngine.fetchAcademicOptions(activeChannel)) {
+            when (val opts = nativeEngine.fetchAcademicOptions(flowChannel)) {
                 is NativeCallResult.Success -> {
                     syncStatusText = null
+                    if (!channelWriteBackPolicy(intentToken).applyChannelState) return@syncBlock
                     sessionState = PortalSessionUiState.READY
                     if (isScreenActive) {
                         termOptionsDialog = opts.data
@@ -627,13 +659,17 @@ fun SyncPortalScreen(
                     }
                 }
                 is NativeCallResult.AuthExpired -> {
+                    if (!channelWriteBackPolicy(intentToken).allowAuthSheet) {
+                        syncStatusText = null
+                        return@syncBlock
+                    }
                     syncStatusText = null
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     recordWebVpnDenied(opts.isWebVpnDenied)
                     lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(opts.isWebVpnDenied, opts.resumeUrl)
                     sessionStatusHint = OffCampusAccessGuide.deniedReason(opts.message, opts.isWebVpnDenied)
                     if (isScreenActive && !opts.isWebVpnDenied) {
-                        openAuthSheet(activeChannel, opts.resumeUrl, isMfa = opts.isMfa, autoActionAfter = mode)
+                        openAuthSheet(flowChannel, opts.resumeUrl, isMfa = opts.isMfa, autoActionAfter = mode)
                     } else {
                         onShowMessage(
                             if (opts.isWebVpnDenied) OffCampusAccessGuide.DENIED_SHORT_REASON
@@ -648,7 +684,7 @@ fun SyncPortalScreen(
                 }
                 is NativeCallResult.Failure -> {
                     syncStatusText = null
-                    if (opts.isNetworkError && activeChannel == SyncChannel.ON_CAMPUS) {
+                    if (opts.isNetworkError && flowChannel == SyncChannel.ON_CAMPUS) {
                         probeTrigger++
                     }
                     onShowMessage(opts.message)
@@ -660,6 +696,8 @@ fun SyncPortalScreen(
     verifySessionNow = { channel, forceReverify, autoTriggerAction, openAuthIfNeeded, checkingHint ->
         // 最新一次校验才可回写状态；旧请求在 await 返回后会被直接丢弃。
         val verifyToken = verifyGate.next()
+        // 通道意图代次：收尾时若用户已切换通道/重新探测/完成认证，旧校验不得回写通道、Session 或弹认证层。
+        val verifyIntent = ChannelIntent.current()
         verifyJob?.cancel()
         verifyJob = scope.launch {
             try {
@@ -670,6 +708,7 @@ fun SyncPortalScreen(
                 }
                 val result = nativeEngine.establishOrVerifySession(channel, forceReverify = forceReverify)
                 if (!verifyGate.isCurrent(verifyToken)) return@launch
+                if (!channelWriteBackPolicy(verifyIntent).applyChannelState) return@launch
                 isPostAuthConnecting = false
                 when (result) {
                     is SessionCheckResult.Ready -> {
@@ -696,6 +735,8 @@ fun SyncPortalScreen(
                                     activePortalMode = 1
                                     emptyClassroomQueryError = null
                                     emptyClassroomAuthExpired = false
+                                    // F4：此前因登录过期失败的空教室查询必须真正续作，而不是只清错误状态让用户看空态。
+                                    emptyRoomRetryNonce++
                                 }
                                 "all", "courses", "exams" -> startSyncFlow(pending)
                                 else -> startSyncFlow("all")
@@ -767,6 +808,8 @@ fun SyncPortalScreen(
         if (externalAuthTrigger.nonce > 0) {
             val trig = externalAuthTrigger
             onConsumeExternalAuthTrigger()
+            // 外部认证触发（首页快刷发现需登录）代表一次新的通道意图：作废门户内旧的在途校验/同步写回。
+            ChannelIntent.next()
             activeChannel = trig.channel
             lastWebVpnDenied = trig.isWebVpnDenied
             lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(trig.isWebVpnDenied, trig.resumeUrl)
@@ -832,7 +875,7 @@ fun SyncPortalScreen(
 
     // Lightweight background network probe (invalidates instantly when Wi-Fi / Cellular / VPN changes)
     LaunchedEffect(probeTrigger) {
-        val probeIntent = channelIntentGate.current()
+        val probeIntent = ChannelIntent.current()
         val probe = NetworkChannelProbe.probeCached(
             context = context,
             maxAgeMs = 45_000L,
@@ -846,7 +889,7 @@ fun SyncPortalScreen(
             return@LaunchedEffect
         }
         // 用户在探测期间手动选过通道时，旧的自动降级/恢复结果不得再改通道与发起校验。
-        if (!channelIntentGate.isCurrent(probeIntent)) return@LaunchedEffect
+        if (!ChannelIntent.isCurrent(probeIntent)) return@LaunchedEffect
         val transition = PortalChannelSelection.onProbeResult(
             probeState = probe.state,
             activeChannel = activeChannel,
@@ -855,6 +898,8 @@ fun SyncPortalScreen(
             lastWebVpnDenied = lastWebVpnDenied
         )
         if (transition != null) {
+            // 自动降级/自动恢复都会改变通道：声明新意图，作废此前在途任务（含首页快刷）的通道写回权。
+            ChannelIntent.next()
             // C4：自动降级 / 自动恢复都不是用户手选，必须复位手选标记（并同步共享状态），
             // 否则回校园网后会被陈旧 manual=true 永久挡住自动恢复。
             manualChannelSelected = false
@@ -878,12 +923,12 @@ fun SyncPortalScreen(
     }
 
     fun switchChannel(target: SyncChannel, persistChoice: Boolean = true) {
-        val intentToken = channelIntentGate.next()
+        val intentToken = ChannelIntent.next()
         if (target == SyncChannel.ON_CAMPUS) {
             scope.launch {
                 val probe = NetworkChannelProbe.probeCached(context, forceRefresh = true)
+                if (!ChannelIntent.isCurrent(intentToken)) return@launch
                 networkProbe = probe
-                if (!channelIntentGate.isCurrent(intentToken)) return@launch
                 when (probe.state) {
                     CampusNetworkState.OFF_CAMPUS_ONLY -> {
                         manualChannelSelected = false
@@ -892,9 +937,17 @@ fun SyncPortalScreen(
                             onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
                         }
                         onShowMessage("当前未接入校园网（仍为校外网络），已为你保留「校外 WebVPN」通道")
+                        // 本次切换已作废旧代次的在途 verify；若当时正显示「连接中」，必须为保留的通道补一次校验，避免永久卡在连接中。
+                        if (sessionState == PortalSessionUiState.CHECKING) {
+                            verifySessionNow(SyncChannel.WEBVPN, false, false, false, "正在连接校外通道...")
+                        }
                     }
                     CampusNetworkState.OFFLINE_OR_BLOCKED, CampusNetworkState.PROBING -> {
                         onShowMessage("当前暂未连通校园网，请检查 Wi-Fi 或网络状态")
+                        // 同上：通道未变但旧代次的在途 verify 已失效，连接中状态必须重新校验收敛。
+                        if (sessionState == PortalSessionUiState.CHECKING) {
+                            verifySessionNow(activeChannel, false, false, false, "正在重新校验连接...")
+                        }
                     }
                     CampusNetworkState.ON_CAMPUS_DIRECT_READY -> {
                         manualChannelSelected = true
@@ -1087,6 +1140,8 @@ fun SyncPortalScreen(
                                     leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                                     onClick = {
                                         showOverflowMenu = false
+                                        // 手动重新探测即声明新的通道意图：作废此前在途校验/同步的通道写回权。
+                                        ChannelIntent.next()
                                         manualChannelSelected = false
                                         probeTrigger++
                                         verifySessionNow(activeChannel, true, false, false, "正在重新校验连接...")
@@ -1160,6 +1215,7 @@ fun SyncPortalScreen(
                     results = emptyClassroomResults,
                     summary = emptyClassroomSummary,
                     queryError = emptyClassroomQueryError,
+                    retryNonce = pendingEmptyRoomRetryNonce(emptyRoomRetryNonce, emptyRoomRetryConsumedNonce),
                     inspectedSchedule = inspectedClassroom,
                     isInspectingRoom = isInspectingRoom,
                     onGoToWebLogin = {
@@ -1183,6 +1239,11 @@ fun SyncPortalScreen(
                     onExecuteQuery = { campusKeyword, weekNumber, dayOfWeek, startSection, endSection, buildingKeyword ->
                         // 新的筛选/点击总是使上一笔查询失效并取消它，旧响应不可覆盖新条件的结果。
                         val queryToken = emptyQueryGate.next()
+                        // F4：本次查询承接当前尚未处理的续查请求（面板据此把 retryNonce 归零，重进不会重复查询）。
+                        emptyRoomRetryConsumedNonce = emptyRoomRetryNonce
+                        // 捕获发起时的通道意图与通道：旧通道的过期/拒绝不得在用户改选通道后回写或弹认证层。
+                        val queryIntent = ChannelIntent.current()
+                        val queryChannel = activeChannel
                         emptyQueryJob?.cancel()
                         isQueryingEmptyRooms = true
                         emptyClassroomQueryError = null
@@ -1191,7 +1252,7 @@ fun SyncPortalScreen(
                             try {
                                 when (
                                     val res = nativeEngine.queryEmptyClassrooms(
-                                        channel = activeChannel,
+                                        channel = queryChannel,
                                         campusKeyword = campusKeyword,
                                         weekNumber = weekNumber,
                                         dayOfWeek = dayOfWeek,
@@ -1207,9 +1268,14 @@ fun SyncPortalScreen(
                                         emptyClassroomSummary = res.data.summary
                                         emptyClassroomQueryError = null
                                     }
-                                    is NativeCallResult.AuthExpired -> if (emptyQueryGate.isCurrent(queryToken)) {
+                                    is NativeCallResult.AuthExpired -> if (
+                                        emptyQueryGate.isCurrent(queryToken) && ChannelIntent.isCurrent(queryIntent)
+                                    ) {
                                         emptyClassroomQueryError = res.message
                                         emptyClassroomAuthExpired = true
+                                        // F4：本次查询已失败，旧结果不再属于当前条件/会话，清空避免重登前后把过期列表当新结果。
+                                        emptyClassroomResults = null
+                                        emptyClassroomSummary = ""
                                         sessionState = PortalSessionUiState.NEEDS_AUTH
                                         recordWebVpnDenied(res.isWebVpnDenied)
                                         if (res.isWebVpnDenied) {
@@ -1218,7 +1284,7 @@ fun SyncPortalScreen(
                                             onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
                                         } else {
                                             onShowMessage(res.message)
-                                            openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                            openAuthSheet(queryChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
                                         }
                                     }
                                     is NativeCallResult.EvalIntercept -> if (emptyQueryGate.isCurrent(queryToken)) {
@@ -1241,6 +1307,8 @@ fun SyncPortalScreen(
                     },
                     onInspectRoomDay = { campus, weekNumber, dayOfWeek, buildingName, roomName, seats, roomType ->
                         val inspectToken = inspectRoomGate.next()
+                        val inspectIntent = ChannelIntent.current()
+                        val inspectChannel = activeChannel
                         inspectRoomJob?.cancel()
                         isInspectingRoom = true
                         inspectedClassroom = ClassroomDaySchedule(
@@ -1257,7 +1325,7 @@ fun SyncPortalScreen(
                             try {
                                 when (
                                     val res = nativeEngine.inspectRoomDaySchedule(
-                                        channel = activeChannel,
+                                        channel = inspectChannel,
                                         campusKeyword = campus.label.removeSuffix("校区"),
                                         weekNumber = weekNumber,
                                         dayOfWeek = dayOfWeek,
@@ -1279,7 +1347,9 @@ fun SyncPortalScreen(
                                             slots = res.data.slots
                                         )
                                     }
-                                    is NativeCallResult.AuthExpired -> if (inspectRoomGate.isCurrent(inspectToken)) {
+                                    is NativeCallResult.AuthExpired -> if (
+                                        inspectRoomGate.isCurrent(inspectToken) && ChannelIntent.isCurrent(inspectIntent)
+                                    ) {
                                         inspectedClassroom = null
                                         sessionState = PortalSessionUiState.NEEDS_AUTH
                                         recordWebVpnDenied(res.isWebVpnDenied)
@@ -1288,7 +1358,7 @@ fun SyncPortalScreen(
                                             onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
                                         } else {
                                             onShowMessage(res.message)
-                                            openAuthSheet(activeChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
+                                            openAuthSheet(inspectChannel, res.resumeUrl, isMfa = res.isMfa, autoActionAfter = "empty_room")
                                         }
                                     }
                                     is NativeCallResult.EvalIntercept -> if (inspectRoomGate.isCurrent(inspectToken)) {
@@ -2001,7 +2071,7 @@ fun SyncPortalScreen(
                 inspectRoomJob?.cancel()
                 inspectRoomJob = null
                 // 在途的通道探测/切换也不再自动发起校验或提示切换结果。
-                channelIntentGate.invalidate()
+                ChannelIntent.invalidate()
                 isPostAuthConnecting = false
                 isQueryingEmptyRooms = false
                 isInspectingRoom = false
@@ -2208,10 +2278,14 @@ fun SyncPortalScreen(
                             val label = "${yOpt.text} ${sOpt.text}"
                             // 先捕获本次同步模式：切走 Tab 后本页状态会随组合销毁，结果摘要/跳转仍须按原模式呈现。
                             val resultMode = pendingSyncMode
+                            // 捕获通道意图与通道：旧通道的过期提示/结果不得覆盖用户期间改选的新通道。
+                            val confirmIntent = ChannelIntent.current()
+                            val syncChannel = activeChannel
                             launchHostSync syncBlock@{
+                                if (!ChannelIntent.isCurrent(confirmIntent)) return@syncBlock
                                 syncStatusText = "正在同步 $label 数据..."
                                 val outcome = nativeEngine.syncModules(
-                                    channel = activeChannel,
+                                    channel = syncChannel,
                                     mode = resultMode,
                                     academicYear = yOpt.value,
                                     semesterCode = sOpt.value,
@@ -2223,7 +2297,9 @@ fun SyncPortalScreen(
                                 // 引擎即使带回部分成功分页，只要登录态已过期，也必须先走续期提示，
                                 // 不能把半套数据当成功展示或静默丢弃登录提示。
                                 val expired = outcome.authExpired
+                                val writeBack = channelWriteBackPolicy(confirmIntent)
                                 if (expired != null) {
+                                    if (!writeBack.allowAuthSheet) return@syncBlock
                                     sessionState = PortalSessionUiState.NEEDS_AUTH
                                     lastAuthResumeUrl = OffCampusAccessGuide.resumeUrlFor(expired.isWebVpnDenied, expired.resumeUrl)
                                     sessionStatusHint = if (expired.isWebVpnDenied) {
@@ -2234,7 +2310,7 @@ fun SyncPortalScreen(
                                     recordWebVpnDenied(expired.isWebVpnDenied)
                                     if (isScreenActive && !expired.isWebVpnDenied) {
                                         openAuthSheet(
-                                            channel = activeChannel,
+                                            channel = syncChannel,
                                             resumeUrl = expired.resumeUrl,
                                             isMfa = expired.isMfa,
                                             autoActionAfter = resultMode
@@ -2267,7 +2343,7 @@ fun SyncPortalScreen(
                                 (outcome.examsResult as? NativeCallResult.Success)?.data?.let { ex ->
                                     onExamsSynced(ex)
                                 }
-                                if (outcome.evalInterceptMessage != null) {
+                                if (writeBack.applyChannelState && outcome.evalInterceptMessage != null) {
                                     evalInterceptBanner = outcome.evalInterceptMessage
                                 }
                                 if (outcome.summaryText.isNotBlank()) {
