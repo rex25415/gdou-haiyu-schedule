@@ -885,7 +885,7 @@ class GdouNativeSyncEngineTest {
                     casLoginBaseOverride = "${casServer.baseUrl}/authserver/login",
                     wfwHostOverride = wfwServer.baseUrl
                 )
-                val res = engine.establishOrVerifySession(SyncChannel.WFW_LEGACY, forceReverify = true)
+                val res = engine.establishOrVerifySession(SyncChannel.WFW_LEGACY, forceReverify = true, allowLegacyWfw = true)
                 assertTrue("Expected WFW_LEGACY Ready, got $res", res is SessionCheckResult.Ready)
                 assertFalse("Logged-in wfw portal cookies must NOT reach /sso/jziotlogin?ticket=", wfwPortalCookieLeaked.get())
                 assertFalse("urlss_file / file.gdou.edu.cn must never leak on WFW_LEGACY", fileUrlssLeaked.get())

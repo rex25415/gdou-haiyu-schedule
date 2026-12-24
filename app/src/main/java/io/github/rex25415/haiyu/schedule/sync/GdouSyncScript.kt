@@ -640,20 +640,45 @@ object GdouSyncScript {
         return pageTitle.orEmpty().contains("访问被拒绝")
     }
 
-    private val CONFIRMED_JW_PORTAL_TITLE_RE = Regex(
-        """教学管理信息服务平台|学生课表查询|个人课表查询|学生成绩查询|成绩查询|考试信息查询|空教室查询|选课学分|等级考试成绩查询"""
-    )
-
-    /** 已知的已登录教务页面标题（正向证据；不包含通用“教务系统/广海教务”等可能在错误页出现的文案）。 */
-    fun hasConfirmedJwPortalTitle(pageTitle: String?): Boolean =
-        CONFIRMED_JW_PORTAL_TITLE_RE.containsMatchIn(pageTitle.orEmpty())
+    // F2（Critic A）：白名单只保留明确已登录门户首页专属标题，且必须整标题精确匹配；
+    // 删除会被模块页/权限页/错误页复用的「学生课表查询/学生成绩查询/空教室查询/考试信息查询/选课学分」等模块名。
+    private val CONFIRMED_JW_PORTAL_HOME_TITLES = setOf("教学管理信息服务平台")
+    private val CONFIRMED_JW_PORTAL_HOME_PATHS = setOf("/xtgl/index_initmenu.html")
+    private val PORTAL_TITLE_WS_RE = Regex("""\s+""")
 
     /**
-     * N3：onPageFinished 后的严格交接判定（取代 onPageStarted 仅凭 URL 的提前 HANDOFF）。
-     * - 基础安全检查（scheme host、MFA/CAS/authserver 排除、错误/登录标题排除）沿用 [resolveJwLoginState]；
+     * 门户首页专属标题（正向证据之一）。仅整标题（折叠空白后）精确等于已知门户首页标题才为 true；
+     * 模块名（如“学生成绩查询”“空教室查询”）或带错误后缀的标题一律 false。
+     */
+    fun hasConfirmedJwPortalTitle(pageTitle: String?): Boolean {
+        val normalized = pageTitle.orEmpty().replace(PORTAL_TITLE_WS_RE, " ").trim()
+        return normalized in CONFIRMED_JW_PORTAL_HOME_TITLES
+    }
+
+    /**
+     * 门户首页路径（正向证据之二）：支持直连 `/xtgl/index_initMenu.html` 与 WebVPN/WFW 代理前缀
+     * （`/https/<hex>/...`、`/http/<hex>/...`、`/https://jw.gdou.edu.cn/...`），其它模块/未知路径均 false。
+     */
+    fun isConfirmedJwPortalHomeUrl(url: String?): Boolean {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        val path = try {
+            GdouSyncHtmlParser.stripProxyPrefix(LoginTruthPolicy.pathOf(raw))
+        } catch (_: Exception) {
+            return false
+        }
+        return path.lowercase(java.util.Locale.US).trimEnd('/') in CONFIRMED_JW_PORTAL_HOME_PATHS
+    }
+
+    /**
+     * F2/N3：onPageFinished 后的严格交接判定（取代 onPageStarted 仅凭 URL 的提前 HANDOFF）。
+     * - 基础安全检查（host、MFA/CAS/authserver 排除、错误/登录标题排除）沿用 [resolveJwLoginState]；
      * - 登录/票据转发路径或仅入口根路径：仍要求 DOM 已确认（domConfirmedLoggedIn=true）；
-     * - 其它非登录 URL：必须有正向证据——DOM 已确认，或页面标题是已知已登录教务页标题；
-     *   仅有“URL 像教务页 + 无害标题”不足以交接（由调用方再发 DOM 探针确认）。
+     * - 其它非登录 URL：
+     *   1) DOM 已确认（调用方探针 LOGGED_IN）→ true；
+     *   2) 仅当「门户首页路径 + 门户首页专属标题」同时成立 → true（正常已登录 PC/代理门户首页即时交接）；
+     *   3) 其余情况（任何模块页、权限/评教拦截/错误页、模块名标题、未知标题）→ false，
+     *      由调用方运行 DOM 探针确认，不得仅凭模块名标题或“像教务的 URL”提前关窗。
      */
     fun resolveWebSheetJwLoginState(
         url: String?,
@@ -664,6 +689,7 @@ object GdouSyncScript {
         if (!resolveJwLoginState(url, pageTitle, pageErrorMsg, domConfirmedLoggedIn)) return false
         val lower = url.orEmpty().lowercase(java.util.Locale.US)
         if (isUrlOnPortalLoginPath(lower) || isBareJwEntryUrl(lower)) return domConfirmedLoggedIn
-        return domConfirmedLoggedIn || hasConfirmedJwPortalTitle(pageTitle)
+        if (domConfirmedLoggedIn) return true
+        return isConfirmedJwPortalHomeUrl(url) && hasConfirmedJwPortalTitle(pageTitle)
     }
 }

@@ -576,4 +576,39 @@ class GdouSyncScriptTest {
         assertFalse(validAt(cachedAt - 1L, maxAgeMs = -1L))
         assertFalse(validAt(cachedAt, maxAgeMs = 0L))
     }
+
+    @Test
+    fun webSheetStrictLoginEvidenceOnlyTrustsPortalHomeTitleWithPortalPathOrDom() {
+        val jwHome = "https://jw.gdou.edu.cn/xtgl/index_initMenu.html?jsdm=xs"
+        val wvModule = "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"
+        val kbcxModule = "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151"
+        val portalTitle = "教学管理信息服务平台"
+
+        // 真实门户首页（标题 + 路径同时成立）保留即时交接。
+        assertTrue(GdouSyncScript.isConfirmedJwPortalHomeUrl(jwHome))
+        assertTrue(GdouSyncScript.hasConfirmedJwPortalTitle(portalTitle))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(jwHome, portalTitle, null, domConfirmedLoggedIn = false))
+
+        // 模块名标题（Critic A F2 原白名单）不得在非登录模块页提前交接；应返回 false 让调用方走 DOM 探针。
+        for (title in listOf("学生成绩查询", "成绩查询", "学生课表查询", "个人课表查询", "空教室查询", "考试信息查询", "选课学分", "等级考试成绩查询")) {
+            assertFalse("module title '$title' must not be positive evidence", GdouSyncScript.hasConfirmedJwPortalTitle(title))
+            assertFalse(
+                "module URL with title '$title' must wait for DOM",
+                GdouSyncScript.resolveWebSheetJwLoginState(wvModule, title, null, domConfirmedLoggedIn = false)
+            )
+            assertFalse(
+                "module URL with title '$title' must wait for DOM",
+                GdouSyncScript.resolveWebSheetJwLoginState(kbcxModule, title, null, domConfirmedLoggedIn = false)
+            )
+        }
+        // 首页标题出现在模块路径、或标题带错误后缀，都不能绕过 DOM。
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(wvModule, portalTitle, null, domConfirmedLoggedIn = false))
+        assertFalse(GdouSyncScript.hasConfirmedJwPortalTitle("$portalTitle - 访问出错"))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(wvModule, "学生成绩查询", null, domConfirmedLoggedIn = true))
+        // 登录/bare 路径即使标题是门户首页也仍需 DOM。
+        val loginUrl = "https://jw.gdou.edu.cn/xtgl/login_slogin.html"
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, portalTitle, null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, portalTitle, null, domConfirmedLoggedIn = true))
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(GdouSyncScript.URL_ON_CAMPUS, portalTitle, null, domConfirmedLoggedIn = false))
+    }
 }
