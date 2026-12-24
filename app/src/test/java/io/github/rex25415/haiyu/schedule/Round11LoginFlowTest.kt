@@ -471,4 +471,34 @@ class Round11LoginFlowTest {
         )
         assertFalse("首页快刷不得再直接展示引擎旧 reason", home.contains("showToast(outcome.reason)"))
     }
+
+    // ---------- L13：SECURITY §4 按实际目的地更新 ----------
+
+    @Test
+    fun securitySection4ListsOfficialHostsForBothWebViewAndNativeEngine() {
+        val root = mainDir().parentFile?.parentFile?.parentFile
+        assertTrue(root != null)
+        val sec = File(root, "SECURITY.md").readText(Charsets.UTF_8)
+        val start = sec.indexOf("## 4.")
+        assertTrue(start >= 0)
+        val end = sec.indexOf("\n---", start)
+        assertTrue(end > start)
+        val section = sec.substring(start, end)
+        val hosts = listOf(
+            "https://jw.gdou.edu.cn/",
+            "https://webvpn.gdou.edu.cn/",
+            "https://authserver.gdou.edu.cn/",
+            "https://wfw.gdou.edu.cn/",
+            "https://jwc.gdou.edu.cn/"
+        )
+        hosts.forEach { host ->
+            assertTrue("SECURITY §4 必须列出 $host", section.contains(host))
+        }
+        assertTrue("必须说明原生引擎也直接访问官方域名", section.contains("原生") && section.contains("不依赖 WebView"))
+        assertTrue("必须说明 WebView 访问", section.contains("系统 WebView"))
+        assertTrue("WFW 应注明为兼容通道遗留入口且自动回退默认关闭", section.contains("兼容通道") && section.contains("默认关闭"))
+        assertFalse("不得再称仅由系统 WebView 访问", section.contains("仅在用户打开「教务」页并手动操作时由系统 WebView 访问"))
+        assertFalse("不得再把 wfw 称为校外通用官方入口", section.contains("校外通用官方入口"))
+        assertFalse("不得再漏列 webvpn", !section.contains("webvpn.gdou.edu.cn"))
+    }
 }
