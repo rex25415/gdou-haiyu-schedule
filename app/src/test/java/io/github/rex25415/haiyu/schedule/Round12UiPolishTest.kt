@@ -8,6 +8,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_LIN
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_TIME_END_ALPHA
 import io.github.rex25415.haiyu.schedule.ui.components.shouldShowWeekGridEndTime
 import io.github.rex25415.haiyu.schedule.ui.components.weekGridTimeRailSpec
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,6 +36,19 @@ class Round12UiPolishTest {
         blue = fg.blue * alpha + bg.blue * (1f - alpha),
         alpha = 1f
     )
+
+    /**
+     * 源码语义 tripwire（辅助，不替代行为/真机验收）：Compose 视觉未接 UI 测试环境，
+     * 用生产源码中真实存在的调用结构锁定“已删除/已替换”的回归。兼容 Gradle 测试进程
+     * 从 app/ 或仓库根目录启动两种工作目录。
+     */
+    private fun sourceFile(relativeToUi: String): String {
+        val rel = "app/src/main/java/io/github/rex25415/haiyu/schedule/ui/$relativeToUi"
+        val candidates = listOf(File(rel), File("src/main/java/io/github/rex25415/haiyu/schedule/ui/$relativeToUi"), File("../$rel"))
+        val file = candidates.firstOrNull { it.isFile }
+            ?: error("Cannot locate source $relativeToUi from ${File(".").absolutePath}")
+        return file.readText()
+    }
 
     // ---- #1 周网格时间栏可读性（ScheduleWeekGrid.kt） ----
 
@@ -98,5 +112,21 @@ class Round12UiPolishTest {
         assertFalse(shouldShowWeekGridEndTime(36.5f, isTightRow = true, fontScale = 1f))
         assertFalse(shouldShowWeekGridEndTime(42f, isTightRow = true, fontScale = 1.15f))
         assertTrue(shouldShowWeekGridEndTime(43f, isTightRow = true, fontScale = 1.15f))
+    }
+
+    // ---- #4 移除 GPA 封面潮汐水印（AcademicGradesPane.kt；视觉/源码 tripwire） ----
+
+    @Test
+    fun gpaCover_noLongerDrawsTideWatermarkOverStats_tripwire() {
+        val src = sourceFile("components/AcademicGradesPane.kt")
+        val heroStart = src.indexOf("val heroStart = if (isDark)")
+        val heroEnd = src.indexOf("if (grades.isEmpty())", heroStart)
+        assertTrue("GPA hero block not found", heroStart >= 0 && heroEnd > heroStart)
+        val hero = src.substring(heroStart, heroEnd)
+        assertFalse("GPA data cover must not draw HaiyuTideMark over stats", hero.contains("HaiyuTideMark"))
+        assertTrue("gradient cover must be retained", hero.contains("Brush.horizontalGradient(listOf(heroStart, heroEnd))"))
+        assertTrue("three KPI columns must be retained", hero.contains("StatSmallColumn(") && hero.contains("\"门数\""))
+        // Tide mark stays available for non-data empty states elsewhere in the file.
+        assertTrue("tide mark should remain on empty states", src.contains("HaiyuTideMark("))
     }
 }

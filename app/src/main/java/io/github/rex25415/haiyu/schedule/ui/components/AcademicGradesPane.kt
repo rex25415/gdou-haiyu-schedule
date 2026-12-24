@@ -301,7 +301,9 @@ internal fun AcademicGradesPane(
         }
 
         // Coastal Editorial GPA 封面：深松绿横向渐变（primary → lerp(primary, black, 0.24f)；暗色用
-        // primaryContainer → lerp(primaryContainer, black, 0.18f)）+ 淡潮汐水印 + serif 展示体主数字。
+        // primaryContainer → lerp(primaryContainer, black, 0.18f)）+ serif 展示体主数字。
+        // Round 12：移除原先叠在右下角的潮汐水印——它与第三列“门数”的数字/标签重叠，数据区保持干净；
+        // 潮汐签名继续保留在页头、空态等无数据区域。
         // 层级：口径摘要（整块可点开详情）+ 右上报告入口 → 大号 serif GPA + 口径/性质小标签
         // → 发丝线 → 三列统计（细竖线切分，值在上/标签在下，1.3× 允许换行不裁切）。
         item {
@@ -340,16 +342,6 @@ internal fun AcademicGradesPane(
                     .clip(RoundedCornerShape(HaiyuEditorial.CardRadius))
                     .background(Brush.horizontalGradient(listOf(heroStart, heroEnd)))
             ) {
-                HaiyuTideMark(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 12.dp)
-                        .width(126.dp)
-                        .height(44.dp),
-                    color = heroFg,
-                    alpha = 0.13f,
-                    strokeWidth = 1.6.dp
-                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
