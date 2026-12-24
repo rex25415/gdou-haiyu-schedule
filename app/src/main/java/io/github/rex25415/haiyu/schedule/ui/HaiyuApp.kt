@@ -1003,6 +1003,11 @@ fun HaiyuApp(
                 shareCode = repo.exportScheduleShareCode(),
                 onCopyCode = { ui.copyShareCode(it) },
                 onImportCode = { importShareCode(it, jumpToSchedule = true) },
+                onPreviewCode = { raw -> repo.parseScheduleShareCode(raw) },
+                // 与 importScheduleShareCode -> applyScheduleShareBundle 覆盖的课程列表一致（repo.state 当前快照）。
+                currentCourseCount = snapshot.courses.size,
+                currentTermLabel = snapshot.settings.academicYearLabel,
+                currentCampus = snapshot.settings.campus,
                 onDismiss = { showGlobalShareCodeDialog = false }
             )
         }

@@ -17,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * 第 12 轮 · 分享码导入前预检预览（纯 JVM，全部使用合成数据）：
@@ -388,6 +389,28 @@ class Round12ShareCodePreviewTest {
         assertEquals(AppDataSnapshot(), harness.state)
     }
 
+    @Test
+    fun malformedJsonInlineMessageDropsEmbeddedRawInputSnippet() {
+        val harness = CoordinatorHarness()
+        val rawMarker = "SYNTH_RAW_CODE_MARKER_5c9d"
+        val raw = "{\"campus\":$rawMarker}"
+        val failure = harness.coordinator.parseScheduleShareCode(raw)
+        assertTrue(failure.isFailure)
+        val rawMessage = failure.exceptionOrNull()?.message.orEmpty()
+        // 先确认底层异常消息确实附带了原文片段，避免测试空转。
+        assertTrue(rawMessage.contains("JSON input:"))
+        assertTrue(rawMessage.contains(rawMarker))
+        val inline = normalizeShareCodePreviewError(failure.exceptionOrNull())
+        assertTrue(inline.startsWith("分享码格式有误："))
+        assertFalse(inline.contains(rawMarker))
+        assertFalse(inline.contains("JSON input:"))
+        assertFalse(inline.contains("\n"))
+        assertFalse(inline.contains("JsonDecodingException"))
+        assertEquals(0, harness.persistCount)
+        assertEquals(0, harness.safetySnapshotCount)
+        assertEquals(AppDataSnapshot(), harness.state)
+    }
+
     // ---------- 对话框辅助状态决策（纯函数） ----------
 
     @Test
@@ -439,7 +462,64 @@ class Round12ShareCodePreviewTest {
         assertEquals(161, long.length)
     }
 
+    // ---------- 接线 tripwire（仅源码字符串辅助检查；行为由上方纯函数 / 生产解析入口测试证明） ----------
+
+    @Test
+    fun hostsAndDialogWirePreviewContextWithoutBreakingLegacyDefaults() {
+        val screen = mainFile("java/io/github/rex25415/haiyu/schedule/ui/screens/ScheduleScreen.kt")
+        val screenStart = screen.indexOf("ScheduleShareCodeDialog(")
+        assertTrue("ScheduleScreen 应保留 ScheduleShareCodeDialog 调用点", screenStart >= 0)
+        val screenCall = screen.substring(screenStart, minOf(screen.length, screenStart + 700))
+        assertTrue(screenCall.contains("onPreviewCode = onParsePartnerShareCode"))
+        assertTrue(screenCall.contains("currentCourseCount = snapshot.courses.size"))
+        assertTrue(screenCall.contains("currentTermLabel = settings.academicYearLabel"))
+        assertTrue(screenCall.contains("currentCampus = settings.campus"))
+
+        val app = mainFile("java/io/github/rex25415/haiyu/schedule/ui/HaiyuApp.kt")
+        val appStart = app.indexOf("ScheduleShareCodeDialog(")
+        assertTrue("HaiyuApp 应保留全局 ScheduleShareCodeDialog 调用点", appStart >= 0)
+        val appCall = app.substring(appStart, minOf(app.length, appStart + 800))
+        assertTrue(appCall.contains("onPreviewCode = { raw -> repo.parseScheduleShareCode(raw) }"))
+        assertTrue(appCall.contains("currentCourseCount = snapshot.courses.size"))
+        assertTrue(appCall.contains("currentTermLabel = snapshot.settings.academicYearLabel"))
+        assertTrue(appCall.contains("currentCampus = snapshot.settings.campus"))
+        assertTrue(appCall.contains("onImportCode = { importShareCode(it, jumpToSchedule = true) }"))
+
+        val dialogs = mainFile("java/io/github/rex25415/haiyu/schedule/ui/components/StudentToolboxDialogs.kt")
+        val dialogStart = dialogs.indexOf("fun ScheduleShareCodeDialog(")
+        assertTrue(dialogStart >= 0)
+        val dialogBlock = dialogs.substring(dialogStart, minOf(dialogs.length, dialogStart + 14000))
+        // 新参数全部带默认值：旧调用方 / 旧测试不传也能编译并保持直接确认行为。
+        assertTrue(dialogBlock.contains("onPreviewCode: ((String) -> Result<ScheduleShareBundle>)? = null"))
+        assertTrue(dialogBlock.contains("currentCourseCount: Int = 0"))
+        assertTrue(dialogBlock.contains("currentTermLabel: String = \"\""))
+        assertTrue(dialogBlock.contains("currentCampus: GdouCampus = GdouCampus.HUGUANG"))
+        assertTrue("后台线程解析", dialogBlock.contains("withContext(Dispatchers.Default)"))
+        assertTrue("请求 token 丢弃过期结果", dialogBlock.contains("if (previewRequestToken != requestToken) return@launch"))
+        assertTrue("空回调走旧确认路径", dialogBlock.contains("if (onPreviewCode == null) {"))
+        assertTrue(dialogBlock.contains("正在校验分享码…"))
+        assertTrue(dialogBlock.contains("覆盖当前课表并导入？"))
+        assertTrue("确认后仅调用一次原 onImportCode", dialogBlock.contains("onImportCode(pending.raw)"))
+    }
+
     // ---------- 合成数据辅助（全部为虚构内容） ----------
+
+    /** 仅供上面的源码 tripwire 定位 main 源文件；与既有护栏测试相同的定位方式。 */
+    private fun mainFile(relative: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            val direct = File(dir, "src/main")
+            val nested = File(dir, "app/src/main")
+            val root = when {
+                direct.isDirectory -> direct
+                nested.isDirectory -> nested
+                else -> null
+            }
+            if (root != null) return File(root, relative).readText(Charsets.UTF_8).replace("\r\n", "\n")
+            dir = dir.parentFile
+        }
+        error("无法定位 app/src/main（user.dir=${System.getProperty("user.dir")}）")
+    }
 
     private fun course(
         id: String,

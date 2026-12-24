@@ -122,11 +122,15 @@ internal fun shouldStartShareCodePreview(raw: String, isPreviewing: Boolean): Bo
     raw.isNotBlank() && !isPreviewing
 
 /**
- * 校验失败时输入框下方内联展示的文案：只取 `error.message`，压缩空白并截断，
- * 不附加异常类名、堆栈或原始分享码；消息为空时给出兜底提示。
+ * 校验失败时输入框下方内联展示的文案：只取 `error.message` 中的原因部分，压缩空白并截断。
+ * kotlinx.serialization 的解码异常会在 `JSON input:` / `Current input:` 后附带输入片段，
+ * 这里截断该段，因此内联提示不包含原始分享码、异常类名或堆栈；消息为空时给出兜底提示。
  */
 internal fun normalizeShareCodePreviewError(error: Throwable?): String {
-    val normalized = error?.message.orEmpty()
+    val reasonOnly = error?.message.orEmpty()
+        .substringBefore("JSON input:")
+        .substringBefore("Current input:")
+    val normalized = reasonOnly
         .replace(Regex("\\s+"), " ")
         .trim()
     return when {
