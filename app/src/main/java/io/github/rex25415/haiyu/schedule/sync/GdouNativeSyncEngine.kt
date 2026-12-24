@@ -322,22 +322,37 @@ class GdouNativeSyncEngine(
      * - 后台 ~150ms 通过纯 HTTP 直连 authserver 签发单次 ST 票据并核销到正方 / WebVPN；
      * - N7：生产默认关闭 WebVPN denied -> WFW 自动回退（allowAutoWfwFailover=false），仅保留显式 opt-in 实验入口；
      *   真实拒绝时返回 NeedsAuth(isWebVpnDenied=true) 与准确权限说明。
+     * - F3（Critic A）：收到 WFW_LEGACY 时只有显式实验 allowLegacyWfw=true 才真正走 wfw；
+     *   生产默认（旧版持久化 preferLegacyWfw=true 经 flow 选路传入）回落 WEBVPN 并返回 WEBVPN 通道，
+     *   调用方据此自愈到正常校外 WebVPN，不再默认进入已停用的实验兼容通道。
      */
     suspend fun establishOrVerifySession(
         channel: SyncChannel,
         forceReverify: Boolean = false,
-        allowAutoWfwFailover: Boolean = false
+        allowAutoWfwFailover: Boolean = false,
+        allowLegacyWfw: Boolean = false
     ): SessionCheckResult {
+        val effectiveChannel = productionChannel(channel, allowLegacyWfw)
         val run: suspend () -> SessionCheckResult = {
             runSyncOperation(
-                onAborted = { SessionCheckResult.NetworkError(channel, "会话已退出，请求已作废") }
+                onAborted = { SessionCheckResult.NetworkError(effectiveChannel, "会话已退出，请求已作废") }
             ) {
-                establishOrVerifySessionInternal(channel, forceReverify, allowAutoWfwFailover)
+                establishOrVerifySessionInternal(effectiveChannel, forceReverify, allowAutoWfwFailover)
             }
         }
         // 非强制校验共享 in-flight 结果：首屏 LaunchedEffect 校验与「刷新课表」等几乎同时触发时只发一轮请求，
         // 失败结果也共享（不会串行多次超时）；forceReverify=true 仍独立执行。
-        return if (forceReverify) run() else sessionGuard.verifyFlight(channel, run)
+        return if (forceReverify) run() else sessionGuard.verifyFlight(effectiveChannel, run)
+    }
+
+    /**
+     * 生产默认不接受直接指定 WFW_LEGACY（含旧设置反序列化后被 flow 选路带入的情况）；
+     * 仅显式 allowLegacyWfw=true 的实验入口保留 WFW。回落 WEBVPN 是安全默认，不产生 WFW 请求。
+     */
+    private fun productionChannel(channel: SyncChannel, allowLegacyWfw: Boolean): SyncChannel {
+        if (channel != SyncChannel.WFW_LEGACY || allowLegacyWfw) return channel
+        engineLog(warn = true, msg = "legacyWfwChannelIgnored requested=WFW_LEGACY effective=WEBVPN")
+        return SyncChannel.WEBVPN
     }
 
     private suspend fun establishOrVerifySessionInternal(
@@ -378,7 +393,8 @@ class GdouNativeSyncEngine(
                                 val fallback = establishOrVerifySession(
                                     channel = SyncChannel.WFW_LEGACY,
                                     forceReverify = true,
-                                    allowAutoWfwFailover = false
+                                    allowAutoWfwFailover = false,
+                                    allowLegacyWfw = true
                                 )
                                 if (fallback is SessionCheckResult.Ready) {
                                     return@withContext fallback
@@ -473,7 +489,8 @@ class GdouNativeSyncEngine(
                                 val fallback = establishOrVerifySession(
                                     channel = SyncChannel.WFW_LEGACY,
                                     forceReverify = true,
-                                    allowAutoWfwFailover = false
+                                    allowAutoWfwFailover = false,
+                                    allowLegacyWfw = true
                                 )
                                 if (fallback is SessionCheckResult.Ready) {
                                     return@withContext fallback
@@ -561,7 +578,8 @@ class GdouNativeSyncEngine(
                 val fallback = establishOrVerifySession(
                     channel = SyncChannel.WFW_LEGACY,
                     forceReverify = true,
-                    allowAutoWfwFailover = false
+                    allowAutoWfwFailover = false,
+                    allowLegacyWfw = true
                 )
                 if (fallback is SessionCheckResult.Ready) {
                     return@withContext fallback
@@ -683,7 +701,12 @@ class GdouNativeSyncEngine(
         if (!casBridgeEnabled() || !hasDirectCasTgc()) return null
         engineLog(msg = "silentCasRenew start ch=${channel.name}")
         invalidateSessionCache(channel)
-        return establishOrVerifySession(channel, forceReverify = true, allowAutoWfwFailover = false)
+        return establishOrVerifySession(
+            channel,
+            forceReverify = true,
+            allowAutoWfwFailover = false,
+            allowLegacyWfw = channel == SyncChannel.WFW_LEGACY
+        )
     }
 
     private suspend fun <T> withSilentCasRetry(
@@ -1221,13 +1244,15 @@ class GdouNativeSyncEngine(
     ): QuickRefreshNativeOutcome = withContext(Dispatchers.IO) {
         val verifyStartMs = System.currentTimeMillis()
         val offCampusTarget = SyncChannel.preferredOffCampus(preferLegacyWfw)
+        // F3：preferLegacyWfw=true 是显式实验 opt-in；默认（含 flow 从旧设置选出的 WFW_LEGACY）回落 WEBVPN。
+        val effectivePreferred = productionChannel(preferredChannel, allowLegacyWfw = preferLegacyWfw)
         var activeChannel = when {
-            preferredChannel == SyncChannel.WEBVPN && preferLegacyWfw -> SyncChannel.WFW_LEGACY
-            preferredChannel == SyncChannel.ON_CAMPUS &&
+            effectivePreferred == SyncChannel.WEBVPN && preferLegacyWfw -> SyncChannel.WFW_LEGACY
+            effectivePreferred == SyncChannel.ON_CAMPUS &&
                 context != null &&
                 customBaseUrlOverride.isNullOrBlank() &&
                 NetworkChannelProbe.shouldPreferOffCampusImmediately(context) -> offCampusTarget
-            else -> preferredChannel
+            else -> effectivePreferred
         }
         // ---- 乐观快路径（仅 quickRefresh，且仅本地已有明确会话 cookie 时启用）----
         // 有 jw JSESSIONID/route（或 WebVPN ticket / wfw 会话）时，不再先串行等 establishOrVerifySession 的
@@ -1277,8 +1302,8 @@ class GdouNativeSyncEngine(
                 // cookie 过期但可能可静默续期：强制校验（会走 CAS 静默续期/通道切换），Ready 后重试一次完整流程
                 onProgress("登录状态可能已过期，正在校验并续期...")
                 val forceStartMs = System.currentTimeMillis()
-                val forcedSession = establishOrVerifySession(activeChannel, forceReverify = true)
-                val resolved = resolveQuickRefreshSession(forcedSession, activeChannel, offCampusTarget, context, onProgress)
+                val forcedSession = establishOrVerifySession(activeChannel, forceReverify = true, allowLegacyWfw = preferLegacyWfw)
+                val resolved = resolveQuickRefreshSession(forcedSession, activeChannel, offCampusTarget, context, onProgress, allowLegacyWfw = preferLegacyWfw)
                 perfPhases["verify"] = System.currentTimeMillis() - forceStartMs
                 return@withContext when (resolved) {
                     is QuickRefreshSessionResult.Finished -> resolved.outcome
@@ -1291,8 +1316,8 @@ class GdouNativeSyncEngine(
         }
 
         onProgress("正在校验教务连接...")
-        val session = establishOrVerifySession(activeChannel, forceReverify = false)
-        val resolved = resolveQuickRefreshSession(session, activeChannel, offCampusTarget, context, onProgress)
+        val session = establishOrVerifySession(activeChannel, forceReverify = false, allowLegacyWfw = preferLegacyWfw)
+        val resolved = resolveQuickRefreshSession(session, activeChannel, offCampusTarget, context, onProgress, allowLegacyWfw = preferLegacyWfw)
         perfPhases["verify"] = System.currentTimeMillis() - verifyStartMs
         return@withContext when (resolved) {
             is QuickRefreshSessionResult.Finished -> resolved.outcome
@@ -1488,7 +1513,8 @@ class GdouNativeSyncEngine(
         initialChannel: SyncChannel,
         offCampusTarget: SyncChannel,
         context: Context?,
-        onProgress: (String) -> Unit
+        onProgress: (String) -> Unit,
+        allowLegacyWfw: Boolean = false
     ): QuickRefreshSessionResult {
         var session = initialSession
         var activeChannel = initialChannel
@@ -1499,7 +1525,7 @@ class GdouNativeSyncEngine(
             val probe = quickRefreshProbe(context, cached = false)
             if (probe.state == CampusNetworkState.OFF_CAMPUS_ONLY) {
                 activeChannel = offCampusTarget
-                session = establishOrVerifySession(activeChannel, forceReverify = true)
+                session = establishOrVerifySession(activeChannel, forceReverify = true, allowLegacyWfw = allowLegacyWfw)
             } else if (probe.state == CampusNetworkState.OFFLINE_OR_BLOCKED) {
                 return QuickRefreshSessionResult.Finished(
                     QuickRefreshNativeOutcome.Error("当前网络暂未连通学校服务器，请检查流量或先连接校园网")
@@ -1518,7 +1544,7 @@ class GdouNativeSyncEngine(
             if (probe.state == CampusNetworkState.OFF_CAMPUS_ONLY) {
                 onProgress("已识别校外网络，正在切换至 WebVPN 通道...")
                 activeChannel = offCampusTarget
-                session = establishOrVerifySession(activeChannel, forceReverify = false)
+                session = establishOrVerifySession(activeChannel, forceReverify = false, allowLegacyWfw = allowLegacyWfw)
             } else if (probe.state == CampusNetworkState.OFFLINE_OR_BLOCKED) {
                 return QuickRefreshSessionResult.Finished(
                     QuickRefreshNativeOutcome.Error("当前网络暂未连通学校服务器，请检查流量或先连接校园网")

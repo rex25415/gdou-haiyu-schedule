@@ -179,7 +179,11 @@ class Round11LoginCoreTest {
                         webVpnHostOverride = server.baseUrl,
                         wfwHostOverride = server.baseUrl
                     )
-                    val res = engine.establishOrVerifySession(channel, forceReverify = true)
+                    val res = engine.establishOrVerifySession(
+                        channel,
+                        forceReverify = true,
+                        allowLegacyWfw = channel == SyncChannel.WFW_LEGACY
+                    )
                     assertTrue(
                         "$channel/$status/$label: permission page must not be NeedsAuth/denied, got $res",
                         res is SessionCheckResult.NetworkError
@@ -696,6 +700,85 @@ class Round11LoginCoreTest {
             assertTrue("prior ON_CAMPUS warm session must remain intact", engine.isSessionWarm(SyncChannel.ON_CAMPUS))
             assertEquals("only the two expected menu requests may reach server", 2, menuHits.get())
         }
+    }
+
+    // ---------------- F3 (Critic A) ----------------
+
+    @Test
+    fun legacyWfwRequestWithoutExplicitOptInUsesWebVpnAndReturnsWebVpnChannel() = runBlocking {
+        MiniServer { req ->
+            when (req.path) {
+                "/xtgl/index_initMenu.html" -> Resp(status = 200, body = menuHtml)
+                else -> Resp(status = 404, body = "not found")
+            }
+        }.use { server ->
+            fun newEngine() = GdouNativeSyncEngine(
+                cookieStore = InMemoryGdouCookieStore(),
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            val legacyDefault = newEngine().establishOrVerifySession(SyncChannel.WFW_LEGACY, forceReverify = true)
+            assertTrue("legacy WFW request must still verify via WEBVPN, got $legacyDefault", legacyDefault is SessionCheckResult.Ready)
+            assertEquals(
+                "without explicit opt-in WFW_LEGACY must normalize to WEBVPN",
+                SyncChannel.WEBVPN,
+                (legacyDefault as SessionCheckResult.Ready).channel
+            )
+            val experimental = newEngine().establishOrVerifySession(
+                channel = SyncChannel.WFW_LEGACY,
+                forceReverify = true,
+                allowLegacyWfw = true
+            )
+            assertTrue("explicit opt-in must keep WFW path, got $experimental", experimental is SessionCheckResult.Ready)
+            assertEquals(
+                "explicit experimental opt-in must retain WFW_LEGACY channel",
+                SyncChannel.WFW_LEGACY,
+                (experimental as SessionCheckResult.Ready).channel
+            )
+        }
+        // 0-RTT 空 cookie 路径：默认回落 WEBVPN 的 NeedsAuth，显式 opt-in 才是 WFW_LEGACY。
+        val emptyEngine = GdouNativeSyncEngine(cookieStore = InMemoryGdouCookieStore())
+        val fallback = emptyEngine.establishOrVerifySession(SyncChannel.WFW_LEGACY, forceReverify = true)
+        assertTrue(fallback is SessionCheckResult.NeedsAuth)
+        assertEquals(SyncChannel.WEBVPN, (fallback as SessionCheckResult.NeedsAuth).channel)
+        assertEquals(SyncChannel.WEBVPN.authStartUrl(), fallback.resumeUrl)
+        val opted = emptyEngine.establishOrVerifySession(SyncChannel.WFW_LEGACY, forceReverify = true, allowLegacyWfw = true)
+        assertTrue(opted is SessionCheckResult.NeedsAuth)
+        assertEquals(SyncChannel.WFW_LEGACY, (opted as SessionCheckResult.NeedsAuth).channel)
+        assertEquals(SyncChannel.WFW_LEGACY.authStartUrl(), opted.resumeUrl)
+    }
+
+    @Test
+    fun quickRefreshLegacyPreferredWfwFallsBackToWebVpnUnlessExperimentalOptIn() = runBlocking {
+        val engine = GdouNativeSyncEngine(cookieStore = InMemoryGdouCookieStore())
+        val legacyPreference = engine.quickRefreshCourses(
+            context = null,
+            preferredChannel = SyncChannel.WFW_LEGACY,
+            savedYear = "",
+            savedSem = "",
+            savedTermLabel = "",
+            preferLegacyWfw = false
+        )
+        assertTrue("legacy WFW selection without opt-in should return NeedsLogin, got $legacyPreference", legacyPreference is QuickRefreshNativeOutcome.NeedsLogin)
+        assertEquals(
+            "engine must normalize legacy WFW preference to WEBVPN",
+            SyncChannel.WEBVPN,
+            (legacyPreference as QuickRefreshNativeOutcome.NeedsLogin).channel
+        )
+        val experimental = engine.quickRefreshCourses(
+            context = null,
+            preferredChannel = SyncChannel.WEBVPN,
+            savedYear = "",
+            savedSem = "",
+            savedTermLabel = "",
+            preferLegacyWfw = true
+        )
+        assertTrue("explicit experimental opt-in should keep WFW NeedsLogin, got $experimental", experimental is QuickRefreshNativeOutcome.NeedsLogin)
+        assertEquals(
+            "preferLegacyWfw=true remains the explicit experimental opt-in",
+            SyncChannel.WFW_LEGACY,
+            (experimental as QuickRefreshNativeOutcome.NeedsLogin).channel
+        )
     }
 
     private fun locateMainSource(relative: String): String {
