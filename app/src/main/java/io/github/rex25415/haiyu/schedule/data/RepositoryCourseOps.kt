@@ -132,8 +132,15 @@ internal fun applyScheduleShareBundle(
             course.copy(id = UUID.randomUUID().toString(), rescheduleMoveId = validMoveId)
         }
     )
+    // D2：示例态导入真实同学课表后 demoDataActive 即关闭（提醒/简报/小组件的示例抑制随之解除），
+    // 若不同步清掉示例态残留的示例 DDL/成绩/考试，它们会以普通真实记录继续展示、统计并参与 DDL 提醒。
+    // 只按 isDemo 标记清理示例项：示例态期间真实同步进来的非示例成绩/考试/DDL/等级考与模拟成绩全部保留。
+    val wasDemoState = current.settings.demoDataActive
     return current.copy(
         courses = importedCourses,
+        tasks = if (wasDemoState) current.tasks.filterNot { it.isDemo } else current.tasks,
+        grades = if (wasDemoState) current.grades.filterNot { it.isDemo } else current.grades,
+        exams = if (wasDemoState) current.exams.filterNot { it.isDemo } else current.exams,
         settings = current.settings.copy(
             campus = normalized.campus,
             semesterStartDate = effectiveStartDate,

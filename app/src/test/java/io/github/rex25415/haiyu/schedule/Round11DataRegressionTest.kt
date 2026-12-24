@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.applySyncedExamsSnapshot
 import io.github.rex25415.haiyu.schedule.data.applySyncedGradesSnapshot
 import io.github.rex25415.haiyu.schedule.data.planExitDemoData
@@ -11,6 +12,7 @@ import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -238,6 +240,120 @@ class Round11DataRegressionTest {
             legacyLabelOnly,
             planExitDemoData(legacyLabelOnly, defaultLabel, defaultStart, defaultWeeks)
         )
+    }
+
+    // ------------------------------------------------------------ D2（P2）示例态导入分享码清掉残留示例项
+
+    private fun shareBundle(courseName: String = "同学的真实课程") = ScheduleShareBundle(
+        campus = GdouCampus.HAIBIN,
+        semesterStartDate = "2027-02-22",
+        totalWeeks = 19,
+        academicYearLabel = "2026-2027 第二学期",
+        courses = listOf(
+            CourseItem(
+                id = "",
+                name = courseName,
+                teacher = "同学老师",
+                dayOfWeek = 2,
+                startSection = 3,
+                endSection = 4,
+                weeks = listOf(1, 2, 3)
+            )
+        )
+    )
+
+    @Test
+    fun d2_shareImportInDemoStateDropsResidualDemoItemsButKeepsRealAndSimulatedRecords() {
+        val demo = demoSnapshot()
+        // 示例态期间真实同步/手工加入的记录（非示例标记）：分享码导入后必须原样保留。
+        val realTask = TodoTaskItem(
+            id = "real-task",
+            title = "真实作业",
+            courseName = "真实课程",
+            dueDate = "2027-03-01",
+            note = "示例：只是备注恰好以示例开头",
+            isDemo = false
+        )
+        val simulatedGrade = realGrade("sim-g", "我的目标课程", "92").copy(isSimulated = true)
+        val realGradeItem = realGrade("real-g", "真实成绩课程")
+        val manualExam = ExamItem(
+            id = "manual-exam",
+            courseName = "手工考试",
+            examTimeRaw = "2027-03-05(09:00-11:00)",
+            isManual = true
+        )
+        val realLevelExam = LevelExamItem(id = "lv-real", examName = "真实等级考", score = "560")
+        val current = demo.copy(
+            tasks = demo.tasks + realTask,
+            grades = demo.grades + realGradeItem + simulatedGrade,
+            exams = demo.exams + manualExam,
+            levelExams = listOf(realLevelExam)
+        )
+
+        val imported = applyScheduleShareBundle(current, shareBundle())
+
+        assertFalse("导入真实课表后示例标记必须清除", imported.settings.demoDataActive)
+        assertTrue(imported.settings.importedShareBaseline)
+        assertEquals(listOf("同学的真实课程"), imported.courses.map { it.name })
+        assertEquals("示例 DDL 必须清掉、只留真实 DDL", listOf("real-task"), imported.tasks.map { it.id })
+        assertTrue(imported.tasks.none { it.isDemo })
+        assertEquals(
+            "示例成绩必须清掉；真实成绩与模拟成绩保留",
+            setOf("real-g", "sim-g"),
+            imported.grades.map { it.id }.toSet()
+        )
+        assertTrue(imported.grades.none { it.isDemo })
+        assertTrue("模拟成绩标记保持", imported.grades.single { it.id == "sim-g" }.isSimulated)
+        assertEquals("示例考试必须清掉；手工考试保留", listOf("manual-exam"), imported.exams.map { it.id })
+        assertTrue(imported.exams.none { it.isDemo })
+        assertEquals("真实等级考保留", listOf("lv-real"), imported.levelExams.map { it.id })
+        assertTrue(imported.syncEvents.isEmpty())
+    }
+
+    @Test
+    fun d2_shareImportInPureDemoStateLeavesNoDemoRecordsBehind() {
+        val imported = applyScheduleShareBundle(demoSnapshot(), shareBundle("导入课"))
+        assertEquals(listOf("导入课"), imported.courses.map { it.name })
+        assertFalse(imported.settings.demoDataActive)
+        assertTrue("纯示例态导入后不得残留示例 DDL", imported.tasks.isEmpty())
+        assertTrue("纯示例态导入后不得残留示例成绩", imported.grades.isEmpty())
+        assertTrue("纯示例态导入后不得残留示例考试", imported.exams.isEmpty())
+        assertTrue(imported.levelExams.isEmpty())
+        assertTrue(imported.practiceCourses.isEmpty())
+    }
+
+    @Test
+    fun d2_shareImportInRealStateKeepsExistingUserRecordsUntouched() {
+        // 非示例态：分享码只替换课表/调课记录，既有真实 DDL/成绩/考试保持原样（不因导入被清）。
+        val realGradeItem = realGrade("real-g", "真实成绩课程")
+        val manualExam = ExamItem(
+            id = "manual-exam",
+            courseName = "手工考试",
+            examTimeRaw = "2027-03-05(09:00-11:00)",
+            isManual = true
+        )
+        val realTask = TodoTaskItem(id = "real-task", title = "真实作业", courseName = "真实课程", isDemo = false)
+        val current = AppDataSnapshot(
+            courses = listOf(realCourse("old-c", "旧课")),
+            grades = listOf(realGradeItem),
+            exams = listOf(manualExam),
+            tasks = listOf(realTask),
+            levelExams = listOf(LevelExamItem(id = "lv-real", examName = "真实等级考", score = "560")),
+            settings = AppSettings(
+                semesterStartDate = "2026-08-31",
+                totalWeeks = 20,
+                academicYearLabel = "2026-2027 第一学期"
+            )
+        )
+
+        val imported = applyScheduleShareBundle(current, shareBundle())
+
+        assertFalse(imported.settings.demoDataActive)
+        assertEquals(listOf("同学的真实课程"), imported.courses.map { it.name })
+        assertEquals(listOf(realTask), imported.tasks)
+        assertEquals(listOf(realGradeItem), imported.grades)
+        assertEquals(listOf(manualExam), imported.exams)
+        assertEquals(listOf("lv-real"), imported.levelExams.map { it.id })
     }
 
     /** 源码 tripwire（非行为证明）：HaiyuAppActions.exitDemoData 必须只调用一次原子 repo.exitDemoData。 */
