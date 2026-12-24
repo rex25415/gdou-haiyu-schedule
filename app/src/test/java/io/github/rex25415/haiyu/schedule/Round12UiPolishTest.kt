@@ -13,6 +13,10 @@ import io.github.rex25415.haiyu.schedule.ui.components.shouldShowWeekGridEndTime
 import io.github.rex25415.haiyu.schedule.ui.components.weekGridTimeRailSpec
 import io.github.rex25415.haiyu.schedule.ui.screens.HERO_COLLAPSE_TOUCH_TARGET_DP
 import io.github.rex25415.haiyu.schedule.ui.screens.HERO_COLLAPSE_VISUAL_DIAMETER_DP
+import io.github.rex25415.haiyu.schedule.ui.screens.SETTINGS_UNDO_ACTION
+import io.github.rex25415.haiyu.schedule.ui.screens.SETTINGS_UNDO_BODY
+import io.github.rex25415.haiyu.schedule.ui.screens.SETTINGS_UNDO_TITLE
+import io.github.rex25415.haiyu.schedule.ui.screens.shouldRenderSettingsDirectorySummary
 import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -204,4 +208,45 @@ class Round12UiPolishTest {
         assertFalse("old solid-primary selected fill must be removed", block.contains("if (sel) MaterialTheme.colorScheme.primary else"))
         assertFalse("old 40dp touch height must be removed", block.contains("heightIn(min = 40.dp)"))
     }
+
+    // ---- Lead 新发现：1.3× 周网格考试徽标硬裁（ScheduleWeekGrid.kt） ----
+
+            // ---- #5 设置展开去重 + 撤销条中性化（SettingsCategoryParts.kt） ----
+
+    @Test
+    fun settingsDirectorySummary_onlyRenderedWhenCollapsed() {
+        assertTrue(shouldRenderSettingsDirectorySummary(expanded = false))
+        assertFalse(shouldRenderSettingsDirectorySummary(expanded = true))
+        assertEquals("可撤销上次批量覆盖", SETTINGS_UNDO_TITLE)
+        assertEquals("上次批量操作前的快照仍可恢复", SETTINGS_UNDO_BODY)
+        assertEquals("去撤销", SETTINGS_UNDO_ACTION)
+    }
+
+    @Test
+    fun settingsUndoStrip_isNeutralAndDropsCounts_tripwire() {
+        val src = sourceFile("screens/SettingsCategoryParts.kt")
+        val rowStart = src.indexOf("internal fun SettingsCategoryDirectoryRow(")
+        val rowEnd = src.indexOf("internal fun SettingsResponsiveButtonRow", rowStart)
+        assertTrue(rowStart >= 0 && rowEnd > rowStart)
+        val row = src.substring(rowStart, rowEnd)
+        assertTrue(row.contains("if (shouldRenderSettingsDirectorySummary(expanded))"))
+        assertTrue(row.contains("settingsSummaryForDisplay(summary)"))
+
+        val undoStart = src.indexOf("if (!safetySnapshotSummary.isNullOrBlank()) {")
+        val undoEnd = src.indexOf("internal fun WorkbenchDirectoryRow", undoStart)
+        assertTrue("undo strip block not found", undoStart >= 0 && undoEnd > undoStart)
+        val undo = src.substring(undoStart, undoEnd)
+        assertFalse("peach tertiaryContainer surface must be gone", undo.contains("tertiaryContainer"))
+        assertTrue("must use neutral paper surface", undo.contains("surfaceContainerLow"))
+        assertTrue("must use hairline outlineVariant border", undo.contains("outlineVariant"))
+        assertTrue("click target must be at least 48dp", undo.contains("heightIn(min = 48.dp)"))
+        assertTrue(undo.contains("SETTINGS_UNDO_TITLE") && undo.contains("SETTINGS_UNDO_BODY") && undo.contains("SETTINGS_UNDO_ACTION"))
+        assertFalse("counts must not be repeated inside the settings undo strip", undo.contains("text = safetySnapshotSummary"))
+        assertTrue(undo.contains("role = Role.Button"))
+        assertTrue(undo.contains("onClickLabel = \"去撤销上次批量覆盖\""))
+    }
+
+    // ---- #2 日视图今天预告提前露出 + 加课降级（ScheduleViewComponents.kt） ----
+
+        
 }

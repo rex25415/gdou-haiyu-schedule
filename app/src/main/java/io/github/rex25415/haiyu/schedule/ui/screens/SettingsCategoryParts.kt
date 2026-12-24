@@ -169,14 +169,18 @@ internal fun SettingsCategoryDirectoryRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = settingsSummaryForDisplay(summary),
-                style = HaiyuEditorial.Meta,
-                color = colorScheme.onSurfaceVariant,
-                maxLines = summaryMaxLines,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Round 12：仅收起时显示父级摘要；展开后由子项/工作台副标题承担细节，避免同一串
+            // 配色/模式/背景状态在父行与首个子项连续重复两遍。
+            if (shouldRenderSettingsDirectorySummary(expanded)) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = settingsSummaryForDisplay(summary),
+                    style = HaiyuEditorial.Meta,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = summaryMaxLines,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Spacer(modifier = Modifier.width(6.dp))
         // 克制的展开控件：28dp 细线圆环里只放一枚 17dp chevron，展开时环与箭头染成墨绿。
@@ -206,6 +210,13 @@ internal fun SettingsCategoryDirectoryRow(
         }
     }
 }
+
+/** 目录行摘要只在收起态渲染；展开态由子项承担细节（纯函数，便于 JVM 行为测试）。 */
+internal fun shouldRenderSettingsDirectorySummary(expanded: Boolean): Boolean = !expanded
+
+internal const val SETTINGS_UNDO_TITLE = "可撤销上次批量覆盖"
+internal const val SETTINGS_UNDO_BODY = "上次批量操作前的快照仍可恢复"
+internal const val SETTINGS_UNDO_ACTION = "去撤销"
 
 /**
  * 大字号自适应的并排按钮行：默认两列等宽并排；字体缩放超过阈值（含 1.3×）时改为上下堆叠、
@@ -1045,17 +1056,20 @@ internal fun AppearanceBackupAboutCategoryBody(
         )
         // 可撤销快照提示：折叠时摘要已显示快照份数；存在可撤销的操作前快照时在展开区常驻提示，
         // 点击回到「桌面小组件与数据备份」弹 sheet 里执行撤销（原撤销流程不变）。
+        // Round 12：改为中性纸面提示条（不再用桃色 tertiaryContainer 像告警），副文案只留一句
+        // “上次批量操作前的快照仍可恢复”；六类明细计数继续在备份 sheet 的「撤销上次批量覆盖 · …」展示。
         if (!safetySnapshotSummary.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                 border = BorderStroke(
                     HaiyuEditorial.Hairline,
-                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                     .clickable(
                         onClickLabel = "去撤销上次批量覆盖",
@@ -1070,29 +1084,29 @@ internal fun AppearanceBackupAboutCategoryBody(
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "可撤销上次批量覆盖",
+                            text = SETTINGS_UNDO_TITLE,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = safetySnapshotSummary,
+                            text = SETTINGS_UNDO_BODY,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "去撤销",
+                        text = SETTINGS_UNDO_ACTION,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1
                     )
                 }
