@@ -193,7 +193,10 @@ fun OffCampusGuideDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("关闭") }
         }
     )
 }
