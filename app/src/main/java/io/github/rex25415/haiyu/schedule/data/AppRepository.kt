@@ -779,32 +779,24 @@ class AppRepository internal constructor(
         }
     }
 
-    fun clearAllAcademicData() {
+    /**
+     * 清空本地学术数据（单次 persist）：纯状态迁移见 [planClearAllAcademicData]。
+     * 示例态（或旧版 `…示例课表` 标签）清空时一并把学期标签/开学日/总周数复位为传入的推断默认值，
+     * 避免残留示例 label 让之后的真实同步被旧标签兜底误判为示例；真实态保持原有学期设置不变。
+     */
+    fun clearAllAcademicData(
+        defaultLabel: String = inferDefaultTermLabel(LocalDate.now()),
+        defaultStartDate: String = inferDefaultSemesterMonday(LocalDate.now()).format(DateTimeFormatter.ISO_LOCAL_DATE),
+        defaultTotalWeeks: Int = 20
+    ) {
         synchronized(stateLock) {
-        val current = _state.value
-        // 退出示例/清空示例数据时不覆盖单槽撤销快照：保留「加载示例」前留下的真实数据撤销槽。
-        if (shouldSaveUndoSnapshotBeforeBulkOverwrite(current)) {
-            saveSafetySnapshot("清空本地学术数据")
-        }
-        suppressNextExamHistoryForTermSwitch = false
-        persist(
-            current.copy(
-                courses = emptyList(),
-                practiceCourses = emptyList(),
-                grades = emptyList(),
-                levelExams = emptyList(),
-                exams = emptyList(),
-                tasks = emptyList(),
-                settings = current.settings.copy(
-                    courseWeekMoves = emptyList(),
-                    demoDataActive = false,
-                    importedShareBaseline = false
-                ),
-                syncEvents = emptyList(),
-                // 清空学业数据时一并清掉历史学期档案；操作前的自动快照（saveSafetySnapshot）可撤销恢复
-                archivedTimetables = emptyList()
-            )
-        )
+            val current = _state.value
+            // 退出示例/清空示例数据时不覆盖单槽撤销快照：保留「加载示例」前留下的真实数据撤销槽。
+            if (shouldSaveUndoSnapshotBeforeBulkOverwrite(current)) {
+                saveSafetySnapshot("清空本地学术数据")
+            }
+            suppressNextExamHistoryForTermSwitch = false
+            persist(planClearAllAcademicData(current, defaultLabel, defaultStartDate, defaultTotalWeeks))
         }
     }
 

@@ -574,9 +574,18 @@ internal class HaiyuAppActions(
         repo.updateSettings { it.copy(preferLegacyWfw = false) }
     }
 
+    /**
+     * 清空本地学术数据：示例态（含旧版 `…示例课表` 标签）清空时与退出示例共用同一套学期复位默认值，
+     * 避免残留示例 label 让之后首次真实同步被旧标签兜底误判为示例；真实态由仓库保留原有学期设置。
+     */
     fun clearAllAcademicData() {
         runBulkAcademicOperation(toastAfterSuccess = { "已清空所有本地课表、作业、成绩与考场" }) {
-            repo.clearAllAcademicData()
+            val today = LocalDate.now()
+            repo.clearAllAcademicData(
+                defaultLabel = inferDefaultTermLabel(today),
+                defaultStartDate = inferDefaultSemesterMonday(today).format(DateTimeFormatter.ISO_LOCAL_DATE),
+                defaultTotalWeeks = 20
+            )
         }
     }
 

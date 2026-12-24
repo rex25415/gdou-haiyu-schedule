@@ -168,6 +168,17 @@ internal fun applyScheduleShareBundle(
 internal fun shouldSaveUndoSnapshotBeforeBulkOverwrite(current: AppDataSnapshot): Boolean =
     !current.settings.demoDataActive
 
+/** 把学期标签/开学日/总周数复位为推断默认值（退出示例与清空示例态的学期共用，避免残留「…示例课表」标签）。 */
+private fun AppSettings.withDefaultTerm(
+    defaultLabel: String,
+    defaultStartDate: String,
+    defaultTotalWeeks: Int
+): AppSettings = copy(
+    academicYearLabel = defaultLabel,
+    semesterStartDate = defaultStartDate,
+    totalWeeks = defaultTotalWeeks.coerceIn(IMPORT_MIN_TOTAL_WEEKS, IMPORT_MAX_TOTAL_WEEKS)
+)
+
 /**
  * 「退出示例课表」的纯状态迁移（[AppRepository.exitDemoData] 的状态部分，单次 persist 落库）：
  * - 只在示例态（[AppSettings.demoDataActive]）生效；真实态/已退出状态原样返回（幂等，绝不误清真实数据）；
@@ -190,14 +201,51 @@ internal fun planExitDemoData(
         exams = current.exams.filterNot { it.isDemo },
         tasks = current.tasks.filterNot { it.isDemo },
         settings = current.settings.copy(
-            academicYearLabel = defaultLabel,
-            semesterStartDate = defaultStartDate,
-            totalWeeks = defaultTotalWeeks.coerceIn(IMPORT_MIN_TOTAL_WEEKS, IMPORT_MAX_TOTAL_WEEKS),
             courseWeekMoves = emptyList(),
             demoDataActive = false,
             importedShareBaseline = false
-        ),
+        ).withDefaultTerm(defaultLabel, defaultStartDate, defaultTotalWeeks),
         syncEvents = emptyList(),
+        archivedTimetables = emptyList()
+    )
+}
+
+/**
+ * 「清空本地学术数据」的纯状态迁移（[AppRepository.clearAllAcademicData] 的状态部分，单次 persist 落库）：
+ * 清空课程/实践课/成绩/等级考/考试/DDL/调课覆盖/调课动态/历史学期档案，并关闭 demoDataActive / importedShareBaseline。
+ *
+ * 学期复位与退出示例统一（可选 P3）：清空前若是示例态（demoDataActive，或旧版 `…示例课表` 标签兜底），
+ * 同时把学期标签/开学日/总周数复位为默认值。否则清空后 demoDataActive=false 但 label 仍残留「…示例课表」，
+ * SyncChangeHistory / TimetableArchive 的旧标签兜底会把之后首次真实同步当成示例（不记动态、不归档），
+ * 空欢迎页头部也会继续显示示例标签。
+ * 真实态（非示例学期）保持原有行为：只清数据，不动用户自定义的学期标签/开学日/总周数。
+ */
+internal fun planClearAllAcademicData(
+    current: AppDataSnapshot,
+    defaultLabel: String,
+    defaultStartDate: String,
+    defaultTotalWeeks: Int
+): AppDataSnapshot {
+    val resetDemoTerm = current.settings.demoDataActive || isLegacyDemoScheduleLabel(current.settings.academicYearLabel)
+    val clearedSettings = current.settings.copy(
+        courseWeekMoves = emptyList(),
+        demoDataActive = false,
+        importedShareBaseline = false
+    )
+    return current.copy(
+        courses = emptyList(),
+        practiceCourses = emptyList(),
+        grades = emptyList(),
+        levelExams = emptyList(),
+        exams = emptyList(),
+        tasks = emptyList(),
+        settings = if (resetDemoTerm) {
+            clearedSettings.withDefaultTerm(defaultLabel, defaultStartDate, defaultTotalWeeks)
+        } else {
+            clearedSettings
+        },
+        syncEvents = emptyList(),
+        // 清空学业数据时一并清掉历史学期档案；操作前的自动快照（saveSafetySnapshot）可撤销恢复
         archivedTimetables = emptyList()
     )
 }
