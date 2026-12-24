@@ -27,6 +27,7 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -730,6 +731,61 @@ class Round11DataRegressionTest {
         assertEquals(listOf("real-t"), plan.snapshot.tasks.map { it.id })
         assertEquals(listOf("real-g"), plan.snapshot.grades.map { it.id })
         assertEquals(listOf("real-e"), plan.snapshot.exams.map { it.id })
+    }
+
+    // ------------------------------------------------------------ D5（P3）立即备份强制新建，每日去重保持
+
+    @Test
+    fun d5_manualBackupAlwaysCreatesFreshSnapshotForSameContentWhileDailyDedupeStillSkips() {
+        val dir = tempDir()
+        try {
+            val store = realBackupStore(dir)
+            var current = realSnapshot("我的真实课表")
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = store,
+                loadExecutor = ManualExecutor()
+            )
+
+            val first = coordinator.createManualAutoBackup()
+            assertTrue("首次立即备份应成功", first.isSuccess)
+            val firstInfo = first.getOrThrow()
+            assertEquals(AUTO_BACKUP_REASON_MANUAL, firstInfo.reason)
+            assertEquals(1, store.listInfo().size)
+
+            // 内容一字未改再点一次「立即备份」：必须新建一份（base 会去重复用旧 info，列表数量不变）。
+            val second = coordinator.createManualAutoBackup()
+            assertTrue("第二次立即备份应成功", second.isSuccess)
+            val secondInfo = second.getOrThrow()
+            assertEquals(AUTO_BACKUP_REASON_MANUAL, secondInfo.reason)
+            assertNotEquals("相同内容再次立即备份必须产生新的快照 id", firstInfo.id, secondInfo.id)
+            val infos = store.listInfo()
+            assertEquals("相同内容再次立即备份必须真的多一份快照", 2, infos.size)
+            assertTrue("两份快照应记录相同的内容哈希（确实是相同内容）", infos[0].contentHash == infos[1].contentHash)
+            assertTrue("列表必须包含两份不同的手动快照", infos.map { it.id }.toSet() == setOf(firstInfo.id, secondInfo.id))
+            assertTrue(infos.all { it.reason == AUTO_BACKUP_REASON_MANUAL })
+            assertEquals("内存发布的列表也必须同步为两份", 2, coordinator.autoBackupInfo.value.size)
+
+            // 每日去重保持不变：最新快照内容与当前完全一致 → 每日入口仍跳过、不写文件。
+            val skippedDaily = coordinator.ensureDailyAutoBackupIfNeeded(System.currentTimeMillis() + 1_000L)
+            assertNull("内容与最新快照一致时每日自动备份仍应去重跳过", skippedDaily)
+            assertEquals(2, store.listInfo().size)
+
+            // 内容变化后每日自动备份照常新建一份。
+            current = realSnapshot("改过内容的真实课表")
+            val daily = coordinator.ensureDailyAutoBackupIfNeeded(System.currentTimeMillis() + 2_000L)
+            assertNotNull("内容变化后每日自动备份应写入", daily)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, daily!!.reason)
+            assertEquals(3, store.listInfo().size)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     /** 源码 tripwire（非行为证明）：HaiyuAppActions.exitDemoData 必须只调用一次原子 repo.exitDemoData。 */

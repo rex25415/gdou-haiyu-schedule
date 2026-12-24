@@ -328,7 +328,15 @@ internal class RepositoryBackupCoordinator(
                 }
                 if (!current.hasRecoverableBackupContent()) return@synchronized null
                 val result = withAutoStore {
-                    autoBackupStore.saveWithList(current, AUTO_BACKUP_REASON_MANUAL, System.currentTimeMillis())
+                    // D5：「立即备份」语义是用户主动要一份新快照——即使内容与最新一份相同也强制新建
+                    // （dedupeSameContent = false），不再静默复用旧快照却提示“已保存一份自动快照”；
+                    // 每日自动备份的去重逻辑保持不变。
+                    autoBackupStore.saveWithList(
+                        current,
+                        AUTO_BACKUP_REASON_MANUAL,
+                        System.currentTimeMillis(),
+                        dedupeSameContent = false
+                    )
                 }
                 result?.also { publishAutoBackupsLocked(it.all) }?.saved
             }
