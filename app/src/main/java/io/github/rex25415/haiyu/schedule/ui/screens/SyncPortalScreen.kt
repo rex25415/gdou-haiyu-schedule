@@ -118,6 +118,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
 import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
+import io.github.rex25415.haiyu.schedule.ui.components.pendingEmptyRoomRetryNonce
 import io.github.rex25415.haiyu.schedule.ui.ChannelIntent
 import io.github.rex25415.haiyu.schedule.ui.HaiyuLogoutConfirmDialog
 import io.github.rex25415.haiyu.schedule.ui.SyncCompletionResult
@@ -310,6 +311,10 @@ fun SyncPortalScreen(
     var emptyClassroomQueryError by remember { mutableStateOf<String?>(null) }
     // 该错误是否来自登录态过期（AuthExpired）：重新认证成功（Ready）后必须清掉，避免继续显示「请先完成教务登录」。
     var emptyClassroomAuthExpired by remember { mutableStateOf(false) }
+    // F4：重新认证成功后递增，通知空教室面板按当前相同的查询条件续查一次（仅在面板已登录且无查询在途时生效）。
+    var emptyRoomRetryNonce by remember { mutableIntStateOf(0) }
+    // 已被某次查询承接的续查代次：只把「尚未承接」的请求传给面板，避免面板重进时重复查询。
+    var emptyRoomRetryConsumedNonce by remember { mutableIntStateOf(0) }
     var inspectedClassroom by remember { mutableStateOf<ClassroomDaySchedule?>(null) }
     var isInspectingRoom by remember { mutableStateOf(false) }
     var isQueryingEmptyRooms by remember { mutableStateOf(false) }
@@ -730,6 +735,8 @@ fun SyncPortalScreen(
                                     activePortalMode = 1
                                     emptyClassroomQueryError = null
                                     emptyClassroomAuthExpired = false
+                                    // F4：此前因登录过期失败的空教室查询必须真正续作，而不是只清错误状态让用户看空态。
+                                    emptyRoomRetryNonce++
                                 }
                                 "all", "courses", "exams" -> startSyncFlow(pending)
                                 else -> startSyncFlow("all")
@@ -1208,6 +1215,7 @@ fun SyncPortalScreen(
                     results = emptyClassroomResults,
                     summary = emptyClassroomSummary,
                     queryError = emptyClassroomQueryError,
+                    retryNonce = pendingEmptyRoomRetryNonce(emptyRoomRetryNonce, emptyRoomRetryConsumedNonce),
                     inspectedSchedule = inspectedClassroom,
                     isInspectingRoom = isInspectingRoom,
                     onGoToWebLogin = {
@@ -1231,6 +1239,8 @@ fun SyncPortalScreen(
                     onExecuteQuery = { campusKeyword, weekNumber, dayOfWeek, startSection, endSection, buildingKeyword ->
                         // 新的筛选/点击总是使上一笔查询失效并取消它，旧响应不可覆盖新条件的结果。
                         val queryToken = emptyQueryGate.next()
+                        // F4：本次查询承接当前尚未处理的续查请求（面板据此把 retryNonce 归零，重进不会重复查询）。
+                        emptyRoomRetryConsumedNonce = emptyRoomRetryNonce
                         // 捕获发起时的通道意图与通道：旧通道的过期/拒绝不得在用户改选通道后回写或弹认证层。
                         val queryIntent = ChannelIntent.current()
                         val queryChannel = activeChannel
@@ -1263,6 +1273,9 @@ fun SyncPortalScreen(
                                     ) {
                                         emptyClassroomQueryError = res.message
                                         emptyClassroomAuthExpired = true
+                                        // F4：本次查询已失败，旧结果不再属于当前条件/会话，清空避免重登前后把过期列表当新结果。
+                                        emptyClassroomResults = null
+                                        emptyClassroomSummary = ""
                                         sessionState = PortalSessionUiState.NEEDS_AUTH
                                         recordWebVpnDenied(res.isWebVpnDenied)
                                         if (res.isWebVpnDenied) {

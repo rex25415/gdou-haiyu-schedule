@@ -2,6 +2,8 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.ui.ChannelIntent
 import io.github.rex25415.haiyu.schedule.ui.channelWriteBackPolicy
+import io.github.rex25415.haiyu.schedule.ui.components.pendingEmptyRoomRetryNonce
+import io.github.rex25415.haiyu.schedule.ui.components.shouldAutoRunEmptyRoomQuery
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldAdoptPagerPageAsSelectedWeek
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -258,5 +260,135 @@ class Round12BugfixFlowTest {
         assertTrue("点击回调保持 onSelect(d)", block.contains("onClick = { onSelect(d) }"))
         val calls = Regex("DaySelectorRow\\(selectedDay = [^)]*\\)").findAll(src).count()
         assertTrue("4 处调用行为不变（添加/编辑课程、仅调本周、调休源/目标），实际 $calls", calls == 4)
+    }
+
+    // ---------- F4：空教室重登后续作同条件查询 ----------
+
+    @Test
+    fun emptyRoomQueryResumesOnceAfterReauthWithoutDuplicatingFirstRun() {
+        // 普通首次进入：已登录、无结果、尚未自动查过、无续查代次 → 首查照旧。
+        assertTrue(
+            shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = true,
+                isQuerying = false,
+                autoQueriedOnEntry = false,
+                hasResults = false,
+                retryNonce = 0,
+                lastHandledRetryNonce = 0
+            )
+        )
+        // 认证过期：结果已被清空，但自动首查标记仍是 true（旧实现因此不再重查）。
+        // 重登成功 → 父级 retryNonce 递增 → 必须续查一次。
+        assertTrue(
+            "重登后即使 autoQueriedOnEntry 已消费，也必须续作一次同条件查询",
+            shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = true,
+                isQuerying = false,
+                autoQueriedOnEntry = true,
+                hasResults = false,
+                retryNonce = 1,
+                lastHandledRetryNonce = 0
+            )
+        )
+        // 同一 retryNonce 已处理过：不得重复触发（避免每次重组/查询结束都再查一次）。
+        assertFalse(
+            "同一个 retryNonce 只能触发一次续查",
+            shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = true,
+                isQuerying = false,
+                autoQueriedOnEntry = true,
+                hasResults = false,
+                retryNonce = 1,
+                lastHandledRetryNonce = 1
+            )
+        )
+        // 在途互斥：已有查询在跑时不触发（首查或续查都不得并发两次）。
+        assertFalse(
+            "查询在途时不得再触发首查",
+            shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = true,
+                isQuerying = true,
+                autoQueriedOnEntry = false,
+                hasResults = false,
+                retryNonce = 0,
+                lastHandledRetryNonce = 0
+            )
+        )
+        assertFalse(
+            "查询在途时不得再触发续查",
+            shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = true,
+                isQuerying = true,
+                autoQueriedOnEntry = true,
+                hasResults = false,
+                retryNonce = 1,
+                lastHandledRetryNonce = 0
+            )
+        )
+        // 未登录：不查询（等待用户完成认证）。
+        assertFalse(
+            shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = false,
+                isQuerying = false,
+                autoQueriedOnEntry = false,
+                hasResults = false,
+                retryNonce = 1,
+                lastHandledRetryNonce = 0
+            )
+        )
+        // 已有结果且无续查代次：保持原有行为，不自动重查。
+        assertFalse(
+            shouldAutoRunEmptyRoomQuery(
+                isLoggedIntoJw = true,
+                isQuerying = false,
+                autoQueriedOnEntry = true,
+                hasResults = true,
+                retryNonce = 0,
+                lastHandledRetryNonce = 0
+            )
+        )
+    }
+
+    @Test
+    fun portalWiringClearsStaleEmptyRoomResultsAndPassesRetryNonce() {
+        // 续查请求只交付一次：未承接（requested > consumed）才非 0；被查询承接后归零，重进面板不会重复查询。
+        assertEquals2("尚未承接的续查请求应传给面板", 2, pendingEmptyRoomRetryNonce(requestedNonce = 2, consumedNonce = 1))
+        assertEquals2("已被查询承接的续查请求不得再次下发", 0, pendingEmptyRoomRetryNonce(requestedNonce = 2, consumedNonce = 2))
+        assertEquals2("无续查请求时传 0", 0, pendingEmptyRoomRetryNonce(requestedNonce = 0, consumedNonce = 0))
+
+        val pane = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/EmptyClassroomPane.kt")
+        assertTrue("EmptyClassroomPane 必须新增默认参数 retryNonce = 0（保持其它调用兼容）", pane.contains("retryNonce: Int = 0"))
+        assertTrue("EmptyClassroomPane 必须记录已处理的续查代次", pane.contains("var lastHandledRetryNonce by remember { mutableIntStateOf(0) }"))
+        assertTrue(
+            "自动查询 effect 必须同时以 isLoggedIntoJw / retryNonce / isQuerying 为键",
+            pane.contains("LaunchedEffect(isLoggedIntoJw, retryNonce, isQuerying)")
+        )
+        assertTrue("自动首查/续查判定必须走纯函数", pane.contains("if (!shouldAutoRunEmptyRoomQuery("))
+
+        val portal = readMain(portalPath)
+        assertTrue("父级必须持有重登续查代次", portal.contains("var emptyRoomRetryNonce by remember { mutableIntStateOf(0) }"))
+        assertTrue("父级必须记录已被查询承接的续查代次", portal.contains("var emptyRoomRetryConsumedNonce by remember { mutableIntStateOf(0) }"))
+        val retryIdx = portal.indexOf("\"empty_room\" -> {")
+        assertTrue(retryIdx >= 0)
+        val retryBlock = portal.substring(retryIdx, (retryIdx + 500).coerceAtMost(portal.length))
+        assertTrue("重登成功分支必须递增续查代次（真正续作，不只清错误）", retryBlock.contains("emptyRoomRetryNonce++"))
+        assertTrue(
+            "EmptyClassroomPane 调用点必须传入尚未承接的 retryNonce",
+            portal.contains("retryNonce = pendingEmptyRoomRetryNonce(emptyRoomRetryNonce, emptyRoomRetryConsumedNonce),")
+        )
+        val executeIdx = portal.indexOf("onExecuteQuery = { campusKeyword")
+        assertTrue(executeIdx >= 0)
+        val executeBlock = portal.substring(executeIdx, (executeIdx + 900).coerceAtMost(portal.length))
+        assertTrue("发起任何查询都必须承接当前续查请求（只交付一次）", executeBlock.contains("emptyRoomRetryConsumedNonce = emptyRoomRetryNonce"))
+        val expiredIdx = portal.indexOf("emptyClassroomAuthExpired = true")
+        assertTrue(expiredIdx >= 0)
+        val expiredBlock = portal.substring((expiredIdx - 300).coerceAtLeast(0), (expiredIdx + 400).coerceAtMost(portal.length))
+        assertTrue("查询 AuthExpired 必须清空旧结果列表", expiredBlock.contains("emptyClassroomResults = null"))
+        assertTrue("查询 AuthExpired 必须清空旧摘要", expiredBlock.contains("emptyClassroomSummary = \"\""))
+        assertTrue("AuthExpired 必须保留持久错误文案", expiredBlock.contains("emptyClassroomQueryError = res.message"))
+    }
+
+    private fun assertEquals2(message: String, expected: Int, actual: Int) {
+        org.junit.Assert.assertEquals(message, expected, actual)
     }
 }
