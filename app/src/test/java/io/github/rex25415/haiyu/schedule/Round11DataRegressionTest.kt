@@ -5,12 +5,14 @@ import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_MANUAL
 import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
 import io.github.rex25415.haiyu.schedule.data.DEMO_MODE_BACKUP_REJECTED_REASON
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.data.IcsExporter
 import io.github.rex25415.haiyu.schedule.data.RepositoryBackupCoordinator
 import io.github.rex25415.haiyu.schedule.data.RepositoryLogSink
 import io.github.rex25415.haiyu.schedule.data.SafetySnapshotStore
 import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.applySyncedExamsSnapshot
 import io.github.rex25415.haiyu.schedule.data.applySyncedGradesSnapshot
+import io.github.rex25415.haiyu.schedule.data.buildStableIcsCourseUidBases
 import io.github.rex25415.haiyu.schedule.data.isDemoScheduleState
 import io.github.rex25415.haiyu.schedule.data.planExitDemoData
 import io.github.rex25415.haiyu.schedule.data.planReplaceSyncedCourses
@@ -33,6 +35,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.time.Instant
+import java.time.LocalDate
 import java.util.concurrent.Executor
 
 /**
@@ -806,6 +810,43 @@ class Round11DataRegressionTest {
         val repoBody = repo.substring(repoStart).substringBefore("\n    private fun ", "")
         assertTrue(repoBody.contains("planExitDemoData("))
         assertEquals("原子入口只 persist 一次", 1, Regex("""\bpersist\(""").findAll(repoBody).count())
+    }
+
+    // ------------------------------------------------------------ D6：改总周数不应让既有 ICS 事件 UID 漂移
+
+    @Test
+    fun d6_icsUidStaysStableWhenOnlyTotalWeeksSettingChanges() {
+        val course = CourseItem(
+            id = "c-uid",
+            name = "电路原理",
+            teacher = "陈老师",
+            dayOfWeek = 1,
+            startSection = 1,
+            endSection = 2,
+            weeks = (1..20).toList()
+        )
+        val start = LocalDate.of(2026, 8, 31)
+        val base20 = buildStableIcsCourseUidBases(listOf(course), start, 20).single()
+        val base18 = buildStableIcsCourseUidBases(listOf(course), start, 18).single()
+        assertEquals("总周数只影响展开范围，不得改变 UID 语义键", base20, base18)
+        // 同一个参数（旧 maxWeek）不同也不得改变语义键。
+        assertEquals(buildStableIcsCourseUidBases(listOf(course), start).single(), base20)
+
+        val snapshot20 = AppDataSnapshot(
+            courses = listOf(course),
+            settings = AppSettings(semesterStartDate = "2026-08-31", totalWeeks = 20)
+        )
+        val snapshot18 = snapshot20.copy(settings = snapshot20.settings.copy(totalWeeks = 18))
+        val ics20 = IcsExporter.buildIcsCalendarContent(snapshot20, now = Instant.EPOCH)
+        val ics18 = IcsExporter.buildIcsCalendarContent(snapshot18, now = Instant.EPOCH)
+        val uidWeek = Regex("UID:([^\\r\\n]+)-w(\\d+)@haiyu-schedule\\.local")
+        val map20 = uidWeek.findAll(ics20).associate { it.groupValues[2].toInt() to it.groupValues[1] }
+        val map18 = uidWeek.findAll(ics18).associate { it.groupValues[2].toInt() to it.groupValues[1] }
+        assertEquals((1..20).toSet(), map20.keys)
+        assertEquals((1..18).toSet(), map18.keys)
+        for (week in 1..18) {
+            assertEquals("第 $week 周 UID 在总周数 20→18 后必须保持不变", map20[week], map18[week])
+        }
     }
 
     private fun readMainFile(relative: String): String {
