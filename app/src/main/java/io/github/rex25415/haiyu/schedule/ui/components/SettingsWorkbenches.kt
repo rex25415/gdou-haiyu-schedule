@@ -887,6 +887,11 @@ fun WidgetsBackupWorkbenchSheet(
                             Text("导出 .ics 日历", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    Text(
+                        text = "日历导出含课程 / 考试 / 未完成 DDL；考试与 DDL 仅写入日历，不额外生成日历闹钟。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

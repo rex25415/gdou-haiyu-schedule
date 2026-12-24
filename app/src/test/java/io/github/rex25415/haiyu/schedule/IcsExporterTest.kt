@@ -24,6 +24,75 @@ class IcsExporterTest {
     }
 
     @Test
+    fun courseOnlyOutputRemainsByteForByteStableForFixedNow() {
+        // Round 12 导出 2.0 的旧行为护栏：这门课在固定 now 下的完整 .ics 文本（含稳定 UID、
+        // 换行、转义、VALARM 与事件顺序）是新增考试/DDL 前必须原样保持的黄金输出。
+        // UID 语义键：v1 / 2026-08-31 / 金课A / 李老师 / 1 / 1 / 2 / 1,2 / 空 moveId / #1。
+        val snapshot = AppDataSnapshot(
+            courses = listOf(
+                CourseItem(
+                    id = "golden-random-id",
+                    name = "金课A",
+                    teacher = "李老师",
+                    location = "教学楼101",
+                    dayOfWeek = 1,
+                    startSection = 1,
+                    endSection = 2,
+                    weeks = listOf(1, 2),
+                    note = "带教材"
+                )
+            ),
+            settings = AppSettings(
+                campus = GdouCampus.HUGUANG,
+                semesterStartDate = "2026-08-31",
+                totalWeeks = 20,
+                academicYearLabel = "2026-2027 第一学期",
+                reminderMinutesBefore = 15
+            )
+        )
+        val expected = """
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//HaiyuSchedule//OpenSource//CN
+CALSCALE:GREGORIAN
+X-WR-CALNAME:海屿空间-2026-2027 第一学期
+X-WR-TIMEZONE:Asia/Shanghai
+BEGIN:VEVENT
+UID:a7dd5cc8cde02856f8cfb509-w1@haiyu-schedule.local
+DTSTAMP:20261124T120000Z
+DTSTART:20260831T001000Z
+DTEND:20260831T014500Z
+SUMMARY:金课A
+LOCATION:教学楼101
+DESCRIPTION:教师：李老师\n节次：第1-2节\n备注：带教材
+BEGIN:VALARM
+TRIGGER:-PT15M
+ACTION:DISPLAY
+DESCRIPTION:即将上课：金课A @教学楼101
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:a7dd5cc8cde02856f8cfb509-w2@haiyu-schedule.local
+DTSTAMP:20261124T120000Z
+DTSTART:20260907T001000Z
+DTEND:20260907T014500Z
+SUMMARY:金课A
+LOCATION:教学楼101
+DESCRIPTION:教师：李老师\n节次：第1-2节\n备注：带教材
+BEGIN:VALARM
+TRIGGER:-PT15M
+ACTION:DISPLAY
+DESCRIPTION:即将上课：金课A @教学楼101
+END:VALARM
+END:VEVENT
+END:VCALENDAR
+""".trimIndent().replace("\n", "\r\n") + "\r\n"
+
+        val actual = IcsExporter.buildIcsCalendarContent(snapshot, now = Instant.parse("2026-11-24T12:00:00Z"))
+        assertEquals(expected, actual)
+    }
+
+    @Test
     fun buildIcsCalendarUsesRfc5545EscapingStaggeredTimesAndClampedAlarm() {
         val snapshot = AppDataSnapshot(
             courses = listOf(

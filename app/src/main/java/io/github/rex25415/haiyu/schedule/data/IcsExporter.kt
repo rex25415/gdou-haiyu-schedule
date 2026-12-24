@@ -6,6 +6,11 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
+import io.github.rex25415.haiyu.schedule.reminder.isCountdownOnlyExam
 import java.io.File
 import java.security.MessageDigest
 import java.time.DayOfWeek
@@ -85,6 +90,22 @@ object IcsExporter {
 
     private val UTC_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
     private val SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai")
+    private val TIME_HH_MM_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
+
+    private data class IcsExamEvent(
+        val exam: ExamItem,
+        val startUtc: String,
+        val endUtc: String,
+        val startDisplay: String,
+        val endDisplay: String
+    )
+
+    private data class IcsTaskEvent(
+        val task: TodoTaskItem,
+        val dueDate: LocalDate,
+        val nextDate: LocalDate,
+        val dueTime: java.time.LocalTime?
+    )
 
     fun exportToIcsAndShare(context: Context, snapshot: AppDataSnapshot): Boolean {
         val icsContent = buildIcsCalendarContent(snapshot)
@@ -102,7 +123,7 @@ object IcsExporter {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/calendar"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "海屿空间课程日历 (.ics)")
+            putExtra(Intent.EXTRA_SUBJECT, "海屿空间日历 (.ics)")
             clipData = ClipData.newRawUri("海屿空间.ics", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -122,7 +143,6 @@ object IcsExporter {
         snapshot: AppDataSnapshot,
         now: Instant = Instant.now()
     ): String {
-        if (snapshot.courses.isEmpty()) return ""
         val startMonday = GdouTimeRules.parseLocalDate(snapshot.settings.semesterStartDate)
             .with(DayOfWeek.MONDAY)
         val campus = snapshot.settings.campus
@@ -197,8 +217,166 @@ object IcsExporter {
                     sb.append("END:VEVENT\r\n")
                 }
         }
+
+        // 考试与未完成 DDL 排在课程之后，课程 VEVENT 的字节、顺序、UID 与 VALARM 完全保持不变。
+        // 先筛出真正可渲染的条目再编 UID 序号，脏数据逐项跳过且不影响后续条目/整个导出。
+        val examEvents = snapshot.exams.mapNotNull(::prepareExamEvent)
+        val examUidBases = buildUniqueUidBases(examEvents.map { examUidSemanticKey(it.exam) })
+        examEvents.forEachIndexed { index, event ->
+            val exam = event.exam
+            val displayName = exam.courseName.trim().ifBlank { "未命名考试" }
+            val displayType = exam.examType.trim().ifBlank { "考试" }
+            val location = exam.location.trim()
+            val seat = exam.seatNumber.trim()
+            val campusLabel = exam.campus.trim()
+            val descParts = buildList {
+                add("考试类型：$displayType")
+                if (seat.isNotEmpty()) add("座位号：$seat")
+                add("开考时间：${event.startDisplay}")
+                add("结束时间：${event.endDisplay}")
+                add("地点：${location.ifEmpty { "待定" }}")
+                if (campusLabel.isNotEmpty()) add("校区：$campusLabel")
+            }
+            sb.append("BEGIN:VEVENT\r\n")
+            sb.append("UID:${examUidBases[index]}-exam@${ICS_UID_DOMAIN}\r\n")
+            sb.append("DTSTAMP:${nowStamp}\r\n")
+            sb.append("DTSTART:${event.startUtc}\r\n")
+            sb.append("DTEND:${event.endUtc}\r\n")
+            sb.append("SUMMARY:${escapeIcs("考试｜$displayName")}\r\n")
+            if (location.isNotEmpty()) {
+                sb.append("LOCATION:${escapeIcs(location)}\r\n")
+            }
+            // 考试沿用 App 内既有提醒，不在日历中新增 VALARM，避免双响。
+            sb.append("DESCRIPTION:${escapeIcs(descParts.joinToString("\n"))}\r\n")
+            sb.append("END:VEVENT\r\n")
+        }
+
+        val taskEvents = snapshot.tasks.mapNotNull(::prepareTaskEvent)
+        val taskUidBases = buildUniqueUidBases(taskEvents.map(::taskUidSemanticKey))
+        taskEvents.forEachIndexed { index, event ->
+            val task = event.task
+            val title = task.title.trim().ifBlank { "未命名待办" }
+            val courseName = task.courseName.trim()
+            val descParts = buildList {
+                add("截止日期：${event.dueDate}")
+                add("截止时间：${event.dueTime?.format(TIME_HH_MM_FORMAT) ?: "全天"}")
+                if (courseName.isNotEmpty()) add("所属课程：$courseName")
+                if (task.note.isNotBlank()) add("备注：${task.note}")
+            }
+            sb.append("BEGIN:VEVENT\r\n")
+            sb.append("UID:${taskUidBases[index]}-task@${ICS_UID_DOMAIN}\r\n")
+            sb.append("DTSTAMP:${nowStamp}\r\n")
+            sb.append("DTSTART;VALUE=DATE:${event.dueDate.format(DateTimeFormatter.BASIC_ISO_DATE)}\r\n")
+            sb.append("DTEND;VALUE=DATE:${event.nextDate.format(DateTimeFormatter.BASIC_ISO_DATE)}\r\n")
+            sb.append("SUMMARY:${escapeIcs("截止｜$title")}\r\n")
+            sb.append("DESCRIPTION:${escapeIcs(descParts.joinToString("\n"))}\r\n")
+            sb.append("TRANSP:TRANSPARENT\r\n")
+            // DDL 的提醒继续由 App 内 DDL 2.0 负责；日历事件只作可见快照，不新增 VALARM。
+            sb.append("END:VEVENT\r\n")
+        }
+
+        if (sb.indexOf("BEGIN:VEVENT") < 0) return ""
         sb.append("END:VCALENDAR\r\n")
         return foldIcsContent(sb.toString())
+    }
+
+    private fun prepareExamEvent(exam: ExamItem): IcsExamEvent? {
+        if (exam.isCountdownOnlyExam()) return null
+        val parsed = GdouTimeRules.parseExamTimeWindow(exam.examTimeRaw) ?: return null
+        return try {
+            val date = parsed.first
+            val startTime = parsed.second
+            val endTime = parsed.third
+            // 跨零点结束：时间解析器返回“次日小钟点”的 LocalTime，日期由这里补齐。
+            val endDate = if (endTime.isAfter(startTime)) date else date.plusDays(1)
+            val startUtc = LocalDateTime.of(date, startTime)
+                .atZone(SHANGHAI_ZONE)
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .format(UTC_FORMAT)
+            val endUtc = LocalDateTime.of(endDate, endTime)
+                .atZone(SHANGHAI_ZONE)
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .format(UTC_FORMAT)
+            IcsExamEvent(
+                exam = exam,
+                startUtc = startUtc,
+                endUtc = endUtc,
+                startDisplay = "${date.format(DateTimeFormatter.ISO_LOCAL_DATE)} ${startTime.format(TIME_HH_MM_FORMAT)}",
+                endDisplay = "${endDate.format(DateTimeFormatter.ISO_LOCAL_DATE)} ${endTime.format(TIME_HH_MM_FORMAT)}"
+            )
+        } catch (_: Exception) {
+            // 极端日期导致算术/时区换算越界时仅跳过这一项。
+            null
+        }
+    }
+
+    private fun prepareTaskEvent(task: TodoTaskItem): IcsTaskEvent? {
+        if (task.isDone) return null
+        val dueDate = parseTaskDueDate(task.dueDate) ?: return null
+        val dueTime = if (task.dueTime.isBlank()) null else parseTaskDueTime(task.dueTime) ?: return null
+        val nextDate = try {
+            dueDate.plusDays(1)
+        } catch (_: Exception) {
+            return null
+        }
+        return IcsTaskEvent(task = task, dueDate = dueDate, nextDate = nextDate, dueTime = dueTime)
+    }
+
+    /**
+     * 考试 UID 的语义输入：只含跨同步稳定的归属与身份字段。
+     * 地点/座号/开考时间/时长/校区均可编辑而不改变 UID；id 每次同步都会重生成，绝不参与。
+     */
+    private fun examUidSemanticKey(exam: ExamItem): String = semanticUidKey(
+        "v1",
+        "exam",
+        exam.academicYear.trim(),
+        exam.semester.trim(),
+        exam.examType.trim(),
+        exam.courseName.trim()
+    )
+
+    /** DDL 优先按持久 task.id 识别；空 id 的旧/脏数据用可见字段确定性兜底，不依赖备注。 */
+    private fun taskUidSemanticKey(event: IcsTaskEvent): String {
+        val id = event.task.id.trim()
+        return if (id.isNotEmpty()) {
+            semanticUidKey("v1", "task", "id", id)
+        } else {
+            semanticUidKey(
+                "v1",
+                "task",
+                "fallback",
+                event.task.title.trim(),
+                event.task.courseName.trim(),
+                event.dueDate.toString(),
+                event.dueTime?.format(TIME_HH_MM_FORMAT).orEmpty()
+            )
+        }
+    }
+
+    private fun semanticUidKey(vararg parts: String): String =
+        parts.joinToString("") { "${it.length}:$it" }
+
+    /**
+     * 对每个语义键生成 24 hex 稳定 UID；重复语义按出现序号区分（同课程 UID 的既有做法），
+     * 极低概率的哈希前缀碰撞用稳定盐值重算到唯一。最终完整 UID 由调用方追加 -exam/-task 后缀。
+     */
+    private fun buildUniqueUidBases(semanticKeys: List<String>): List<String> {
+        val occurrenceBySemantic = HashMap<String, Int>()
+        val usedBases = HashSet<String>()
+        return semanticKeys.map { semantic ->
+            val occurrence = (occurrenceBySemantic[semantic] ?: 0) + 1
+            occurrenceBySemantic[semantic] = occurrence
+            val key = "$semantic\u001F#$occurrence"
+            var salt = 0
+            var base: String
+            while (true) {
+                val input = if (salt == 0) key else "$key\u001F$salt"
+                base = sha256Hex(input).take(ICS_UID_HASH_HEX_LENGTH)
+                if (usedBases.add(base)) break
+                salt += 1
+            }
+            base
+        }
     }
 
     private fun escapeIcs(text: String): String {
