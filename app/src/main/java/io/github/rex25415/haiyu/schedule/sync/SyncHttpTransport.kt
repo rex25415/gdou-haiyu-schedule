@@ -89,11 +89,18 @@ internal fun isAllowedRequestUrl(urlStr: String, allowLoopbackForTest: Boolean =
  * - 其余 403（模块未开放、无权限、猜测端点不存在）是端点级业务错误，交给 classifyNonJsonHtml 映射，
  *   并应继续探测下一个候选端点，不能清空会话缓存或逼用户重复登录。
  */
-internal fun isAuthExpiredHttpOutcome(resp: HttpOutcome): Boolean {
+internal fun isAuthExpiredHttpOutcome(
+    resp: HttpOutcome,
+    analysis: (() -> GdouSyncHtmlParser.HtmlPageAnalysis)? = null
+): Boolean {
     if (resp.authExpired || resp.isMfa || resp.isWebVpnDenied) return true
     if (GdouSyncHtmlParser.isAuthExpiredStatus(resp.statusCode)) return true
     if (resp.statusCode != 403) return false
-    if (resp.body.isNotBlank() && GdouSyncHtmlParser.isAuthExpiredHtml(resp.body)) return true
+    if (resp.body.isNotBlank()) {
+        val page = analysis?.invoke()
+        val expired = if (page != null) page.authExpired else GdouSyncHtmlParser.isAuthExpiredHtml(resp.body)
+        if (expired) return true
+    }
     val lower = resp.finalUrl.lowercase(Locale.US)
     if (lower.contains("/authserver/") || lower.contains("/cas/login")) return true
     return GdouSyncScript.isMfaUrl(lower)
@@ -588,7 +595,11 @@ internal class SyncHttpTransport(
             formBody = buildFormForPage(1),
             expectJson = true
         )
-        if (isAuthExpiredHttpOutcome(resp1)) {
+        val trimmed1 = resp1.body.trim()
+        var analysis1: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+        fun pageAnalysis1(): GdouSyncHtmlParser.HtmlPageAnalysis =
+            analysis1 ?: GdouSyncHtmlParser.analyzeHtmlPage(resp1.body, fallbackHint).also { analysis1 = it }
+        if (isAuthExpiredHttpOutcome(resp1) { pageAnalysis1() }) {
             return PaginatedOutcome(
                 ok = false,
                 status = resp1.statusCode,
@@ -612,10 +623,10 @@ internal class SyncHttpTransport(
                 networkError = true
             )
         }
-        val trimmed1 = resp1.body.trim()
         if (resp1.statusCode !in 200..299 || !(trimmed1.startsWith("{") || trimmed1.startsWith("["))) {
-            val eval = trimmed1.isNotEmpty() && GdouSyncHtmlParser.isEvalInterceptHtml(resp1.body)
-            val exp = !eval && trimmed1.isNotEmpty() && GdouSyncHtmlParser.isAuthExpiredHtml(resp1.body)
+            val page = if (trimmed1.isNotEmpty()) pageAnalysis1() else null
+            val eval = page?.evalIntercept == true
+            val exp = !eval && page?.authExpired == true
             return PaginatedOutcome(
                 ok = false,
                 status = resp1.statusCode,
@@ -625,12 +636,12 @@ internal class SyncHttpTransport(
                 authExpired = exp,
                 resumeUrl = resp1.finalUrl,
                 isEvalIntercept = eval,
-                htmlHint = if (trimmed1.isNotEmpty()) GdouSyncHtmlParser.classifyNonJsonHtml(resp1.body, fallbackHint) else ""
+                htmlHint = page?.hint.orEmpty()
             )
         }
 
         val parsed1 = try { json.parseToJsonElement(trimmed1) } catch (_: Exception) { null }
-            ?: return PaginatedOutcome(false, resp1.statusCode, emptyList(), 0, false, htmlHint = GdouSyncHtmlParser.classifyNonJsonHtml(resp1.body, fallbackHint))
+            ?: return PaginatedOutcome(false, resp1.statusCode, emptyList(), 0, false, htmlHint = pageAnalysis1().hint)
 
         val meta1 = extractJsonPageMeta(parsed1)
         val firstItems = meta1.first
@@ -685,7 +696,11 @@ internal class SyncHttpTransport(
                     formBody = buildFormForPage(pageNo),
                     expectJson = true
                 )
-                if (isAuthExpiredHttpOutcome(respN)) {
+                val tN = respN.body.trim()
+                var analysisN: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+                fun pageAnalysisN(): GdouSyncHtmlParser.HtmlPageAnalysis =
+                    analysisN ?: GdouSyncHtmlParser.analyzeHtmlPage(respN.body, fallbackHint).also { analysisN = it }
+                if (isAuthExpiredHttpOutcome(respN) { pageAnalysisN() }) {
                     return PaginatedOutcome(
                         ok = false,
                         status = respN.statusCode,
@@ -710,10 +725,10 @@ internal class SyncHttpTransport(
                         htmlHint = "分页数据获取中断，请稍后重试"
                     )
                 }
-                val tN = respN.body.trim()
                 if (respN.statusCode !in 200..299 || !(tN.startsWith("{") || tN.startsWith("["))) {
-                    val evalN = tN.isNotEmpty() && GdouSyncHtmlParser.isEvalInterceptHtml(respN.body)
-                    val expN = !evalN && tN.isNotEmpty() && GdouSyncHtmlParser.isAuthExpiredHtml(respN.body)
+                    val page = if (tN.isNotEmpty()) pageAnalysisN() else null
+                    val evalN = page?.evalIntercept == true
+                    val expN = !evalN && page?.authExpired == true
                     return PaginatedOutcome(
                         ok = false,
                         status = respN.statusCode,
@@ -726,11 +741,11 @@ internal class SyncHttpTransport(
                         resumeUrl = respN.finalUrl,
                         isEvalIntercept = evalN,
                         htmlHint = when {
-                            evalN -> GdouSyncHtmlParser.classifyNonJsonHtml(respN.body, fallbackHint)
+                            evalN -> page?.hint.orEmpty()
                             expN -> "登录状态已过期，请重新登录"
                             respN.statusCode !in 200..299 ->
                                 "分页数据获取失败（HTTP ${respN.statusCode}），本次未覆盖本地数据，请稍后重试"
-                            tN.isNotEmpty() -> GdouSyncHtmlParser.classifyNonJsonHtml(respN.body, fallbackHint)
+                            tN.isNotEmpty() -> page?.hint.orEmpty()
                             else -> "分页数据为空"
                         }
                     )
@@ -742,7 +757,7 @@ internal class SyncHttpTransport(
                         items = emptyList(),
                         totalResult = totalResult,
                         hasTotalResult = hasTotalResult,
-                        htmlHint = GdouSyncHtmlParser.classifyNonJsonHtml(respN.body, fallbackHint)
+                        htmlHint = pageAnalysisN().hint
                     )
                 val pageItems = extractJsonPageMeta(parsedN).first
                 if (pageItems.isEmpty()) {

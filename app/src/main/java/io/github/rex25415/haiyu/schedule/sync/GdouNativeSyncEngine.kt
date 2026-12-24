@@ -1622,7 +1622,15 @@ class GdouNativeSyncEngine(
             }
         }
 
-        if (isAuthExpiredHttpOutcome(kbResp)) {
+        val raw = kbResp.body
+        val trimmed = raw.trim()
+        var kbAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+        fun kbPageAnalysis(): GdouSyncHtmlParser.HtmlPageAnalysis =
+            kbAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(
+                raw,
+                "教务当前未返回课表数据，请确认已完成登录或评教后重试"
+            ).also { kbAnalysis = it }
+        if (isAuthExpiredHttpOutcome(kbResp) { kbPageAnalysis() }) {
             invalidateSessionCache(channel)
             return@withContext NativeCallResult.AuthExpired(
                 resumeUrl = resolveInteractiveResumeUrl(channel, kbResp.finalUrl),
@@ -1634,22 +1642,19 @@ class GdouNativeSyncEngine(
         if (kbResp.networkError) {
             return@withContext NativeCallResult.Failure("网络波动或暂未连通教务，请检查网络后重试", isNetworkError = true)
         }
-        val raw = kbResp.body
-        val trimmed = raw.trim()
         if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) {
-            if (isEvalInterceptHtml(raw)) {
-                return@withContext NativeCallResult.EvalIntercept(classifyNonJsonHtml(raw, ""))
+            val page = kbPageAnalysis()
+            if (page.evalIntercept) {
+                return@withContext NativeCallResult.EvalIntercept(page.hint)
             }
-            if (isAuthExpiredHtml(raw)) {
+            if (page.authExpired) {
                 invalidateSessionCache(channel)
                 return@withContext NativeCallResult.AuthExpired(
                     resumeUrl = resolveInteractiveResumeUrl(channel, kbResp.finalUrl),
                     message = "登录状态已过期，请重新登录"
                 )
             }
-            return@withContext NativeCallResult.Failure(
-                classifyNonJsonHtml(raw, "教务当前未返回课表数据，请确认已完成登录或评教后重试")
-            )
+            return@withContext NativeCallResult.Failure(page.hint)
         }
 
         val root = try {
