@@ -54,7 +54,8 @@ class Round12ShareCodePreviewTest {
             ),
             currentCourseCount = 7,
             currentTermLabel = "2026-2027 第二学期",
-            currentCampus = GdouCampus.YANGJIANG
+            currentCampus = GdouCampus.YANGJIANG,
+            currentStartDate = "2026-08-31"
         )
         assertEquals(GdouCampus.YANGJIANG, preview.targetCampus)
         assertEquals("阳江校区", preview.targetCampusLabel)
@@ -69,6 +70,10 @@ class Round12ShareCodePreviewTest {
         assertFalse(preview.switchesTerm)
         assertNull(preview.switchReminder)
         assertNull(preview.termFallbackNote)
+        assertFalse(preview.startDateChanged)
+        assertNull(preview.startDateReminder)
+        assertEquals("2026-08-31", preview.currentStartDate)
+        assertEquals("2026-08-31", preview.targetStartDate)
         assertEquals(
             listOf(
                 "将导入：阳江校区 · 2026-2027 第二学期 · 18 周 · 3 条课程 · 2 条调课记录",
@@ -87,7 +92,13 @@ class Round12ShareCodePreviewTest {
         )
         assertEquals(expected.keys, GdouCampus.entries.toSet())
         expected.forEach { (campus, label) ->
-            val preview = buildShareCodePreview(bundle(campus = campus), 0, "2026-2027 第一学期", GdouCampus.HUGUANG)
+            val preview = buildShareCodePreview(
+                bundle(campus = campus),
+                0,
+                "2026-2027 第一学期",
+                GdouCampus.HUGUANG,
+                currentStartDate = "2026-08-31"
+            )
             assertEquals(label, preview.targetCampusLabel)
             assertTrue(preview.summaryLine.startsWith("将导入：$label · "))
         }
@@ -99,7 +110,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(courses = List(4) { index -> course("c$index") }),
             currentCourseCount = 0,
             currentTermLabel = "2026-2027 第一学期",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertEquals(0, preview.currentCourseCount)
         assertEquals(4, preview.afterImportCourseCount)
@@ -115,7 +127,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(courses = listOf(course("c1"), course("c2"))),
             currentCourseCount = -3,
             currentTermLabel = "2026-2027 第一学期",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertEquals(0, preview.currentCourseCount)
         assertEquals(2, preview.afterImportCourseCount)
@@ -128,7 +141,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(moves = emptyList()),
             currentCourseCount = 2,
             currentTermLabel = "2026-2027 第一学期",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertEquals(0, noMoves.moveCount)
         assertTrue(noMoves.summaryLine.endsWith("1 条课程 · 0 条调课记录"))
@@ -137,7 +151,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(moves = listOf(move("m1"), move("m2"), move("m3"))),
             currentCourseCount = 2,
             currentTermLabel = "2026-2027 第一学期",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertEquals(3, withMoves.moveCount)
         assertTrue(withMoves.summaryLine.endsWith("1 条课程 · 3 条调课记录"))
@@ -152,7 +167,8 @@ class Round12ShareCodePreviewTest {
                 bundle = bundle(label = blankLabel, courses = listOf(course("c1"), course("c2"))),
                 currentCourseCount = 0,
                 currentTermLabel = " 2025-2026 第二学期 ",
-                currentCampus = GdouCampus.HUGUANG
+                currentCampus = GdouCampus.HUGUANG,
+                currentStartDate = "2026-08-31"
             )
             assertEquals("学期名未填写", preview.targetTermLabel)
             assertTrue(preview.targetTermMissing)
@@ -173,7 +189,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(label = "  "),
             currentCourseCount = 1,
             currentTermLabel = "",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertEquals("学期名未填写", preview.targetTermLabel)
         assertTrue(preview.targetTermMissing)
@@ -189,7 +206,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(campus = GdouCampus.HAIBIN, label = "2026-2027 第一学期"),
             currentCourseCount = 5,
             currentTermLabel = " 2026-2027 第一学期 ",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertTrue(preview.switchesCampus)
         assertFalse(preview.switchesTerm)
@@ -208,7 +226,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(campus = GdouCampus.HAIBIN, label = " 2026-2027 第二学期 "),
             currentCourseCount = 5,
             currentTermLabel = "2026-2027 第一学期",
-            currentCampus = GdouCampus.HAIBIN
+            currentCampus = GdouCampus.HAIBIN,
+            currentStartDate = "2026-08-31"
         )
         assertFalse(preview.switchesCampus)
         assertTrue(preview.switchesTerm)
@@ -227,7 +246,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(campus = GdouCampus.YANGJIANG, label = "2026-2027 第二学期"),
             currentCourseCount = 5,
             currentTermLabel = "2026-2027 第一学期",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertTrue(preview.switchesCampus)
         assertTrue(preview.switchesTerm)
@@ -246,7 +266,8 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(campus = GdouCampus.HUGUANG, label = "  2026-2027 第一学期  "),
             currentCourseCount = 0,
             currentTermLabel = "\t2026-2027 第一学期\n",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertFalse(preview.switchesCampus)
         assertFalse(preview.switchesTerm)
@@ -262,11 +283,155 @@ class Round12ShareCodePreviewTest {
             bundle = bundle(label = "2026-2027 第一学期"),
             currentCourseCount = 0,
             currentTermLabel = "   ",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertTrue(preview.switchesTerm)
         assertFalse(preview.targetTermMissing)
         assertTrue(preview.switchReminder!!.contains("切换学期"))
+    }
+
+    // ---------- 开学日变化提醒（UI-B1：只比学期名会漏报被覆盖的开学日） ----------
+
+    @Test
+    fun sameTermLabelWithDifferentStartDateShowsExplicitOldAndNewDateReminder() {
+        val preview = buildShareCodePreview(
+            bundle = bundle(label = "2026-2027 第一学期", semesterStartDate = "2026-09-07"),
+            currentCourseCount = 3,
+            currentTermLabel = "2026-2027 第一学期",
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
+        )
+        assertFalse(preview.switchesCampus)
+        assertFalse(preview.switchesTerm)
+        assertNull(preview.switchReminder)
+        assertTrue(preview.startDateChanged)
+        assertEquals("2026-08-31", preview.currentStartDate)
+        assertEquals("2026-09-07", preview.targetStartDate)
+        val reminder = preview.startDateReminder!!
+        assertEquals("开学日将由 2026-08-31 改为 2026-09-07，周次日期会随之调整。", reminder)
+        assertTrue(reminder.contains("2026-08-31"))
+        assertTrue(reminder.contains("2026-09-07"))
+        assertTrue(reminder.contains("周次日期"))
+        assertEquals(
+            listOf(
+                "将导入：湖光校区 · 2026-2027 第一学期 · 20 周 · 1 条课程 · 0 条调课记录",
+                "本机课程 3 → 1 条",
+                reminder
+            ),
+            preview.previewLines
+        )
+    }
+
+    @Test
+    fun sameStartDateDoesNotRemindEvenWhenWhitespaceDiffers() {
+        val preview = buildShareCodePreview(
+            bundle = bundle(semesterStartDate = " 2026-08-31 "),
+            currentCourseCount = 0,
+            currentTermLabel = "2026-2027 第一学期",
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "\t2026-08-31\n"
+        )
+        assertFalse(preview.startDateChanged)
+        assertNull(preview.startDateReminder)
+        assertEquals("2026-08-31", preview.targetStartDate)
+        assertEquals("2026-08-31", preview.currentStartDate)
+        assertFalse(preview.previewLines.any { it.contains("开学日") })
+        assertEquals(2, preview.previewLines.size)
+    }
+
+    @Test
+    fun blankTargetStartDateKeepsLocalDateAndNeverReminds() {
+        listOf("", "   ", "\t\n").forEach { blankStartDate ->
+            val preview = buildShareCodePreview(
+                bundle = bundle(semesterStartDate = blankStartDate),
+                currentCourseCount = 2,
+                currentTermLabel = "2026-2027 第一学期",
+                currentCampus = GdouCampus.HUGUANG,
+                currentStartDate = "2026-08-31"
+            )
+            assertFalse(preview.startDateChanged)
+            assertNull(preview.startDateReminder)
+            assertNull(preview.targetStartDate)
+            assertEquals("2026-08-31", preview.currentStartDate)
+            assertFalse(preview.previewLines.any { it.contains("开学日") })
+            assertEquals(2, preview.previewLines.size)
+        }
+    }
+
+    @Test
+    fun differentTermLabelStillRemindsAndCombinesWithStartDateReminder() {
+        val labelOnly = buildShareCodePreview(
+            bundle = bundle(label = "2026-2027 第二学期", semesterStartDate = "2026-08-31"),
+            currentCourseCount = 2,
+            currentTermLabel = "2026-2027 第一学期",
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
+        )
+        assertTrue(labelOnly.switchesTerm)
+        assertFalse(labelOnly.startDateChanged)
+        assertNull(labelOnly.startDateReminder)
+        assertTrue(labelOnly.switchReminder!!.contains("切换学期"))
+        assertEquals(3, labelOnly.previewLines.size)
+
+        val allChanged = buildShareCodePreview(
+            bundle = bundle(
+                campus = GdouCampus.HAIBIN,
+                label = "2026-2027 第二学期",
+                semesterStartDate = "2026-09-07"
+            ),
+            currentCourseCount = 2,
+            currentTermLabel = "2026-2027 第一学期",
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
+        )
+        assertTrue(allChanged.switchesCampus)
+        assertTrue(allChanged.switchesTerm)
+        assertTrue(allChanged.startDateChanged)
+        assertTrue(allChanged.switchReminder!!.contains("校区和学期"))
+        assertEquals("开学日将由 2026-08-31 改为 2026-09-07，周次日期会随之调整。", allChanged.startDateReminder)
+        assertEquals(4, allChanged.previewLines.size)
+        assertTrue(
+            allChanged.previewLines.indexOf(allChanged.switchReminder!!) <
+                allChanged.previewLines.indexOf(allChanged.startDateReminder!!)
+        )
+    }
+
+    @Test
+    fun invalidStartDatesAreHandledSafelyWithoutCrash() {
+        // 非法目标日期：生产解析器会直接拒绝，纯函数保守忽略（不当作变化、不崩溃、无提醒）。
+        listOf("not-a-date", "2026-02-30", "2026-8-31", "20260831", "2026/09/07").forEach { invalid ->
+            val preview = buildShareCodePreview(
+                bundle = bundle(semesterStartDate = invalid),
+                currentCourseCount = 1,
+                currentTermLabel = "2026-2027 第一学期",
+                currentCampus = GdouCampus.HUGUANG,
+                currentStartDate = "2026-08-31"
+            )
+            assertFalse("非法目标开学日不应报变化：$invalid", preview.startDateChanged)
+            assertNull(preview.startDateReminder)
+            assertNull(preview.targetStartDate)
+            assertEquals(2, preview.previewLines.size)
+        }
+
+        // 本机值缺失或非法：有效目标日期导入后会写入，按“变化”提醒且不回显本机脏值。
+        listOf("", "   ", "坏日期").forEach { badLocal ->
+            val preview = buildShareCodePreview(
+                bundle = bundle(semesterStartDate = "2026-09-07"),
+                currentCourseCount = 1,
+                currentTermLabel = "2026-2027 第一学期",
+                currentCampus = GdouCampus.HUGUANG,
+                currentStartDate = badLocal
+            )
+            assertTrue(preview.startDateChanged)
+            assertEquals("2026-09-07", preview.targetStartDate)
+            val reminder = preview.startDateReminder!!
+            assertTrue(reminder.contains("2026-09-07"))
+            assertTrue(reminder.contains("本机未填写或无效"))
+            assertFalse(reminder.contains("坏日期"))
+            assertNull(preview.switchReminder)
+            assertEquals(3, preview.previewLines.size)
+        }
     }
 
     // ---------- 隐私：只聚合，不泄漏明细 ----------
@@ -302,7 +467,8 @@ class Round12ShareCodePreviewTest {
             syntheticBundle,
             currentCourseCount = 1,
             currentTermLabel = "2026-2027 第一学期",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         val displayText = buildString {
             appendLine(preview.summaryLine)
@@ -354,7 +520,8 @@ class Round12ShareCodePreviewTest {
             bundle = parsed,
             currentCourseCount = 3,
             currentTermLabel = "2025-2026 第二学期",
-            currentCampus = GdouCampus.HUGUANG
+            currentCampus = GdouCampus.HUGUANG,
+            currentStartDate = "2026-08-31"
         )
         assertEquals("海滨校区", preview.targetCampusLabel)
         assertEquals("2026-2027 第一学期", preview.targetTermLabel)
@@ -364,6 +531,8 @@ class Round12ShareCodePreviewTest {
         assertEquals(2, preview.moveCount)
         assertTrue(preview.switchesCampus)
         assertTrue(preview.switchesTerm)
+        assertFalse(preview.startDateChanged)
+        assertNull(preview.startDateReminder)
         assertEquals("本机课程 3 → 4 条", preview.countLine)
         // 预检（解析 + 构建预览）是只读的：不落盘、不写安全快照、不改状态。
         assertEquals(0, harness.persistCount)
@@ -561,11 +730,12 @@ class Round12ShareCodePreviewTest {
         label: String = "2026-2027 第一学期",
         totalWeeks: Int = 20,
         courses: List<CourseItem> = listOf(course("c1")),
-        moves: List<CourseWeekMove> = emptyList()
+        moves: List<CourseWeekMove> = emptyList(),
+        semesterStartDate: String = "2026-08-31"
     ): ScheduleShareBundle = ScheduleShareBundle(
         format = SHARE_BUNDLE_FORMAT_V1,
         campus = campus,
-        semesterStartDate = "2026-08-31",
+        semesterStartDate = semesterStartDate,
         totalWeeks = totalWeeks,
         academicYearLabel = label,
         courses = courses,
