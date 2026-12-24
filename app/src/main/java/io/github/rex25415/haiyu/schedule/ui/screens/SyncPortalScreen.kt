@@ -636,7 +636,11 @@ fun SyncPortalScreen(
                     }
                     return@syncBlock
                 }
-                if (res.evalInterceptMessage != null) evalInterceptBanner = res.evalInterceptMessage
+                // P3（Critic A #2）：旧通道意图的成绩同步不得把评教拦截横幅写进新意图的页面 UI；
+                // 数据落库、结果弹窗与提示不受此门控（与学期确认/首页快刷同构）。
+                if (writeBack.applyChannelState && res.evalInterceptMessage != null) {
+                    evalInterceptBanner = res.evalInterceptMessage
+                }
                 val gOk = res.gradesResult as? NativeCallResult.Success
                 if (gOk != null) {
                     val gradeDigest = onGradesSynced(
@@ -694,12 +698,18 @@ fun SyncPortalScreen(
                 }
                 is NativeCallResult.EvalIntercept -> {
                     syncStatusText = null
-                    evalInterceptBanner = opts.message
+                    // 同一原则：仅仍持有当前通道意图的任务可写页面横幅；提示照常给出。
+                    if (channelWriteBackPolicy(intentToken).applyChannelState) {
+                        evalInterceptBanner = opts.message
+                    }
                     onShowMessage(opts.message)
                 }
                 is NativeCallResult.Failure -> {
                     syncStatusText = null
-                    if (opts.isNetworkError && flowChannel == SyncChannel.ON_CAMPUS) {
+                    // 旧意图的失败不得再触发探测/自动改道（探测 effect 的 transition 会改通道）；仅当前意图才触发。
+                    if (opts.isNetworkError && flowChannel == SyncChannel.ON_CAMPUS &&
+                        channelWriteBackPolicy(intentToken).applyChannelState
+                    ) {
                         probeTrigger++
                     }
                     onShowMessage(opts.message)

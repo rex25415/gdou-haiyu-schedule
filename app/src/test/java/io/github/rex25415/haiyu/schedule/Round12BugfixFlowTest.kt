@@ -472,6 +472,46 @@ class Round12BugfixFlowTest {
         assertTrue("拒绝提示文案/状态写入仍保留在取消回调", block.contains("sessionStatusHint = OffCampusAccessGuide.DENIED_SHORT_REASON"))
     }
 
+    // ---------- Critic A #2（P3）：startSyncFlow 旧意图的页面 UI/副作用门控 ----------
+
+    @Test
+    fun startSyncFlowGatesEvalBannerAndProbeTriggerByChannelIntent() {
+        val src = readMain(portalPath)
+        val start = src.indexOf("fun startSyncFlow(mode: String) {")
+        val end = src.indexOf("verifySessionNow = { channel, forceReverify", start)
+        assertTrue("找不到 startSyncFlow 区块", start >= 0 && end > start)
+        val block = src.substring(start, end)
+        assertTrue(
+            "成绩同步的评教拦截横幅必须按 writeBack.applyChannelState 门控",
+            block.contains("if (writeBack.applyChannelState && res.evalInterceptMessage != null) {\n                    evalInterceptBanner = res.evalInterceptMessage\n                }")
+        )
+        assertFalse(
+            "不得保留未门控的 evalInterceptMessage 横幅写入",
+            block.contains("if (res.evalInterceptMessage != null) evalInterceptBanner = res.evalInterceptMessage")
+        )
+        assertTrue(
+            "读取学年学期的 EvalIntercept 横幅同样必须门控",
+            block.contains("if (channelWriteBackPolicy(intentToken).applyChannelState) {\n                        evalInterceptBanner = opts.message\n                    }")
+        )
+        assertTrue(
+            "旧意图的网络失败不得再触发探测/自动改道",
+            block.contains("if (opts.isNetworkError && flowChannel == SyncChannel.ON_CAMPUS &&\n                        channelWriteBackPolicy(intentToken).applyChannelState\n                    ) {\n                        probeTrigger++\n                    }")
+        )
+        assertTrue(
+            "数据落库/结果提示不受门控（成绩仍落库）",
+            block.contains("onGradesSynced(") && block.contains("onPendingSyncCompletionChanged(")
+        )
+        assertTrue("失败/拦截提示仍照常给出", block.contains("onShowMessage("))
+
+        // 行为侧：旧代次策略确实禁用页面 UI 写回（复用生产纯函数验证）。
+        val taskToken = ChannelIntent.current()
+        assertTrue("切通道前任务可写页面 UI", channelWriteBackPolicy(taskToken).applyChannelState)
+        ChannelIntent.next()
+        val afterSwitch = channelWriteBackPolicy(taskToken)
+        assertFalse("切通道后旧成绩同步不得再写页面横幅/触发副作用", afterSwitch.applyChannelState)
+        assertTrue("但数据落库仍允许", afterSwitch.applyData)
+    }
+
     private fun assertEquals2(message: String, expected: Int, actual: Int) {
         org.junit.Assert.assertEquals(message, expected, actual)
     }
