@@ -431,15 +431,14 @@ internal fun didTermSwitch(previous: AppSettings, next: AppSettings): Boolean {
     return prevAnchor.isNotEmpty() && nextAnchor.isNotEmpty() && prevAnchor != nextAnchor
 }
 
-/** 旧版示例课表的学年标签由 AppRepository.loadDemoData 固定写成 `…示例课表`（无 demoDataActive 字段的旧快照兜底）。 */
-private fun isDemoScheduleLabel(label: String): Boolean = label.contains("示例课表")
-
 /**
- * 示例课表判定（S1）：以持久化标记 `demoDataActive` 为准（用户可在示例中把学期名改成任意文本）；
- * 保留旧 label 兜底，兼容 v3.10 之前没有 flag 的示例快照。
+ * 示例课表判定：只以持久化标记 `demoDataActive` 为准（与 r11 C1/C2 的 `HaiyuAppSupport.isDemoSchedule` 一致）。
+ * `academicYearLabel` 是用户可编辑字段（用户可在设置里或示例中把它改成任意文本），不能用来推断示例态：
+ * 真实用户把学期名改成含「示例课表」时仍应照常记录调课动态。权衡：旧版没有 `demoDataActive` 字段的示例
+ * 快照升级后不再被「…示例课表」标签抑制（只影响调课动态/历史归档这类非破坏性记录，不删除任何数据；
+ * 与 C5/r11 政策一致，属有意取舍）。
  */
-private fun isDemoSchedule(settings: AppSettings): Boolean =
-    settings.demoDataActive || isDemoScheduleLabel(settings.academicYearLabel)
+private fun isDemoSchedule(settings: AppSettings): Boolean = settings.demoDataActive
 
 /**
  * 是否属于“首次同步 / 从示例课表切到真实课表 / 从分享码导入的同班课表基线切到自己的教务课表”：
