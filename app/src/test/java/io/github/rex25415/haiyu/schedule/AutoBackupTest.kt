@@ -10,6 +10,7 @@ import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
 import io.github.rex25415.haiyu.schedule.data.SafetySnapshotEnvelope
 import io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
 import io.github.rex25415.haiyu.schedule.data.autoBackupLocalDayKey
+import io.github.rex25415.haiyu.schedule.data.autoBackupContentHash
 import io.github.rex25415.haiyu.schedule.data.buildAutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.createFreshSnapshot
 import io.github.rex25415.haiyu.schedule.data.sameAutoBackupLocalDay
@@ -75,6 +76,26 @@ class AutoBackupTest {
 
     private fun snapshotWithCourse(name: String): AppDataSnapshot =
         AppDataSnapshot(courses = listOf(course(id = "c-$name", name = name)))
+
+    private fun writeLegacyEnvelope(
+        backupDir: File,
+        fileName: String,
+        id: String,
+        savedAtMs: Long,
+        snapshot: AppDataSnapshot
+    ) {
+        backupDir.mkdirs()
+        val envelope = AutoBackupEnvelope(
+            id = id,
+            savedAtMs = savedAtMs,
+            reason = "旧版自动快照",
+            snapshot = snapshot
+        )
+        File(backupDir, fileName).writeText(
+            json.encodeToString(AutoBackupEnvelope.serializer(), envelope),
+            Charsets.UTF_8
+        )
+    }
 
     private fun epochAt(date: LocalDate, hour: Int): Long =
         date.atTime(hour, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -699,6 +720,149 @@ class AutoBackupTest {
             assertTrue(viaScan.all.map { it.id }.containsAll(protectedIds))
             assertTrue(viaScan.all.any { it.savedAtMs == 15_000L })
             assertEquals("saveOnScan 不得再扫描目录", scansBefore + 1, store.directoryScanCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyScanHashesOnlyNewestAndLoadTargetStillGetsHash() {
+        val dir = tempDir()
+        try {
+            val backupDir = File(dir, "auto_backups")
+            val store = AutoBackupStore(backupDir, json)
+            val snapshots = (1..12).associateWith { i -> snapshotWithCourse("旧版合成课$i") }
+            for (i in 1..12) {
+                writeLegacyEnvelope(
+                    backupDir = backupDir,
+                    fileName = "legacy-$i.json",
+                    id = "legacy-$i",
+                    savedAtMs = i * 1000L,
+                    snapshot = snapshots.getValue(i)
+                )
+            }
+
+            val scan = store.scan()
+            assertEquals(12, store.envelopeReadCount)
+            assertEquals("12 份旧信封只应给最新一份补哈希", 1, store.contentHashComputeCount)
+            assertEquals(12, scan.entries.size)
+            assertEquals("legacy-12", scan.entries.first().second.id)
+            assertEquals("legacy-12", scan.infos.first().id)
+            val expectedNewestHash = autoBackupContentHash(snapshots.getValue(12), json)
+            assertEquals(expectedNewestHash, scan.entries.first().second.contentHash)
+            assertEquals(expectedNewestHash, scan.infos.first().contentHash)
+            assertTrue("非最新旧信封不应补哈希", scan.entries.drop(1).all { it.second.contentHash.isEmpty() })
+            assertTrue("非最新旧信封摘要不应带哈希", scan.infos.drop(1).all { it.contentHash.isEmpty() })
+
+            val loaded = store.loadEnvelope("legacy-3")
+            assertNotNull(loaded)
+            assertEquals("旧版合成课3", loaded!!.snapshot.courses.single().name)
+            assertEquals(autoBackupContentHash(snapshots.getValue(3), json), loaded.contentHash)
+            assertEquals("按 ID 命中的目标也必须得到哈希", 2, store.contentHashComputeCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyNewestStillDedupesSameContentAndCreatesForDifferentContent() {
+        val dir = tempDir()
+        try {
+            val backupDir = File(dir, "auto_backups")
+            val store = AutoBackupStore(backupDir, json)
+            val newestSnapshot = snapshotWithCourse("旧版最新合成课")
+            writeLegacyEnvelope(
+                backupDir = backupDir,
+                fileName = "legacy-newest.json",
+                id = "legacy-newest",
+                savedAtMs = 12_000L,
+                snapshot = newestSnapshot
+            )
+            writeLegacyEnvelope(
+                backupDir = backupDir,
+                fileName = "legacy-older.json",
+                id = "legacy-older",
+                savedAtMs = 9_000L,
+                snapshot = snapshotWithCourse("旧版更早合成课")
+            )
+
+            val deduped = store.saveWithList(
+                snapshot = newestSnapshot,
+                reason = "同内容保存",
+                nowMs = 13_000L
+            )
+            assertNotNull(deduped)
+            assertEquals("legacy-newest", deduped!!.saved.id)
+            assertEquals(12_000L, deduped.saved.savedAtMs)
+            assertEquals(autoBackupContentHash(newestSnapshot, json), deduped.saved.contentHash)
+            assertEquals(2, deduped.all.size)
+            assertEquals("同内容去重不应新建文件", 2, backupDir.listFiles()!!.count { it.name.endsWith(".json") })
+            assertEquals("旧信封去重扫描只补最新哈希 + 本次快照哈希", 2, store.contentHashComputeCount)
+
+            val otherSnapshot = snapshotWithCourse("旧版后的新合成课")
+            val created = store.saveWithList(
+                snapshot = otherSnapshot,
+                reason = "不同内容保存",
+                nowMs = 13_000L
+            )
+            assertNotNull(created)
+            assertNotEquals("legacy-newest", created!!.saved.id)
+            assertEquals(13_000L, created.saved.savedAtMs)
+            assertEquals(autoBackupContentHash(otherSnapshot, json), created.saved.contentHash)
+            assertEquals(3, created.all.size)
+            assertEquals(3, backupDir.listFiles()!!.count { it.name.endsWith(".json") })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyTimestampTieKeepsSortedFirstAndMaxBySelection() {
+        val dir = tempDir()
+        try {
+            val backupDir = File(dir, "auto_backups")
+            val store = AutoBackupStore(backupDir, json)
+            val snapshotA = snapshotWithCourse("并列旧快照甲")
+            val snapshotB = snapshotWithCourse("并列旧快照乙")
+            writeLegacyEnvelope(
+                backupDir = backupDir,
+                fileName = "legacy-a.json",
+                id = "legacy-a",
+                savedAtMs = 5_000L,
+                snapshot = snapshotA
+            )
+            writeLegacyEnvelope(
+                backupDir = backupDir,
+                fileName = "legacy-b.json",
+                id = "legacy-b",
+                savedAtMs = 5_000L,
+                snapshot = snapshotB
+            )
+
+            val scan = store.scan()
+            assertEquals(listOf("legacy-b", "legacy-a"), scan.entries.map { it.second.id })
+            assertEquals(1, store.contentHashComputeCount)
+            val hashB = autoBackupContentHash(snapshotB, json)
+            val hashA = autoBackupContentHash(snapshotA, json)
+            assertEquals("并列时应选中 id 较大的首项", hashB, scan.entries.first().second.contentHash)
+            assertEquals(hashB, scan.infos.first().contentHash)
+            assertTrue("并列时非首项保持空哈希", scan.infos.last().contentHash.isEmpty())
+
+            // shouldCreateDailyAutoBackup 对并列项用 maxByOrNull：有序输入下必须与首项一致。
+            assertFalse(
+                "最新项哈希一致时不应再创建每日备份",
+                shouldCreateDailyAutoBackup(scan.infos, nowMs = 6_000L, currentContentHash = hashB)
+            )
+            assertTrue(
+                "仅非首项并列快照内容相同时仍算不同内容",
+                shouldCreateDailyAutoBackup(scan.infos, nowMs = 6_000L, currentContentHash = hashA)
+            )
+
+            val deduped = store.saveWithList(snapshotB, "并列最新同内容", nowMs = 6_000L)
+            assertNotNull(deduped)
+            assertEquals("legacy-b", deduped!!.saved.id)
+            assertEquals(5_000L, deduped.saved.savedAtMs)
+            assertEquals(2, deduped.all.size)
         } finally {
             dir.deleteRecursively()
         }

@@ -137,6 +137,21 @@ internal class AutoBackupStore(
     internal var envelopeReadCount: Int = 0
         private set
 
+    /** 仅供测试/诊断：真正执行整份快照编码 + SHA-256 的次数（含为旧信封补内容哈希）。 */
+    internal var contentHashComputeCount: Int = 0
+        private set
+
+    private fun computeContentHash(snapshot: AppDataSnapshot): String {
+        contentHashComputeCount += 1
+        return autoBackupContentHash(snapshot, json)
+    }
+
+    /** 旧版本信封没有 contentHash：只为真正被消费的条目（最新项/按 ID 目标）补算。 */
+    private fun withContentHashIfMissing(envelope: AutoBackupEnvelope): AutoBackupEnvelope {
+        if (envelope.contentHash.isNotBlank()) return envelope
+        return envelope.copy(contentHash = computeContentHash(envelope.snapshot))
+    }
+
     private fun backupFiles(): List<File> {
         directoryScanCount += 1
         return directory.listFiles()
@@ -156,9 +171,7 @@ internal class AutoBackupStore(
             if (envelope.savedAtMs <= 0L || envelope.id.isBlank() || !envelope.snapshot.hasRecoverableBackupContent()) {
                 return null
             }
-            if (envelope.contentHash.isBlank()) {
-                envelope.copy(contentHash = autoBackupContentHash(envelope.snapshot, json))
-            } else envelope
+            envelope
         } catch (_: Throwable) {
             null
         }
@@ -171,6 +184,18 @@ internal class AutoBackupStore(
         ENVELOPE_ORDER
     )
 
+    /**
+     * 排序后只有首项会被当作最新快照消费：`saveOnScan` 取 `firstOrNull()`，`shouldCreateDailyAutoBackup`
+     * 对同一有序列表取 `maxByOrNull { savedAtMs }`（并列保留首项）。只为它补哈希；其余旧条目保持空哈希。
+     */
+    private fun withLatestContentHash(
+        sorted: List<Pair<File, AutoBackupEnvelope>>
+    ): List<Pair<File, AutoBackupEnvelope>> {
+        if (sorted.isEmpty()) return sorted
+        val (file, latest) = sorted.first()
+        return listOf(file to withContentHashIfMissing(latest)) + sorted.drop(1)
+    }
+
     /** 按 savedAtMs 倒序列出所有可读快照；损坏/临时/空文件自动跳过。 */
     fun listInfo(): List<AutoBackupInfo> = scan().infos
 
@@ -179,7 +204,7 @@ internal class AutoBackupStore(
      * 调用方在同一把锁内可把该结果同时用于去重/裁剪（`saveOnScan`）与列表刷新，避免重复解码整份快照。
      */
     fun scan(): AutoBackupScan {
-        val sorted = sortedEnvelopes()
+        val sorted = withLatestContentHash(sortedEnvelopes())
         return AutoBackupScan(entries = sorted, infos = sorted.map { it.second.toInfo() })
     }
 
@@ -238,7 +263,7 @@ internal class AutoBackupStore(
         if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
         var tmp: File? = null
         return try {
-            val hash = contentHash ?: autoBackupContentHash(snapshot, json)
+            val hash = contentHash ?: computeContentHash(snapshot)
             if (dedupeSameContent) {
                 // scan.entries 已按 savedAtMs 倒序（同时间按 id 倒序），首项即最新一份。
                 val latest = scan.entries.firstOrNull()
@@ -306,22 +331,25 @@ internal class AutoBackupStore(
         dedupeSameContent = false
     )
 
-    fun loadEnvelope(id: String): AutoBackupEnvelope? =
-        envelopes().firstOrNull { it.second.id == id }?.second
+    fun loadEnvelope(id: String): AutoBackupEnvelope? {
+        val hit = envelopes().firstOrNull { it.second.id == id }?.second ?: return null
+        return withContentHashIfMissing(hit)
+    }
 
     fun delete(id: String): Boolean = deleteWithList(id).deleted
 
     /** 一次扫描完成删除并返回剩余列表，避免 delete + listInfo 两遍全量解码。 */
     fun deleteWithList(id: String): AutoBackupDeleteResult {
-        val sorted = sortedEnvelopes()
+        val sorted = withLatestContentHash(sortedEnvelopes())
         val allInfos = sorted.map { it.second.toInfo() }
         val hit = sorted.firstOrNull { it.second.id == id }
             ?: return AutoBackupDeleteResult(deleted = false, all = allInfos)
         val deleted = hit.first.delete()
         if (!deleted) return AutoBackupDeleteResult(deleted = false, all = allInfos)
+        val remaining = withLatestContentHash(sorted.filterNot { it.first == hit.first })
         return AutoBackupDeleteResult(
             deleted = true,
-            all = sorted.filterNot { it.first == hit.first }.map { it.second.toInfo() }
+            all = remaining.map { it.second.toInfo() }
         )
     }
 
@@ -342,7 +370,7 @@ internal class AutoBackupStore(
         }
     }
 
-    fun contentHashOf(snapshot: AppDataSnapshot): String = autoBackupContentHash(snapshot, json)
+    fun contentHashOf(snapshot: AppDataSnapshot): String = computeContentHash(snapshot)
 
     /**
      * 旧版单槽 `haiyu_safety_snapshot.json` 迁移：
