@@ -11,6 +11,8 @@ import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_LIN
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_TIME_END_ALPHA
 import io.github.rex25415.haiyu.schedule.ui.components.shouldShowWeekGridEndTime
 import io.github.rex25415.haiyu.schedule.ui.components.weekGridTimeRailSpec
+import io.github.rex25415.haiyu.schedule.ui.screens.HERO_COLLAPSE_TOUCH_TARGET_DP
+import io.github.rex25415.haiyu.schedule.ui.screens.HERO_COLLAPSE_VISUAL_DIAMETER_DP
 import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -132,6 +134,26 @@ class Round12UiPolishTest {
         assertTrue("three KPI columns must be retained", hero.contains("StatSmallColumn(") && hero.contains("\"门数\""))
         // Tide mark stays available for non-data empty states elsewhere in the file.
         assertTrue("tide mark should remain on empty states", src.contains("HaiyuTideMark("))
+    }
+
+    // ---- #7 Hero 折叠键 48dp 命中（ScheduleHomeHero.kt；触控无可运行断言，用常量+源码 tripwire） ----
+
+    @Test
+    fun heroCollapseButton_outerHitBoxIs48dpAndVisualCircleStays24dp_tripwire() {
+        assertEquals(48, HERO_COLLAPSE_TOUCH_TARGET_DP)
+        assertEquals(24, HERO_COLLAPSE_VISUAL_DIAMETER_DP)
+        val src = sourceFile("screens/ScheduleHomeHero.kt")
+        val start = src.indexOf("private fun HeroCollapseButton(")
+        assertTrue("HeroCollapseButton not found", start >= 0)
+        val block = src.substring(start)
+        assertTrue(block.contains(".size(HERO_COLLAPSE_TOUCH_TARGET_DP.dp)"))
+        assertTrue(block.contains(".size(HERO_COLLAPSE_VISUAL_DIAMETER_DP.dp)"))
+        assertFalse("old 36/40dp outer box must be gone", block.contains("if (collapsed) 36.dp else 40.dp"))
+        // Semantics and callbacks stay intact for TalkBack and existing callers.
+        assertTrue(block.contains("role = Role.Button"))
+        assertTrue(block.contains("onClickLabel = label"))
+        assertTrue(block.contains("contentDescription = label"))
+        assertTrue(block.contains("Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess"))
     }
 
     // ---- #3 成绩性质筛选 chip 软选中 + 48dp 命中（AcademicGradesPane.kt） ----

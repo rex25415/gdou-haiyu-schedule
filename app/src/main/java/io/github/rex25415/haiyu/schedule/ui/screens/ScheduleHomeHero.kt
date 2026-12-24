@@ -427,7 +427,6 @@ private fun QuietTomorrowStrip(
             }
         }
         if (onToggleBannerCollapse != null) {
-            Spacer(modifier = Modifier.width(4.dp))
             HeroCollapseButton(
                 collapsed = collapsed,
                 fgColor = fgColor,
@@ -476,7 +475,6 @@ private fun QuietTomorrowCompactRow(
             overflow = TextOverflow.Ellipsis
         )
         if (onToggleBannerCollapse != null) {
-            Spacer(modifier = Modifier.width(2.dp))
             HeroCollapseButton(
                 collapsed = true,
                 fgColor = fgColor,
@@ -549,7 +547,6 @@ private fun HeroCompactRow(
             overflow = TextOverflow.Ellipsis
         )
         if (onToggleBannerCollapse != null) {
-            Spacer(modifier = Modifier.width(4.dp))
             HeroCollapseButton(
                 collapsed = true,
                 fgColor = fgColor,
@@ -603,7 +600,6 @@ private fun HeroAdaptiveColumn(
                 )
             }
             if (onToggleBannerCollapse != null) {
-                Spacer(modifier = Modifier.width(4.dp))
                 HeroCollapseButton(
                     collapsed = collapsed,
                     fgColor = fgColor,
@@ -703,7 +699,6 @@ private fun HeroExpandedRow(
             )
         }
         if (onToggleBannerCollapse != null) {
-            Spacer(modifier = Modifier.width(4.dp))
             HeroCollapseButton(
                 collapsed = false,
                 fgColor = fgColor,
@@ -787,8 +782,17 @@ private fun HeroStaggeredPill() {
 }
 
 /**
- * 预告卡收起/展开按钮：视觉圆 24dp，命中区域由 Compose 可点最小触控扩展到 48dp（短屏/手动收起 36dp 外盒）。
- * 保持独立语义节点（不并入整卡读屏名称），解决旧版 21dp 小圆点“想收起却点开课程详情”的误触问题。
+ * Round 12：命中盒 48dp 契约。基础 `Modifier.clickable` 不会自动扩展到 48dp，
+ * 旧版 36/40dp 外盒（短屏/手动收起 36dp）因此小于 Material 最小触控。外层点击盒统一 48dp，
+ * 内层视觉圆仍 24dp（图标 16dp）；调用处不再额外加前导 Spacer，外盒自带 12dp 视觉留白。
+ */
+internal const val HERO_COLLAPSE_TOUCH_TARGET_DP = 48
+internal const val HERO_COLLAPSE_VISUAL_DIAMETER_DP = 24
+
+/**
+ * 预告卡收起/展开按钮：视觉圆 24dp，外层 48×48dp 真正承担 clickable / 语义。
+ * 保持独立语义节点（不并入整卡读屏名称），解决旧版 21dp 小圆点“想收起却点开课程详情”的误触问题；
+ * 1.0× 展开态与 1.3× 自适应用同一外盒，折叠/展开不再改变点击区域。
  */
 @Composable
 private fun HeroCollapseButton(
@@ -800,7 +804,7 @@ private fun HeroCollapseButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(if (collapsed) 36.dp else 40.dp)
+            .size(HERO_COLLAPSE_TOUCH_TARGET_DP.dp)
             .clip(CircleShape)
             .clickable(
                 role = Role.Button,
@@ -812,7 +816,7 @@ private fun HeroCollapseButton(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(24.dp)
+                .size(HERO_COLLAPSE_VISUAL_DIAMETER_DP.dp)
                 .clip(CircleShape)
                 .background(fgColor.copy(alpha = 0.18f))
         ) {
