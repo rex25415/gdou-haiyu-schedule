@@ -69,14 +69,19 @@ class TodoTaskLogicTest {
     }
 
     @Test
-    fun dueTimeParserAcceptsOnlyStrict24HourHHmm() {
+    fun dueTimeParserAccepts24HourHHmmAndUnpaddedSingleDigitHour() {
         assertEquals("00:00", parseTaskDueTime("00:00")?.toString())
         assertEquals("23:59", parseTaskDueTime(" 23:59 ")?.toString())
         assertEquals("09:05", parseTaskDueTime("09:05")?.toString())
+        // 旧数据/导入备份里可能存在的 H:mm：合法时间按分钟精确解析，调用方统一用两位格式展示。
+        assertEquals("07:00", parseTaskDueTime("7:00")?.toString())
+        assertEquals("08:05", parseTaskDueTime("8:05")?.toString())
+        assertEquals("00:30", parseTaskDueTime("0:30")?.toString())
         assertNull(parseTaskDueTime(""))
-        assertNull(parseTaskDueTime("7:00"))
         assertNull(parseTaskDueTime("24:00"))
         assertNull(parseTaskDueTime("23:60"))
+        assertNull(parseTaskDueTime("9:60"))
+        assertNull(parseTaskDueTime("9:5"))
         assertNull(parseTaskDueTime("23:59:00"))
         assertNull(parseTaskDueTime("晚上八点"))
     }

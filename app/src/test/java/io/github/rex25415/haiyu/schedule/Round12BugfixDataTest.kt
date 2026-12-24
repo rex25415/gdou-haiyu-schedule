@@ -1,12 +1,32 @@
 package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.mergeSyncedCourseMetadata
+import io.github.rex25415.haiyu.schedule.data.AgendaBuilder
+import io.github.rex25415.haiyu.schedule.data.AgendaKind
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.TaskListFilter
+import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.model.filterAndSortTasks
+import io.github.rex25415.haiyu.schedule.model.formatTaskDueDateTime
+import io.github.rex25415.haiyu.schedule.model.isTaskOverdue
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
+import io.github.rex25415.haiyu.schedule.reminder.buildDailyBriefing
+import io.github.rex25415.haiyu.schedule.reminder.planNextDdlReminder
+import io.github.rex25415.haiyu.schedule.reminder.resolveDdlReminderTrigger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
 
 /**
- * 第 12 轮数据缺陷回归（D1）：同名多节课程重同步时，本地课堂笔记/考勤不得错配、覆盖或复制。
+ * 第 12 轮数据缺陷回归：
+ * - D1：同名多节课程重同步时，本地课堂笔记/考勤不得错配、覆盖或复制；
+ * - D2：待办 dueTime 的 `H:mm` 与 `HH:mm` 在议程/简报/任务列表/DDL 提醒中口径一致。
  */
 class Round12BugfixDataTest {
 
@@ -150,5 +170,98 @@ class Round12BugfixDataTest {
         assertEquals("", merged[1].note)
         assertEquals(0, merged[1].absenceCount)
         assertEquals(0, merged[1].bonusCount)
+    }
+
+    // ==================== D2：dueTime 单数字小时口径统一 ====================
+
+    private val dueDay = "2026-12-26"
+
+    private fun dueTask(
+        id: String,
+        title: String,
+        dueTime: String,
+        reminderMinutesBefore: Int = 30
+    ) = TodoTaskItem(
+        id = id,
+        title = title,
+        courseName = "软件工程",
+        dueDate = dueDay,
+        dueTime = dueTime,
+        reminderMinutesBefore = reminderMinutesBefore
+    )
+
+    private fun snapshotWith(tasks: List<TodoTaskItem>) = AppDataSnapshot(
+        tasks = tasks,
+        settings = AppSettings(
+            semesterStartDate = "2026-08-31",
+            academicYearLabel = "2026-2027 第一学期",
+            totalWeeks = 20,
+            settingsVersion = io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SETTINGS_VERSION
+        ),
+        schemaVersion = io.github.rex25415.haiyu.schedule.data.SNAPSHOT_SCHEMA_VERSION
+    )
+
+    @Test
+    fun unpaddedHourDueTime_sameEightOClockAcrossAgendaBriefingTaskListAndReminder() {
+        val task = dueTask("t-1", "实验报告", "8:00")
+        val snapshot = snapshotWith(listOf(task))
+        val targetDay = LocalDate.of(2026, 12, 26)
+
+        // 1) 7 天议程：08:00 定时项（不是全天项）。
+        val day = AgendaBuilder.buildAgenda(snapshot, targetDay, nowMinutes = 8 * 60 + 1)
+            .first { it.date == targetDay }
+        val agendaTask = day.items.single { it.kind == AgendaKind.TASK }
+        assertEquals("08:00", agendaTask.timeText)
+        assertEquals(8 * 60, agendaTask.startMinute)
+        assertFalse(agendaTask.isAllDay)
+
+        // 2) 每日简报：规范显示两位小时 08:00（旧实现会沿用单数字 "8:00"）。
+        val briefing = buildDailyBriefing(snapshot, LocalDateTime.of(2026, 12, 26, 7, 0))
+        assertTrue(briefing.body, briefing.body.contains("实验报告(08:00)"))
+        assertFalse(briefing.body, briefing.body.contains("(8:00)"))
+
+        // 3) 任务列表：显示两位时间；按精确时刻判定逾期（08:01 已逾期，07:59 未逾期）。
+        assertEquals("今天 08:00", formatTaskDueDateTime(task, LocalDateTime.of(2026, 12, 26, 7, 0)))
+        assertFalse(isTaskOverdue(task, LocalDateTime.of(2026, 12, 26, 7, 59)))
+        assertTrue(isTaskOverdue(task, LocalDateTime.of(2026, 12, 26, 8, 1)))
+
+        // 4) DDL 提醒：提前 30 分钟 → 07:30（旧实现未识别 dueTime，按 09:00 兜底算成 08:30）。
+        assertEquals(
+            LocalDateTime.of(2026, 12, 26, 7, 30),
+            resolveDdlReminderTrigger(task, LocalDateTime.of(2026, 12, 25, 23, 0))
+        )
+        val batch = planNextDdlReminder(listOf(task), LocalDateTime.of(2026, 12, 25, 23, 0))!!
+        assertEquals(LocalDateTime.of(2026, 12, 26, 7, 30), batch.triggerAt)
+        assertEquals(listOf("t-1"), batch.tasks.map { it.id })
+    }
+
+    @Test
+    fun unpaddedHourDueTime_sortsByParsedClockTimeAndFormatsPadded() {
+        val early = dueTask("t-early", "Z 任务", "8:00", reminderMinutesBefore = TodoTaskItem.REMINDER_NONE)
+        val late = dueTask("t-late", "A 任务", "10:00", reminderMinutesBefore = TodoTaskItem.REMINDER_NONE)
+        val now = LocalDateTime.of(2026, 12, 26, 7, 0)
+
+        // 旧实现把 "8:00" 当无时间（排序键 99:99），会按标题把 A 任务（10:00）排在前面。
+        val sorted = filterAndSortTasks(listOf(late, early), "", TaskListFilter.ALL, now)
+        assertEquals(listOf("t-early", "t-late"), sorted.map { it.id })
+        assertEquals("今天 08:00", formatTaskDueDateTime(sorted[0], now))
+        assertEquals("09:30", parseTaskDueTime("9:30")?.toString())
+    }
+
+    @Test
+    fun unpaddedHourDueTime_legacyReminderNeverFiresAfterDeadline() {
+        val task = dueTask(
+            "t-legacy",
+            "早八作业",
+            "8:00",
+            reminderMinutesBefore = TodoTaskItem.REMINDER_LEGACY_DEFAULT
+        )
+        // 前晚 20:00 仍早于 08:00 截止：保留旧默认前晚提醒。
+        assertEquals(
+            LocalDateTime.of(2026, 12, 25, 20, 0),
+            resolveDdlReminderTrigger(task, LocalDateTime.of(2026, 12, 25, 10, 0))
+        )
+        // 已过前晚 20:00：旧默认的当天 09:00 晚于 08:00 截止，不再补发（旧实现当无时间会在 09:00 误发）。
+        assertNull(resolveDdlReminderTrigger(task, LocalDateTime.of(2026, 12, 25, 21, 0)))
     }
 }

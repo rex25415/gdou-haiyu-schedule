@@ -6,7 +6,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val TASK_DUE_TIME_REGEX = Regex("^(?:[01]\\d|2[0-3]):[0-5]\\d$")
+private val TASK_DUE_TIME_REGEX = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$")
 private val TASK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val TASK_QUERY_SPLIT_REGEX = Regex("\\s+")
 
@@ -18,11 +18,15 @@ internal enum class TaskListFilter(val label: String) {
     OVERDUE("逾期")
 }
 
-/** 严格解析 24 小时制 HH:mm；空串、7:00、24:00、23:60 等都返回 null。 */
+/**
+ * 解析 24 小时制截止时间：接受 `HH:mm` 与旧数据/导入里可能出现的 `H:mm`（时 0..23、分 00..59 两位）。
+ * 全应用唯一口径：任务列表/逾期/排序/格式化、DDL 提醒、7 天议程与每日简报都复用本函数。
+ * 空串、24:00、23:60、9:60、9:5、7:0 等非法值返回 null。
+ */
 internal fun parseTaskDueTime(raw: String): LocalTime? {
     val text = raw.trim()
-    if (!TASK_DUE_TIME_REGEX.matches(text)) return null
-    return LocalTime.of(text.substring(0, 2).toInt(), text.substring(3, 5).toInt())
+    val match = TASK_DUE_TIME_REGEX.matchEntire(text) ?: return null
+    return LocalTime.of(match.groupValues[1].toInt(), match.groupValues[2].toInt())
 }
 
 internal fun parseTaskDueDate(raw: String): LocalDate? {
