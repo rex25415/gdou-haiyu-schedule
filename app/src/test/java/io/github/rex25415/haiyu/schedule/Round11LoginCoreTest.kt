@@ -324,6 +324,167 @@ class Round11LoginCoreTest {
         }
     }
 
+    // ---------------- N2 / N3 ----------------
+
+    @Test
+    fun webSheetDeniedStateOnlyTriggersForGatewayOwnDenialPages() {
+        val proxyPermission = "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/xtgl/index_initMenu.html"
+        assertFalse(
+            "proxied JW permission page must never show red card",
+            GdouSyncScript.isWebSheetWebVpnDenied(proxyPermission, "访问被拒绝", null, domWebVpnDenied = true)
+        )
+        assertFalse(
+            GdouSyncScript.isWebSheetWebVpnDenied(proxyPermission, "提示", null, domWebVpnDenied = false)
+        )
+        assertFalse(
+            "proxy path embedded with wengine-vpn/denied is still a proxied JW page",
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/wengine-vpn/denied",
+                "提示",
+                null,
+                domWebVpnDenied = false
+            )
+        )
+        assertTrue(
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://webvpn.gdou.edu.cn/wengine-vpn/denied",
+                "WebVPN",
+                null,
+                domWebVpnDenied = false
+            )
+        )
+        assertTrue(
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://webvpn.gdou.edu.cn/wengine-vpn/failed",
+                "WebVPN",
+                null,
+                domWebVpnDenied = false
+            )
+        )
+        assertTrue(
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://webvpn.gdou.edu.cn/",
+                "提示",
+                null,
+                domWebVpnDenied = true
+            )
+        )
+        assertTrue(
+            "only gateway own page title 访问被拒绝 counts (non-proxy)",
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://webvpn.gdou.edu.cn/portal/",
+                "访问被拒绝",
+                null,
+                domWebVpnDenied = false
+            )
+        )
+        assertFalse(
+            "gateway login page with normal title is not denied",
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://webvpn.gdou.edu.cn/login",
+                "统一身份认证",
+                null,
+                domWebVpnDenied = false
+            )
+        )
+        assertFalse(
+            "page load error suppresses red card",
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://webvpn.gdou.edu.cn/wengine-vpn/denied",
+                "访问被拒绝",
+                "页面加载失败",
+                domWebVpnDenied = true
+            )
+        )
+        assertFalse(
+            "substring host in path/query must not impersonate gateway",
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://evil.example/webvpn.gdou.edu.cn/wengine-vpn/denied",
+                "访问被拒绝",
+                null,
+                domWebVpnDenied = true
+            )
+        )
+        assertFalse(
+            "other gdou subdomain is not the gateway host",
+            GdouSyncScript.isWebSheetWebVpnDenied(
+                "https://jw.gdou.edu.cn/webvpn.gdou.edu.cn/wengine-vpn/denied",
+                "访问被拒绝",
+                null,
+                domWebVpnDenied = true
+            )
+        )
+    }
+
+    @Test
+    fun webSheetLoginStateRequiresPositiveTitleOrDomEvidenceAfterFinished() {
+        val home = "https://jw.gdou.edu.cn/xtgl/index_initMenu.html"
+        val webVpnHome = "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/xtgl/index_initMenu.html"
+        val wfwHome = "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/xtgl/index_initMenu.html"
+        // URL-only + innocuous title must NOT be treated as logged in anymore (old resolveJwLoginState returned true).
+        assertTrue(GdouSyncScript.resolveJwLoginState(home, "系统提示", null, domConfirmedLoggedIn = false))
+        assertFalse(
+            "unknown/non-login title without DOM evidence must not hand off",
+            GdouSyncScript.resolveWebSheetJwLoginState(home, "系统提示", null, domConfirmedLoggedIn = false)
+        )
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(webVpnHome, "提示", null, domConfirmedLoggedIn = false))
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(wfwHome, "微门户", null, domConfirmedLoggedIn = false))
+        // Positive evidence: known logged-in JW title or DOM confirmed.
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(home, "教学管理信息服务平台", null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(webVpnHome, "学生课表查询", null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(wfwHome, "教学管理信息服务平台", null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(home, "系统提示", null, domConfirmedLoggedIn = true))
+        // Error/permission/intercept titles never hand off, even on non-login URL or DOM claimed.
+        assertFalse(
+            GdouSyncScript.resolveWebSheetJwLoginState(
+                "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/xtgl/index_initMenu.html",
+                "访问被拒绝",
+                null,
+                domConfirmedLoggedIn = false
+            )
+        )
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(home, "访问出错", null, domConfirmedLoggedIn = true))
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(home, "502 Bad Gateway", null, domConfirmedLoggedIn = true))
+        // Login/ticket forwarding and bare entry paths still require real DOM confirmation.
+        val loginUrl = "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/xtgl/login_slogin.html"
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, "教学管理信息服务平台", null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, "教学管理信息服务平台", null, domConfirmedLoggedIn = true))
+        assertFalse(
+            GdouSyncScript.resolveWebSheetJwLoginState(GdouSyncScript.URL_WEBVPN_JW_ENTRY, "教学管理信息服务平台", null, domConfirmedLoggedIn = false)
+        )
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(home, "教学管理信息服务平台", "页面加载失败", domConfirmedLoggedIn = true))
+    }
+
+    @Test
+    fun webSheetSourceRemovesUrlOnlyEarlyHandoffAndGenericPermissionDom() {
+        val source = locateMainSource("ui/components/EphemeralGdouWebSheet.kt")
+        val startedStart = source.indexOf("override fun onPageStarted(")
+        val startedEnd = source.indexOf("override fun onPageCommitVisible(", startedStart)
+        assertTrue("onPageStarted block not found", startedStart >= 0 && startedEnd > startedStart)
+        fun codeOnly(block: String): String = block.lines().filterNot { it.trimStart().startsWith("//") }.joinToString("\n")
+        val started = codeOnly(source.substring(startedStart, startedEnd))
+        assertFalse("onPageStarted must not decide logged-in state", started.contains("resolveJwLoginState("))
+        assertFalse("onPageStarted must not use strict finished-state handoff", started.contains("resolveWebSheetJwLoginState"))
+        assertFalse(started.contains("triggerInstantAuthHandoff(view, SyncChannel.WEBVPN)"))
+        assertFalse(started.contains("triggerInstantAuthHandoff(view, SyncChannel.ON_CAMPUS)"))
+        assertTrue(started.contains("isWebVpnGatewayDeniedUrl"))
+
+        val finishedStart = source.indexOf("override fun onPageFinished(")
+        val finishedEnd = source.indexOf("override fun onReceivedError(", finishedStart)
+        assertTrue("onPageFinished block not found", finishedStart >= 0 && finishedEnd > finishedStart)
+        val finished = codeOnly(source.substring(finishedStart, finishedEnd))
+        assertTrue(finished.contains("resolveWebSheetJwLoginState("))
+        assertTrue(finished.contains("resolveJwLoginState(finishedUrl, titleNow, null, domConfirmedLoggedIn = true)"))
+        assertTrue(finished.contains("DOM_PORTAL_PROBE_SCRIPT"))
+        assertTrue(finished.contains("isWebVpnGatewayOwnPage(finishedUrl)"))
+        assertFalse("generic permission phrase must be removed from DOM red-card script", finished.contains("没有权限访问该资源"))
+        assertTrue(finished.contains("未在本地用户库注册"))
+        assertTrue(
+            "red card state must be derived through pure gateway-only function",
+            source.contains("GdouSyncScript.isWebSheetWebVpnDenied(currentUrl, pageTitle, pageErrorMsg, domWebVpnDenied)")
+        )
+    }
+
     // ---------------- L6 ----------------
 
     @Test
