@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.ui.ChannelIntent
 import io.github.rex25415.haiyu.schedule.ui.channelWriteBackPolicy
+import io.github.rex25415.haiyu.schedule.ui.screens.shouldAdoptPagerPageAsSelectedWeek
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -167,5 +168,70 @@ class Round12BugfixFlowTest {
         assertTrue("数据落库不因旧意图被丢弃", successBlock.contains("repo.replaceSyncedCourses("))
         val needsBlock = src.substring(needsIdx, (needsIdx + 900).coerceAtMost(src.length))
         assertTrue("NeedsLogin 的 externalAuthTrigger 写回前必须先校验意图", needsBlock.indexOf("if (!writeBack.allowExternalAuthTrigger) return@launch") < needsBlock.indexOf("onExternalAuthTriggerChange("))
+    }
+
+    // ---------- F2：周跳转动画中间页不得回写 selectedWeekState ----------
+
+    @Test
+    fun pagerPageIsAdoptedOnlyWhenAlignedInWeekGridWithoutPendingProgrammaticJump() {
+        assertTrue(
+            "普通手势翻周落定（已对齐、周网格、无程序化跳转）应回写 selectedWeekState",
+            shouldAdoptPagerPageAsSelectedWeek(
+                pagerRestoreAligned = true,
+                isDayViewMode = false,
+                hasPendingProgrammaticWeekJump = false
+            )
+        )
+        assertFalse(
+            "程序化跳周动画在途时不得把中间 currentPage 当成用户选择",
+            shouldAdoptPagerPageAsSelectedWeek(
+                pagerRestoreAligned = true,
+                isDayViewMode = false,
+                hasPendingProgrammaticWeekJump = true
+            )
+        )
+        assertFalse(
+            "日视图期间不回写",
+            shouldAdoptPagerPageAsSelectedWeek(
+                pagerRestoreAligned = true,
+                isDayViewMode = true,
+                hasPendingProgrammaticWeekJump = false
+            )
+        )
+        assertFalse(
+            "初始 pager 对齐完成前不回写（避免旧 pager 页覆盖已恢复的周次）",
+            shouldAdoptPagerPageAsSelectedWeek(
+                pagerRestoreAligned = false,
+                isDayViewMode = false,
+                hasPendingProgrammaticWeekJump = false
+            )
+        )
+    }
+
+    @Test
+    fun scheduleWeekJumpKeepsUserTargetWhenAnimationIsInterrupted() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/ScheduleScreen.kt")
+        assertTrue("程序化跳周必须记录在场目标", src.contains("var programmaticWeekTarget by remember { mutableStateOf<Int?>(null) }"))
+        assertTrue(
+            "同步 effect 必须同时以跳周在场标记为键",
+            src.contains("LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned, programmaticWeekTarget)")
+        )
+        assertTrue("回写必须经过纯函数门控", src.contains("if (shouldAdoptPagerPageAsSelectedWeek("))
+        assertTrue("程序化跳转必须带代次", src.contains("val jumpToken = programmaticWeekJumpToken + 1"))
+        val animateIdx = src.indexOf("pagerState.animateScrollToPage(targetPage)")
+        assertTrue(animateIdx >= 0)
+        val afterAnimate = src.substring(animateIdx, (animateIdx + 400).coerceAtMost(src.length))
+        assertTrue(
+            "只有正常落定（代次一致）才解除在场标记，取消时保留目标周",
+            afterAnimate.contains("if (programmaticWeekJumpToken == jumpToken) programmaticWeekTarget = null")
+        )
+        assertTrue(
+            "用户开始拖拽时放弃程序化目标",
+            src.contains("if (isPagerDragged) {\n            programmaticWeekJumpToken += 1\n            programmaticWeekTarget = null\n        }")
+        )
+        assertFalse(
+            "不得再保留无条件把 currentPage 写回 selectedWeekState 的旧同步 effect",
+            src.contains("LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned) {\n        if (pagerRestoreAligned && !isDayViewMode) {")
+        )
     }
 }
