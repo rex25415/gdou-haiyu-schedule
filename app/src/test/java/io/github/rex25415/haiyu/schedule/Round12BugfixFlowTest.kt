@@ -4,9 +4,12 @@ import io.github.rex25415.haiyu.schedule.ui.ChannelIntent
 import io.github.rex25415.haiyu.schedule.ui.channelWriteBackPolicy
 import io.github.rex25415.haiyu.schedule.ui.components.pendingEmptyRoomRetryNonce
 import io.github.rex25415.haiyu.schedule.ui.components.shouldAutoRunEmptyRoomQuery
+import io.github.rex25415.haiyu.schedule.ui.screens.WeekJumpTakeover
+import io.github.rex25415.haiyu.schedule.ui.screens.planWeekJumpTakeover
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldAdoptPagerPageAsSelectedWeek
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldRecheckAfterAuthSheetCancel
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -230,11 +233,68 @@ class Round12BugfixFlowTest {
         )
         assertTrue(
             "用户开始拖拽时放弃程序化目标",
-            src.contains("if (isPagerDragged) {\n            programmaticWeekJumpToken += 1\n            programmaticWeekTarget = null\n        }")
+            src.contains("if (isPagerDragged) {\n            programmaticWeekJumpToken += 1\n            programmaticWeekJumpJob?.cancel()\n            programmaticWeekJumpJob = null\n            programmaticWeekTarget = null\n        }")
         )
         assertFalse(
             "不得再保留无条件把 currentPage 写回 selectedWeekState 的旧同步 effect",
             src.contains("LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned) {\n        if (pagerRestoreAligned && !isDayViewMode) {")
+        )
+    }
+
+    // ---------- Critic A #3（P3）：旧动画在途 + 新目标=当前页必须接管 ----------
+
+    @Test
+    fun weekJumpTakeoverCancelsStaleAnimationWhenNewTargetIsCurrentPage() {
+        assertEquals(
+            "已在目标页且无旧动画：只清标记",
+            WeekJumpTakeover.NONE,
+            planWeekJumpTakeover(currentPage = 4, targetPage = 4, hasPendingProgrammaticWeekJump = false, isDayViewMode = false)
+        )
+        assertEquals(
+            "旧动画在途 + 新目标恰为当前已路过的页：必须落位接管，不能只清标记让旧动画继续跑到旧目标",
+            WeekJumpTakeover.SCROLL_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 4, targetPage = 4, hasPendingProgrammaticWeekJump = true, isDayViewMode = false)
+        )
+        assertEquals(
+            "无旧动画且不在目标页：正常动画跳周",
+            WeekJumpTakeover.ANIMATE_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 0, targetPage = 15, hasPendingProgrammaticWeekJump = false, isDayViewMode = false)
+        )
+        assertEquals(
+            "旧动画在途且新目标为另一页：取消旧动画后以新目标动画",
+            WeekJumpTakeover.ANIMATE_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 0, targetPage = 15, hasPendingProgrammaticWeekJump = true, isDayViewMode = false)
+        )
+        assertEquals(
+            "日视图始终直接落位",
+            WeekJumpTakeover.SCROLL_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 3, targetPage = 7, hasPendingProgrammaticWeekJump = false, isDayViewMode = true)
+        )
+        assertEquals(
+            "日视图 + 旧动画在途 + 当前即目标：同样落位接管",
+            WeekJumpTakeover.SCROLL_TO_PAGE,
+            planWeekJumpTakeover(currentPage = 7, targetPage = 7, hasPendingProgrammaticWeekJump = true, isDayViewMode = true)
+        )
+    }
+
+    @Test
+    fun weekJumpTakeoverWiringCancelsJobAndScrollsToTarget() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/ScheduleScreen.kt")
+        assertTrue("必须持有当前程序化跳周 Job 以便显式取消", src.contains("var programmaticWeekJumpJob by remember { mutableStateOf<Job?>(null) }"))
+        assertTrue("jumpToWeek 必须走纯函数接管判定", src.contains("when (planWeekJumpTakeover("))
+        val scrollIdx = src.indexOf("WeekJumpTakeover.SCROLL_TO_PAGE -> {")
+        val animateIdx = src.indexOf("WeekJumpTakeover.ANIMATE_TO_PAGE -> {")
+        assertTrue(scrollIdx >= 0 && animateIdx > scrollIdx)
+        val scrollBlock = src.substring(scrollIdx, animateIdx)
+        assertTrue("接管分支必须先取消旧动画 Job", scrollBlock.contains("programmaticWeekJumpJob?.cancel()"))
+        assertTrue("周网格接管必须立即 scrollToPage 落位新目标", scrollBlock.contains("pagerState.scrollToPage(targetPage)"))
+        assertTrue("日视图接管必须 requestScrollToPage 落位", scrollBlock.contains("pagerState.requestScrollToPage(targetPage)"))
+        assertTrue("落位完成后按代次清标记", scrollBlock.contains("if (programmaticWeekJumpToken == jumpToken) programmaticWeekTarget = null"))
+        val animateBlock = src.substring(animateIdx, (animateIdx + 800).coerceAtMost(src.length))
+        assertTrue("正常动画分支也必须先取消旧 Job", animateBlock.contains("programmaticWeekJumpJob?.cancel()"))
+        assertFalse(
+            "不得保留「已在目标页即只清标记」的旧 else 分支（旧动画会继续跑到旧目标）",
+            src.contains("        } else {\n            programmaticWeekTarget = null\n        }\n    }\n    // 用户开始手动拖拽")
         )
     }
 
