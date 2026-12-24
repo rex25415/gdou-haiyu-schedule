@@ -3,12 +3,17 @@ package io.github.rex25415.haiyu.schedule.sync
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 enum class CampusNetworkState {
@@ -27,6 +32,158 @@ data class NetworkProbeResult(
 )
 
 /**
+ * 纯 Kotlin 探测协调器（无 Android 依赖）：同网络指纹在途单飞 + 启动代次保护 + 原子缓存。
+ *
+ * - 每个真正启动的探测取得递增 generation；仅“仍是最新 generation 且结束网络指纹==开始指纹”的结果可写缓存。
+ * - 另一指纹启动新探测会让旧在途失效（从可复用集合移除），因此 A→B→A 即使最终指纹相同，旧 A 也不能覆盖新 A。
+ * - 上一次探测完成/异常/取消后只按实例身份清理自己的 in-flight；旧探测不会误删新探测。
+ * - 等待者只 await 共享 Deferred，取消自己不会取消 leader；leader 取消/异常时等待者按自身活跃状态重试。
+ */
+internal class NetworkProbeCoordinator(
+    private val clock: () -> Long = { System.currentTimeMillis() }
+) {
+    private data class CacheEntry(
+        val result: NetworkProbeResult,
+        val atMs: Long,
+        val signature: String
+    )
+
+    private data class Flight(
+        val key: String,
+        val generation: Long,
+        val deferred: CompletableDeferred<NetworkProbeResult> = CompletableDeferred()
+    )
+
+    private val lock = Any()
+    private val generationCounter = AtomicLong(0L)
+    private val cache = AtomicReference<CacheEntry?>(null)
+    private var activeFlight: Flight? = null
+
+    fun hasCache(): Boolean = cache.get() != null
+
+    /** 仅同步读取未过期缓存，不发请求、不创建 in-flight。时间/指纹/ignored-blocked 语义与原逻辑一致。 */
+    fun freshCached(key: String, maxAgeMs: Long, nowMs: Long = clock()): NetworkProbeResult? {
+        val entry = cache.get() ?: return null
+        return if (
+            NetworkChannelProbe.isCacheValidForNetwork(
+                cachedResult = entry.result,
+                cachedAtMs = entry.atMs,
+                cachedSignature = entry.signature,
+                currentSignature = key,
+                nowMs = nowMs,
+                maxAgeMs = maxAgeMs,
+                ignoreBlocked = true
+            )
+        ) {
+            entry.result
+        } else {
+            null
+        }
+    }
+
+    /** 首帧快速判断专用：允许复用 OFFLINE_OR_BLOCKED，仅在确为同指纹且 OFF_CAMPUS_ONLY 时返回结果。 */
+    fun cachedOffCampus(key: String, nowMs: Long = clock()): NetworkProbeResult? {
+        val entry = cache.get() ?: return null
+        val valid = NetworkChannelProbe.isCacheValidForNetwork(
+            cachedResult = entry.result,
+            cachedAtMs = entry.atMs,
+            cachedSignature = entry.signature,
+            currentSignature = key,
+            nowMs = nowMs,
+            maxAgeMs = 45_000L,
+            ignoreBlocked = false
+        )
+        return entry.result.takeIf { valid && it.state == CampusNetworkState.OFF_CAMPUS_ONLY }
+    }
+
+    /**
+     * `probeCached` 的纯协程核心：未强制刷新且缓存新鲜时直接返回；否则按 key 加入/启动单飞。
+     * `forceRefresh` 绕过已完成的新鲜缓存，但仍可加入同 key 的在途共享探测。
+     */
+    suspend fun probeCached(
+        key: String,
+        maxAgeMs: Long,
+        forceRefresh: Boolean,
+        probe: suspend (generation: Long) -> NetworkProbeResult,
+        stillOnSameNetwork: () -> Boolean
+    ): NetworkProbeResult {
+        if (!forceRefresh) {
+            freshCached(key, maxAgeMs, clock())?.let { return it }
+        }
+        return probeNow(key, probe, stillOnSameNetwork)
+    }
+
+    /** 始终要求一次新探测（等同原公开 `probe(context)`），同 key 在途时同样共享。 */
+    suspend fun probeNow(
+        key: String,
+        probe: suspend (generation: Long) -> NetworkProbeResult,
+        stillOnSameNetwork: () -> Boolean
+    ): NetworkProbeResult {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            var newLeader: Flight? = null
+            val flight = synchronized(lock) {
+                val existing = activeFlight
+                if (existing != null && existing.key == key) {
+                    existing
+                } else {
+                    Flight(key, generationCounter.incrementAndGet()).also { created ->
+                        activeFlight = created
+                        newLeader = created
+                    }
+                }
+            }
+            val leader = newLeader
+            if (leader != null) return runLeader(leader, probe, stillOnSameNetwork)
+            try {
+                return flight.deferred.await()
+            } catch (e: CancellationException) {
+                // 自己已被取消则按结构化并发传播；仅共享 leader 被取消时按活跃状态重新竞选。
+                currentCoroutineContext().ensureActive()
+            } catch (_: Throwable) {
+                // 共享 leader 抛异常；它已清理 in-flight，本等待者自行重试。
+            }
+        }
+    }
+
+    private suspend fun runLeader(
+        flight: Flight,
+        probe: suspend (generation: Long) -> NetworkProbeResult,
+        stillOnSameNetwork: () -> Boolean
+    ): NetworkProbeResult {
+        val result = try {
+            val value = probe(flight.generation)
+            currentCoroutineContext().ensureActive()
+            value
+        } catch (t: Throwable) {
+            synchronized(lock) {
+                if (activeFlight === flight) activeFlight = null
+            }
+            flight.deferred.completeExceptionally(t)
+            throw t
+        }
+
+        val stillLatest = synchronized(lock) { generationCounter.get() == flight.generation }
+        val sameNetwork = stillLatest && (
+            try {
+                stillOnSameNetwork()
+            } catch (_: Throwable) {
+                false
+            }
+        )
+        val completedAtMs = clock()
+        synchronized(lock) {
+            if (activeFlight === flight) activeFlight = null
+            if (generationCounter.get() == flight.generation && sameNetwork) {
+                cache.set(CacheEntry(result, completedAtMs, flight.key))
+            }
+        }
+        flight.deferred.complete(result)
+        return result
+    }
+}
+
+/**
  * 轻量级只读网络通道探测：
  * 并发发送轻量级 GET（仅读状态码与 Location 头、不拉正文、不自动重定向）检测
  * jw.gdou.edu.cn（教务入口）、authserver.gdou.edu.cn（统一认证）与 webvpn.gdou.edu.cn（校外 WebVPN，通常需校园网 / VPN 权限）
@@ -34,14 +191,8 @@ data class NetworkProbeResult(
  */
 object NetworkChannelProbe {
 
-    // 结果 / 时间 / 网络指纹必须作为一个不可变快照原子替换，绝不能分三个 volatile 字段分步发布。
-    private data class ProbeCacheEntry(
-        val result: NetworkProbeResult,
-        val atMs: Long,
-        val signature: String
-    )
-
-    private val cachedProbe = AtomicReference<ProbeCacheEntry?>(null)
+    // 结果 / 时间 / 网络指纹 / 在途代次统一由纯 Kotlin 协调器维护，Android 指纹采集只留在外层。
+    private val probeCoordinator = NetworkProbeCoordinator()
 
     fun formatNetworkSignature(
         networkHandle: String?,
@@ -67,10 +218,6 @@ object NetworkChannelProbe {
         return nowMs - cachedAtMs < maxAgeMs
     }
 
-    private fun updateCache(result: NetworkProbeResult, signature: String, atMs: Long = System.currentTimeMillis()) {
-        cachedProbe.set(ProbeCacheEntry(result = result, atMs = atMs, signature = signature))
-    }
-
     /**
      * 同步读取未过期的同网络指纹探测结果（0ms，不发起网络 IO），避免切页首帧闪现「探测中」。
      */
@@ -78,23 +225,9 @@ object NetworkChannelProbe {
         context: Context,
         maxAgeMs: Long = 45_000L
     ): NetworkProbeResult? {
-        val entry = cachedProbe.get() ?: return null
+        if (!probeCoordinator.hasCache()) return null
         val currentSig = currentNetworkSignature(context)
-        return if (
-            isCacheValidForNetwork(
-                cachedResult = entry.result,
-                cachedAtMs = entry.atMs,
-                cachedSignature = entry.signature,
-                currentSignature = currentSig,
-                nowMs = System.currentTimeMillis(),
-                maxAgeMs = maxAgeMs,
-                ignoreBlocked = true
-            )
-        ) {
-            entry.result
-        } else {
-            null
-        }
+        return probeCoordinator.freshCached(currentSig, maxAgeMs, System.currentTimeMillis())
     }
 
     suspend fun probeCached(
@@ -102,25 +235,14 @@ object NetworkChannelProbe {
         maxAgeMs: Long = 45_000L,
         forceRefresh: Boolean = false
     ): NetworkProbeResult {
-        val now = System.currentTimeMillis()
-        val entry = cachedProbe.get()
         val currentSig = currentNetworkSignature(context)
-        if (
-            !forceRefresh &&
-            entry != null &&
-            isCacheValidForNetwork(
-                cachedResult = entry.result,
-                cachedAtMs = entry.atMs,
-                cachedSignature = entry.signature,
-                currentSignature = currentSig,
-                nowMs = now,
-                maxAgeMs = maxAgeMs,
-                ignoreBlocked = true
-            )
-        ) {
-            return entry.result
-        }
-        return probe(context)
+        return probeCoordinator.probeCached(
+            key = currentSig,
+            maxAgeMs = maxAgeMs,
+            forceRefresh = forceRefresh,
+            probe = { probeNetworkOnce(context) },
+            stillOnSameNetwork = { currentNetworkSignature(context) == currentSig }
+        )
     }
 
     fun classifyState(
@@ -197,8 +319,17 @@ object NetworkChannelProbe {
         return !jwTimedOut || wfwLatencyMs == null || wfwLatencyMs >= 600L
     }
 
-    suspend fun probe(context: Context): NetworkProbeResult = withContext(Dispatchers.IO) {
-        val networkSignatureAtStart = currentNetworkSignature(context)
+    suspend fun probe(context: Context): NetworkProbeResult {
+        val currentSig = currentNetworkSignature(context)
+        return probeCoordinator.probeNow(
+            key = currentSig,
+            probe = { probeNetworkOnce(context) },
+            stillOnSameNetwork = { currentNetworkSignature(context) == currentSig }
+        )
+    }
+
+    /** 单次真实网络探测；不碰缓存/在途表（由 [probeCoordinator] 在外层统一提交与代次判定）。 */
+    private suspend fun probeNetworkOnce(context: Context): NetworkProbeResult = withContext(Dispatchers.IO) {
         val isWifi = isWifiConnected(context)
         val cellularOnly = isCellularOnly(context)
         // On pure 4G/5G cellular (no Wi-Fi/Ethernet/VPN), jw.gdou.edu.cn cannot be reached directly:
@@ -261,10 +392,6 @@ object NetworkChannelProbe {
             wfwLatencyMs = wfwMs,
             authLatencyMs = authMs
         )
-        // 探测跨了 Wi-Fi/5G 切换：结果属于旧网络，绝不能贴上新网络签名；不写缓存，下次调用重探即可
-        if (currentNetworkSignature(context) == networkSignatureAtStart) {
-            updateCache(result, networkSignatureAtStart)
-        }
         result
     }
 
@@ -295,17 +422,9 @@ object NetworkChannelProbe {
 
     fun shouldPreferOffCampusImmediately(context: Context): Boolean {
         if (isCellularOnly(context)) return true
-        val entry = cachedProbe.get() ?: return false
+        if (!probeCoordinator.hasCache()) return false
         val currentSig = currentNetworkSignature(context)
-        return isCacheValidForNetwork(
-            cachedResult = entry.result,
-            cachedAtMs = entry.atMs,
-            cachedSignature = entry.signature,
-            currentSignature = currentSig,
-            nowMs = System.currentTimeMillis(),
-            maxAgeMs = 45_000L,
-            ignoreBlocked = false
-        ) && entry.result.state == CampusNetworkState.OFF_CAMPUS_ONLY
+        return probeCoordinator.cachedOffCampus(currentSig, System.currentTimeMillis()) != null
     }
 
     private fun currentNetworkSignature(context: Context): String {
