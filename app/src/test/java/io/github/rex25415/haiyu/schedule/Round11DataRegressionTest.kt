@@ -11,7 +11,9 @@ import io.github.rex25415.haiyu.schedule.data.SafetySnapshotStore
 import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.applySyncedExamsSnapshot
 import io.github.rex25415.haiyu.schedule.data.applySyncedGradesSnapshot
+import io.github.rex25415.haiyu.schedule.data.isDemoScheduleState
 import io.github.rex25415.haiyu.schedule.data.planExitDemoData
+import io.github.rex25415.haiyu.schedule.data.planReplaceSyncedCourses
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
@@ -510,6 +512,224 @@ class Round11DataRegressionTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    // ------------------------------------------------------------ D4（P2）课程同步只在示例态清理示例项，真实态不得误删
+
+    private fun syncPlan(
+        current: AppDataSnapshot,
+        courses: List<CourseItem> = listOf(realCourse("sync-1", "同步课程")),
+        label: String = "2026-2027 第一学期"
+    ) = planReplaceSyncedCourses(
+        current = current,
+        courses = courses,
+        semesterStartDate = "2026-08-31",
+        totalWeeks = 20,
+        academicYearLabel = label,
+        yearCode = "2026-2027",
+        semesterCode = "1",
+        detectedCampusId = null,
+        practiceCourses = emptyList(),
+        syncEpochMs = syncEpoch,
+        nowLabel = "12-24 11:00"
+    )
+
+    private fun demoLookingRealItems(): Triple<List<TodoTaskItem>, List<GradeItem>, List<ExamItem>> = Triple(
+        listOf(
+            TodoTaskItem(
+                id = "t-note",
+                title = "交实验报告",
+                courseName = "真实课程",
+                dueDate = "2027-01-05",
+                note = "示例：按老师模板排版",
+                isDemo = false
+            ),
+            TodoTaskItem(
+                id = "t-title1",
+                title = "高数第 5 章课后习题",
+                courseName = "高等数学A(上)",
+                dueDate = "2027-01-06",
+                isDemo = false
+            ),
+            TodoTaskItem(
+                id = "t-title2",
+                title = "数据结构实验报告（链表与栈）",
+                courseName = "数据结构与算法实验",
+                dueDate = "2027-01-07",
+                isDemo = false
+            )
+        ),
+        listOf(
+            GradeItem(
+                id = "g-triple1",
+                academicYear = "2025-2026",
+                semester = "第二学期",
+                courseName = "线性代数",
+                score = "91",
+                gradePoint = 4.1,
+                credit = 3.0,
+                teacher = "王启明"
+            ),
+            GradeItem(
+                id = "g-triple2",
+                academicYear = "2025-2026",
+                semester = "第二学期",
+                courseName = "C语言程序设计",
+                score = "95",
+                gradePoint = 4.5,
+                credit = 4.0,
+                teacher = "林海涛"
+            ),
+            GradeItem(
+                id = "g-triple3",
+                academicYear = "2025-2026",
+                semester = "第二学期",
+                courseName = "大学物理B",
+                score = "84",
+                gradePoint = 3.4,
+                credit = 3.5,
+                teacher = "赵志远"
+            ),
+            realGrade("g-real", "真实课程")
+        ),
+        listOf(
+            ExamItem(
+                id = "e-bracket",
+                courseName = "高等数学A(上) [示例]",
+                examTimeRaw = "2027-01-08(09:00-11:00)"
+            ),
+            realExam("e-real", "真实课程")
+        )
+    )
+
+    @Test
+    fun d4_realStateCourseSyncNeverDeletesRealTasksGradesOrExamsMatchingDemoHeuristics() {
+        val (tasks, grades, exams) = demoLookingRealItems()
+        val real = AppDataSnapshot(
+            courses = listOf(realCourse("old-c", "旧课")),
+            tasks = tasks,
+            grades = grades,
+            exams = exams,
+            settings = AppSettings(
+                academicYearLabel = "2025-2026 第二学期",
+                semesterStartDate = "2026-02-23",
+                totalWeeks = 20,
+                lastSyncYearCode = "2025-2026",
+                lastSyncSemesterCode = "2"
+            )
+        )
+        assertFalse(real.settings.demoDataActive)
+        assertFalse(isDemoScheduleState(real.settings))
+
+        val plan = syncPlan(real)
+
+        assertFalse(plan.snapshot.settings.demoDataActive)
+        assertEquals("真实态同步不得按备注/标题删除真实 DDL", tasks, plan.snapshot.tasks)
+        assertEquals("真实态同步不得按成绩三元组删除真实成绩", grades, plan.snapshot.grades)
+        assertEquals("真实态同步不得按 [示例] 课名删除真实考试", exams, plan.snapshot.exams)
+        assertEquals(listOf("同步课程"), plan.snapshot.courses.map { it.name })
+    }
+
+    @Test
+    fun d4_demoStateCourseSyncStillCleansFlaggedDemoItemsAndKeepsRealOnes() {
+        val realTask = TodoTaskItem(
+            id = "real-t",
+            title = "我的真实作业",
+            courseName = "真实课程A",
+            dueDate = "2027-01-05",
+            note = "",
+            isDemo = false
+        )
+        val legacyFlaggedTask = TodoTaskItem(
+            id = "legacy-flagged-t",
+            title = "旧版示例作业",
+            courseName = "旧示例课程",
+            dueDate = "2027-01-06",
+            note = "示例：旧版残留",
+            isDemo = false
+        )
+        val realGradeItem = realGrade("real-g", "真实课程A")
+        val simulatedFlagged = realGrade("sim-g", "模拟目标成绩", "93").copy(isSimulated = true)
+        val legacyFlaggedGrade = GradeItem(
+            id = "legacy-flagged-g",
+            academicYear = "2025-2026",
+            semester = "第二学期",
+            courseName = "线性代数",
+            score = "91",
+            gradePoint = 4.1,
+            credit = 3.0,
+            teacher = "王启明"
+        )
+        val realExamItem = realExam("real-e", "真实考试课程")
+        val legacyFlaggedExam = ExamItem(
+            id = "legacy-flagged-e",
+            courseName = "旧版示例课程 [示例]",
+            examTimeRaw = "2027-01-09(09:00-11:00)"
+        )
+        val demo = demoSnapshot().copy(
+            tasks = demoSnapshot().tasks + listOf(realTask, legacyFlaggedTask),
+            grades = demoSnapshot().grades + listOf(realGradeItem, simulatedFlagged, legacyFlaggedGrade),
+            exams = demoSnapshot().exams + listOf(realExamItem, legacyFlaggedExam)
+        )
+        assertTrue(demo.settings.demoDataActive)
+
+        val plan = syncPlan(demo)
+
+        assertFalse("真实课表同步后必须关闭示例态", plan.snapshot.settings.demoDataActive)
+        assertEquals(listOf("同步课程"), plan.snapshot.courses.map { it.name })
+        assertEquals("示例态仍应清 flagged 示例 DDL，真实 DDL 保留", listOf("real-t"), plan.snapshot.tasks.map { it.id })
+        assertEquals(
+            "示例态仍应清 flagged 示例成绩（isDemo/三元组），真实与模拟成绩保留",
+            setOf("real-g", "sim-g"),
+            plan.snapshot.grades.map { it.id }.toSet()
+        )
+        assertEquals("示例态仍应清 flagged 示例考试，真实考试保留", listOf("real-e"), plan.snapshot.exams.map { it.id })
+    }
+
+    @Test
+    fun d4_legacyDemoLabelWithoutFlagStillCleansFlaggedItemsAndDemoStateHelperSemantics() {
+        // 旧版无 demoDataActive 字段的示例快照：靠 `…示例课表` 标签兜底判为示例态。
+        val legacySettings = AppSettings(
+            academicYearLabel = "湖光校区示例课表",
+            semesterStartDate = "2026-08-31",
+            totalWeeks = 20
+        )
+        assertTrue(isDemoScheduleState(legacySettings))
+        assertTrue(isDemoScheduleState(legacySettings.copy(academicYearLabel = "2026-2027 第一学期", demoDataActive = true)))
+        assertFalse(isDemoScheduleState(AppSettings(academicYearLabel = "2026-2027 第一学期")))
+
+        val current = AppDataSnapshot(
+            courses = listOf(realCourse("legacy-demo-c", "高等数学A(上)")),
+            tasks = listOf(
+                TodoTaskItem(id = "legacy-demo-t", title = "旧示例作业", note = "示例：旧版残留", isDemo = false),
+                TodoTaskItem(id = "real-t", title = "我的作业", note = "", isDemo = false)
+            ),
+            grades = listOf(
+                GradeItem(
+                    id = "legacy-demo-g",
+                    academicYear = "2025-2026",
+                    semester = "第二学期",
+                    courseName = "线性代数",
+                    score = "91",
+                    gradePoint = 4.1,
+                    credit = 3.0,
+                    teacher = "王启明"
+                ),
+                realGrade("real-g", "真实课程")
+            ),
+            exams = listOf(
+                ExamItem(id = "legacy-demo-e", courseName = "旧版示例课程 [示例]", examTimeRaw = "2027-01-09(09:00-11:00)"),
+                realExam("real-e", "真实课程")
+            ),
+            settings = legacySettings
+        )
+
+        val plan = syncPlan(current)
+
+        assertFalse(plan.snapshot.settings.demoDataActive)
+        assertEquals(listOf("real-t"), plan.snapshot.tasks.map { it.id })
+        assertEquals(listOf("real-g"), plan.snapshot.grades.map { it.id })
+        assertEquals(listOf("real-e"), plan.snapshot.exams.map { it.id })
     }
 
     /** 源码 tripwire（非行为证明）：HaiyuAppActions.exitDemoData 必须只调用一次原子 repo.exitDemoData。 */

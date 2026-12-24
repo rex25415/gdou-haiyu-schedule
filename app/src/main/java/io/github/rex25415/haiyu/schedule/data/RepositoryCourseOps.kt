@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule.data
 
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
@@ -280,9 +281,12 @@ internal fun planReplaceSyncedCourses(
         upsertArchivedTimetable(current.archivedTimetables, archiveOnTermSwitch)
     } else current.archivedTimetables
     // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
-    val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
-    val cleanedGrades = current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) }
-    val cleanedExams = current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) }
+    // D4：只有同步前确实处于示例态（demoDataActive，或旧版 `…示例课表` 标签兜底）才做示例清理，
+    // 真实态绝不再按标题/备注「示例：」前缀/成绩三元组/[示例] 课名猜测并删除用户自己的真实 DDL/成绩/考试。
+    val wasDemoState = isDemoScheduleState(current.settings)
+    val cleanedTasks = if (wasDemoState) current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) } else current.tasks
+    val cleanedGrades = if (wasDemoState) current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) } else current.grades
+    val cleanedExams = if (wasDemoState) current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) } else current.exams
     return ReplaceSyncedCoursesPlan(
         snapshot = current.copy(
             courses = nextCourses,
@@ -298,6 +302,16 @@ internal fun planReplaceSyncedCourses(
         suppressExamHistoryForTermSwitch = suppressExamHistory
     )
 }
+
+/**
+ * 旧版示例课表的学年标签兜底：旧版 `loadDemoData` 固定写成 `…示例课表`（无 demoDataActive 字段的旧快照）。
+ * 仅用于「同步清理示例残留」等旧数据兼容判定；退出示例/清空等破坏性操作只认 [AppSettings.demoDataActive]。
+ */
+internal fun isLegacyDemoScheduleLabel(label: String): Boolean = label.contains("示例课表")
+
+/** 同步前是否处于示例态（含旧版 `…示例课表` 标签兜底），口径与调课动态/历史归档的示例判定一致。 */
+internal fun isDemoScheduleState(settings: AppSettings): Boolean =
+    settings.demoDataActive || isLegacyDemoScheduleLabel(settings.academicYearLabel)
 
 /** 真实课表同步后清理残留的示例任务（从 AppRepository 抽出为纯函数，供同步计划与单测复用）。 */
 internal fun isLegacyOrFlaggedDemoTask(t: TodoTaskItem): Boolean {
