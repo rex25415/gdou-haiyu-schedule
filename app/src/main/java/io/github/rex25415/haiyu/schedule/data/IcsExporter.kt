@@ -81,9 +81,18 @@ internal fun buildStableIcsCourseUidBases(
     }
 }
 
-private fun sha256Hex(text: String): String {
+private const val HEX_LOWER_DIGITS = "0123456789abcdef"
+
+internal fun sha256Hex(text: String): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-    return digest.joinToString("") { byte -> "%02x".format(byte) }
+    val hex = CharArray(digest.size * 2)
+    var out = 0
+    for (byte in digest) {
+        val value = byte.toInt() and 0xFF
+        hex[out++] = HEX_LOWER_DIGITS[value ushr 4]
+        hex[out++] = HEX_LOWER_DIGITS[value and 0x0F]
+    }
+    return String(hex)
 }
 
 object IcsExporter {
@@ -400,35 +409,35 @@ internal fun foldIcsLine(line: String, maxOctets: Int = ICS_FOLD_OCTETS): String
     require(maxOctets >= 6) { "maxOctets 必须至少容纳续行空格与一个 4 字节字符" }
     if (line.isEmpty()) return ""
 
-    val result = StringBuilder()
-    val physical = StringBuilder()
-    var physicalOctets = 0
+    // 直接写最终结果：首行容量 maxOctets，续行含前导空格故正文容量 maxOctets-1。
+    val result = StringBuilder(line.length + (line.length shr 3) + 8)
+    var lineOctets = 0
     var firstPhysicalLine = true
     var index = 0
-
-    fun flushPhysicalLine() {
-        if (!firstPhysicalLine) result.append(' ')
-        result.append(physical).append("\r\n")
-        physical.clear()
-        physicalOctets = 0
-        firstPhysicalLine = false
-    }
 
     while (index < line.length) {
         val codePoint = line.codePointAt(index)
         val charCount = Character.charCount(codePoint)
-        val chunk = line.substring(index, index + charCount)
-        val octets = chunk.toByteArray(Charsets.UTF_8).size
-        val capacity = if (firstPhysicalLine) maxOctets else maxOctets - 1
-        if (physicalOctets > 0 && physicalOctets + octets > capacity) {
-            flushPhysicalLine()
+        // 与 JDK 的 UTF-8 编码等长：合法代理对 4 字节；孤立代理项编码为 1 个替换字节 '?'；
+        // 其余 BMP 按值域 1/2/3 字节。不创建逐码点 String/ByteArray。
+        val octets = when {
+            codePoint <= 0x7F -> 1
+            codePoint <= 0x7FF -> 2
+            codePoint in 0xD800..0xDFFF -> 1
+            codePoint <= 0xFFFF -> 3
+            else -> 4
         }
-        physical.append(chunk)
-        physicalOctets += octets
+        val capacity = if (firstPhysicalLine) maxOctets else maxOctets - 1
+        if (lineOctets > 0 && lineOctets + octets > capacity) {
+            result.append("\r\n ")
+            lineOctets = 0
+            firstPhysicalLine = false
+        }
+        // 直接追加原字符（或合法代理对的两个 char），保持原码点/孤立代理项不变。
+        result.append(line, index, index + charCount)
+        lineOctets += octets
         index += charCount
     }
-    if (!firstPhysicalLine) result.append(' ')
-    result.append(physical)
     return result.toString()
 }
 
