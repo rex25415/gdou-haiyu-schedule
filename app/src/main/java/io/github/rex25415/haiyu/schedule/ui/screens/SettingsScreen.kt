@@ -516,6 +516,7 @@ fun SettingsScreen(
                                             settings = settings,
                                             availableUpdate = availableUpdate,
                                             safetySnapshotSummary = safetySnapshotSummary,
+                                            autoBackupCount = autoBackupCount,
                                             onOpenAppearance = { showAppearanceSheet = true },
                                             onOpenWidgetsBackup = { showWidgetsBackupSheet = true },
                                             onOpenAboutUpdate = { showAboutUpdateSheet = true },
