@@ -240,6 +240,7 @@ class SyncChangeHistoryTest {
         val demoPrevious = AppDataSnapshot(
             courses = listOf(course(name = "示例课")),
             settings = settings(label = "湖光校区示例课表", year = "2026-2027", start = "2026-08-31")
+                .copy(demoDataActive = true)
         )
         assertNull(
             buildCourseSyncHistoryEvent(

@@ -194,11 +194,12 @@ class TimetableArchiveTest {
                 nowMs = 1000L
             )
         )
-        // 示例课表 → 真实课表：旧快照是示例课表，不档案
+        // 示例课表（持久化标记 demoDataActive=true；仅标签不再推断）→ 真实课表：不档案
         val demo = AppDataSnapshot(
             courses = listOf(course(name = "示例课1"), course(name = "示例课2", day = 2)),
             exams = listOf(exam(name = "示例考试 [示例]").copy(isDemo = true)),
             settings = settings(label = "湖光校区示例课表", year = "2025-2026", sem = "1", start = "2025-09-01")
+                .copy(demoDataActive = true)
         )
         assertFalse(demo.hasArchivableTimetable())
         assertNull(buildArchiveOnTermSwitch(demo, nextTerm, nowMs = 1000L))
@@ -221,7 +222,7 @@ class TimetableArchiveTest {
 
     @Test
     fun demoFlagWithRenamedLabelAndImportedShareBaselineAreNotArchived() {
-        // S1：示例中把学期名改成真实名称，demoDataActive 仍然阻止归档（旧 label 兜底保持）。
+        // S1：示例中把学期名改成真实名称，demoDataActive 仍然阻止归档（只认持久化标记，不再读可编辑标签）。
         val renamedDemo = AppDataSnapshot(
             courses = listOf(course(name = "示例课1"), course(name = "示例课2", day = 2)),
             settings = settings(label = "2025-2026 第一学期").copy(demoDataActive = true)

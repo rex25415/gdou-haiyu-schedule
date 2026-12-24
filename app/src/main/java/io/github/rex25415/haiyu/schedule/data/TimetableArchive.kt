@@ -9,16 +9,17 @@ import java.time.LocalDate
 /** 最多保留的历史学期数量；超出时淘汰 savedAtMs 最旧的档案。 */
 internal const val MAX_ARCHIVED_TIMETABLES = 16
 
-private fun isDemoTimetableLabel(label: String): Boolean = label.contains("示例课表")
-
 /**
  * 旧快照是否包含值得留存的历史学期内容：
  * - 至少有一门教务基线课程、或实践环节、或非示例的教务考试（纯手工课/纯手工考试不算）；
- * - 示例课表（S1：持久化标记 `demoDataActive`，并保留 `…示例课表` 旧 label 兜底）一律不档案；
+ * - 示例课表（仅以持久化标记 `demoDataActive` 判定，与 r11 C1/C2 的 `HaiyuAppSupport.isDemoSchedule` 一致）
+ *   一律不档案。`academicYearLabel` 是用户可编辑字段，不再由「…示例课表」文本推断示例态：真实用户把学期改名
+ *   含该文本时仍照常归档。权衡：旧版没有 `demoDataActive` 字段的示例快照升级后不再被标签抑制（只影响
+ *   历史课表归档/调课动态这类非破坏性记录，不会删除或清空任何数据；与 C5/r11 政策一致，属有意取舍）；
  * - 分享码导入的同班课表基线（D1：`importedShareBaseline`）不是本机旧学期教务数据，一律不档案。
  */
 internal fun AppDataSnapshot.hasArchivableTimetable(): Boolean {
-    if (settings.demoDataActive || isDemoTimetableLabel(settings.academicYearLabel)) return false
+    if (settings.demoDataActive) return false
     if (settings.importedShareBaseline) return false
     val hasSyncedCourse = courses.any { !it.isManual }
     val hasPractice = practiceCourses.isNotEmpty()
