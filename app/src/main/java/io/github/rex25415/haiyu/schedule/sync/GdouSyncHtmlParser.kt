@@ -40,7 +40,7 @@ internal object GdouSyncHtmlParser {
         RegexOption.IGNORE_CASE
     )
     private val STRONG_AUTH_BODY_RE = Regex(
-        """统一身份认证平台|请先登录|登录超时|会话超时|会话已过期|会话已失效|重新登录|未在本地用户库注册|您没有权限访问该资源|该网站无法访问""",
+        """统一身份认证平台|请先登录|登录超时|会话超时|会话已过期|会话已失效|重新登录|该网站无法访问""",
         RegexOption.IGNORE_CASE
     )
     private val SHORT_AUTH_RAW_RE = Regex(
@@ -64,7 +64,7 @@ internal object GdouSyncHtmlParser {
     private val VALUE_ATTR_RE = Regex("""value\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", RegexOption.IGNORE_CASE)
     private val SELECTED_ATTR_RE = Regex("""\bselected\b""", RegexOption.IGNORE_CASE)
     private val SELECT_RE_CACHE = ConcurrentHashMap<String, Regex>()
-    private val PERMISSION_HINT_RE = Regex("无操作权限|无权限|未开放|非查询时间")
+    private val PERMISSION_HINT_RE = Regex("无操作权限|无权限|没有权限访问该资源|未开放|非查询时间")
     private val STRIP_SCHEME_RE = Regex("""^https?://[^/]+""", RegexOption.IGNORE_CASE)
     private val STRIP_PROXY_SCHEME_RE = Regex("""^/https?://[^/]+""", RegexOption.IGNORE_CASE)
     private val STRIP_WEBVPN_PREFIX_RE = Regex("""^/(?:http|https|https-\d+|http-\d+)/[0-9a-f]{16,}""", RegexOption.IGNORE_CASE)

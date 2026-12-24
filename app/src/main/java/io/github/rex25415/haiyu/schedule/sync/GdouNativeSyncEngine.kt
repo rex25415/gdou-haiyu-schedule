@@ -373,7 +373,7 @@ class GdouNativeSyncEngine(
                         if (ssoResp?.isWebVpnDenied == true) {
                             clearStaleWebVpnTicket()
                             invalidateSessionCache(channel)
-                            if (allowAutoWfwFailover && hasDirectCasTgc()) {
+                            if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
                                 val fallback = establishOrVerifySession(
                                     channel = SyncChannel.WFW_LEGACY,
                                     forceReverify = true,
@@ -468,7 +468,7 @@ class GdouNativeSyncEngine(
                         if (vpnResp?.isWebVpnDenied == true) {
                             clearStaleWebVpnTicket()
                             invalidateSessionCache(channel)
-                            if (allowAutoWfwFailover && hasDirectCasTgc()) {
+                            if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
                                 val fallback = establishOrVerifySession(
                                     channel = SyncChannel.WFW_LEGACY,
                                     forceReverify = true,
@@ -553,7 +553,7 @@ class GdouNativeSyncEngine(
                 message = errMsg
             )
         }
-        if (resp.isWebVpnDenied) {
+        if (resp.isWebVpnDenied && channel == SyncChannel.WEBVPN) {
             clearStaleWebVpnTicket()
             invalidateSessionCache(channel)
             if (allowAutoWfwFailover && casBridgeEnabled() && hasDirectCasTgc()) {
