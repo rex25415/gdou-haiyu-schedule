@@ -84,7 +84,12 @@ internal object GdouSyncHtmlParser {
 
     internal data class HtmlParts(val raw: String, val title: String, val visibleText: String)
 
+    /** 仅测试用：每次 [extractHtmlParts] 调用时触发，用于验证单次分析只摘取一次。 */
+    @Volatile
+    internal var htmlPartsObserver: (() -> Unit)? = null
+
     internal fun extractHtmlParts(rawText: String?): HtmlParts {
+        htmlPartsObserver?.invoke()
         val raw = rawText.orEmpty()
         val title = TITLE_RE.find(raw)?.groupValues?.getOrNull(1)?.replace(WS_RE, " ")?.trim().orEmpty()
         val noHead = HEAD_RE.replace(raw, " ")
@@ -106,21 +111,59 @@ internal object GdouSyncHtmlParser {
 
     fun hasAuthFormDom(rawText: String?): Boolean = AUTH_FORM_DOM_RE.containsMatchIn(rawText.orEmpty())
 
-    fun isStrongAuthExpiredHtml(rawText: String?): Boolean {
-        val p = extractHtmlParts(rawText)
+    /**
+     * 单次整页摘取得到的全部认证/评教证据。字段与旧 helper 链逐一对应：
+     * 强认证优先于评教；弱认证仅在非强认证且无教务模块 DOM 时成立；
+     * 提示优先级为 评教 > 认证 > 无权限提示 > fallback。
+     */
+    internal data class HtmlPageAnalysis(
+        val hasJw: Boolean,
+        val hasAuthForm: Boolean,
+        val strongExpired: Boolean,
+        val evalIntercept: Boolean,
+        val authExpired: Boolean,
+        val permissionHint: Boolean,
+        val hint: String
+    )
+
+    /**
+     * 仅调用一次 [extractHtmlParts]，随后所有判定只读 [HtmlParts]/[HtmlPageAnalysis]，不再整页提取。
+     * 语义与旧的 isStrongAuthExpiredHtml / isEvalInterceptHtml / isAuthExpiredHtml / classifyNonJsonHtml 组合严格一致。
+     */
+    internal fun analyzeHtmlPage(rawText: String?, fallbackMsg: String = ""): HtmlPageAnalysis {
+        val raw = rawText.orEmpty()
+        val p = extractHtmlParts(raw)
         val hasJw = hasJwModuleDom(p.raw)
-        if (hasAuthFormDom(p.raw) && !hasJw) return true
-        if (STRONG_AUTH_TITLE_RE.containsMatchIn(p.title) && !hasJw) return true
-        if (STRONG_AUTH_BODY_RE.containsMatchIn(p.visibleText) && !hasJw) return true
-        if (!hasJw && p.visibleText.length < 80 && SHORT_AUTH_RAW_RE.containsMatchIn(p.raw)) return true
-        return false
+        val hasAuthForm = hasAuthFormDom(p.raw)
+        val nonJw = !hasJw
+        val strongExpired = (hasAuthForm && nonJw) ||
+            (STRONG_AUTH_TITLE_RE.containsMatchIn(p.title) && nonJw) ||
+            (STRONG_AUTH_BODY_RE.containsMatchIn(p.visibleText) && nonJw) ||
+            (nonJw && p.visibleText.length < 80 && SHORT_AUTH_RAW_RE.containsMatchIn(p.raw))
+        val evalIntercept = !strongExpired && EVAL_INTERCEPT_RE.containsMatchIn(p.visibleText)
+        val authExpired = strongExpired ||
+            (nonJw && (WEAK_AUTH_BODY_RE.containsMatchIn(p.visibleText) || WEAK_AUTH_RAW_RE.containsMatchIn(p.raw)))
+        val permissionHint = PERMISSION_HINT_RE.containsMatchIn(raw)
+        val hint = when {
+            evalIntercept -> "需先在正方教务页确认通知或完成教学评价后再同步"
+            authExpired -> "登录状态已过期，请重新登录"
+            permissionHint -> "教务当前暂未开放该查询入口"
+            else -> fallbackMsg.ifBlank { "教务返回了非数据页，请稍后重试" }
+        }
+        return HtmlPageAnalysis(
+            hasJw = hasJw,
+            hasAuthForm = hasAuthForm,
+            strongExpired = strongExpired,
+            evalIntercept = evalIntercept,
+            authExpired = authExpired,
+            permissionHint = permissionHint,
+            hint = hint
+        )
     }
 
-    fun isEvalInterceptHtml(rawText: String?): Boolean {
-        if (isStrongAuthExpiredHtml(rawText)) return false
-        val p = extractHtmlParts(rawText)
-        return EVAL_INTERCEPT_RE.containsMatchIn(p.visibleText)
-    }
+    fun isStrongAuthExpiredHtml(rawText: String?): Boolean = analyzeHtmlPage(rawText).strongExpired
+
+    fun isEvalInterceptHtml(rawText: String?): Boolean = analyzeHtmlPage(rawText).evalIntercept
 
     /**
      * 401/901 是明确的未认证/会话失效；403 还可能是模块级无权限，必须由引擎结合响应体
@@ -128,26 +171,10 @@ internal object GdouSyncHtmlParser {
      */
     fun isAuthExpiredStatus(status: Int): Boolean = status == 401 || status == 901
 
-    fun isAuthExpiredHtml(rawText: String?): Boolean {
-        if (isStrongAuthExpiredHtml(rawText)) return true
-        val p = extractHtmlParts(rawText)
-        if (hasJwModuleDom(p.raw)) return false
-        return WEAK_AUTH_BODY_RE.containsMatchIn(p.visibleText) || WEAK_AUTH_RAW_RE.containsMatchIn(p.raw)
-    }
+    fun isAuthExpiredHtml(rawText: String?): Boolean = analyzeHtmlPage(rawText).authExpired
 
-    fun classifyNonJsonHtml(rawText: String?, fallbackMsg: String): String {
-        val t = rawText.orEmpty()
-        if (isEvalInterceptHtml(t)) {
-            return "需先在正方教务页确认通知或完成教学评价后再同步"
-        }
-        if (isAuthExpiredHtml(t)) {
-            return "登录状态已过期，请重新登录"
-        }
-        if (PERMISSION_HINT_RE.containsMatchIn(t)) {
-            return "教务当前暂未开放该查询入口"
-        }
-        return fallbackMsg.ifBlank { "教务返回了非数据页，请稍后重试" }
-    }
+    fun classifyNonJsonHtml(rawText: String?, fallbackMsg: String): String =
+        analyzeHtmlPage(rawText, fallbackMsg).hint
 
     fun stripProxyPrefix(rawPath: String?): String {
         var s = rawPath.orEmpty().trim()
