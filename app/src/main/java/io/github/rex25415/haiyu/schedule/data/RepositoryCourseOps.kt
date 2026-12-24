@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule.data
 
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
@@ -132,8 +133,15 @@ internal fun applyScheduleShareBundle(
             course.copy(id = UUID.randomUUID().toString(), rescheduleMoveId = validMoveId)
         }
     )
+    // D2：示例态导入真实同学课表后 demoDataActive 即关闭（提醒/简报/小组件的示例抑制随之解除），
+    // 若不同步清掉示例态残留的示例 DDL/成绩/考试，它们会以普通真实记录继续展示、统计并参与 DDL 提醒。
+    // 只按 isDemo 标记清理示例项：示例态期间真实同步进来的非示例成绩/考试/DDL/等级考与模拟成绩全部保留。
+    val wasDemoState = current.settings.demoDataActive
     return current.copy(
         courses = importedCourses,
+        tasks = if (wasDemoState) current.tasks.filterNot { it.isDemo } else current.tasks,
+        grades = if (wasDemoState) current.grades.filterNot { it.isDemo } else current.grades,
+        exams = if (wasDemoState) current.exams.filterNot { it.isDemo } else current.exams,
         settings = current.settings.copy(
             campus = normalized.campus,
             semesterStartDate = effectiveStartDate,
@@ -159,6 +167,40 @@ internal fun applyScheduleShareBundle(
  */
 internal fun shouldSaveUndoSnapshotBeforeBulkOverwrite(current: AppDataSnapshot): Boolean =
     !current.settings.demoDataActive
+
+/**
+ * 「退出示例课表」的纯状态迁移（[AppRepository.exitDemoData] 的状态部分，单次 persist 落库）：
+ * - 只在示例态（[AppSettings.demoDataActive]）生效；真实态/已退出状态原样返回（幂等，绝不误清真实数据）；
+ * - 清掉示例课程与带 `isDemo` 标记的示例成绩/考试/DDL；示例态期间通过教务「仅成绩 / 仅考试」同步落库的
+ *   真实非示例成绩、考试、DDL、等级考（以及实践课）一律保留——第 10 轮 F3「部分同步保留示例态」后，
+ *   真实成绩/考试可能与示例课程并存，退出示例不得把它们连带清空；
+ * - 清空调课覆盖、调课动态与历史学期档案（示例态本就没有真实档案），关闭 demoDataActive / importedShareBaseline；
+ * - 学期名称、开学日、总周数复位为调用方传入的推断默认值，避免空欢迎页残留「…示例课表」标签。
+ */
+internal fun planExitDemoData(
+    current: AppDataSnapshot,
+    defaultLabel: String,
+    defaultStartDate: String,
+    defaultTotalWeeks: Int
+): AppDataSnapshot {
+    if (!current.settings.demoDataActive) return current
+    return current.copy(
+        courses = emptyList(),
+        grades = current.grades.filterNot { it.isDemo },
+        exams = current.exams.filterNot { it.isDemo },
+        tasks = current.tasks.filterNot { it.isDemo },
+        settings = current.settings.copy(
+            academicYearLabel = defaultLabel,
+            semesterStartDate = defaultStartDate,
+            totalWeeks = defaultTotalWeeks.coerceIn(IMPORT_MIN_TOTAL_WEEKS, IMPORT_MAX_TOTAL_WEEKS),
+            courseWeekMoves = emptyList(),
+            demoDataActive = false,
+            importedShareBaseline = false
+        ),
+        syncEvents = emptyList(),
+        archivedTimetables = emptyList()
+    )
+}
 
 /** [planReplaceSyncedCourses] 的纯计算结果：下一次快照、检测到的校区，以及是否抑制紧随其后的考试历史。 */
 internal data class ReplaceSyncedCoursesPlan(
@@ -239,9 +281,12 @@ internal fun planReplaceSyncedCourses(
         upsertArchivedTimetable(current.archivedTimetables, archiveOnTermSwitch)
     } else current.archivedTimetables
     // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
-    val cleanedTasks = current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) }
-    val cleanedGrades = current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) }
-    val cleanedExams = current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) }
+    // D4：只有同步前确实处于示例态（demoDataActive，或旧版 `…示例课表` 标签兜底）才做示例清理，
+    // 真实态绝不再按标题/备注「示例：」前缀/成绩三元组/[示例] 课名猜测并删除用户自己的真实 DDL/成绩/考试。
+    val wasDemoState = isDemoScheduleState(current.settings)
+    val cleanedTasks = if (wasDemoState) current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) } else current.tasks
+    val cleanedGrades = if (wasDemoState) current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) } else current.grades
+    val cleanedExams = if (wasDemoState) current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) } else current.exams
     return ReplaceSyncedCoursesPlan(
         snapshot = current.copy(
             courses = nextCourses,
@@ -257,6 +302,16 @@ internal fun planReplaceSyncedCourses(
         suppressExamHistoryForTermSwitch = suppressExamHistory
     )
 }
+
+/**
+ * 旧版示例课表的学年标签兜底：旧版 `loadDemoData` 固定写成 `…示例课表`（无 demoDataActive 字段的旧快照）。
+ * 仅用于「同步清理示例残留」等旧数据兼容判定；退出示例/清空等破坏性操作只认 [AppSettings.demoDataActive]。
+ */
+internal fun isLegacyDemoScheduleLabel(label: String): Boolean = label.contains("示例课表")
+
+/** 同步前是否处于示例态（含旧版 `…示例课表` 标签兜底），口径与调课动态/历史归档的示例判定一致。 */
+internal fun isDemoScheduleState(settings: AppSettings): Boolean =
+    settings.demoDataActive || isLegacyDemoScheduleLabel(settings.academicYearLabel)
 
 /** 真实课表同步后清理残留的示例任务（从 AppRepository 抽出为纯函数，供同步计划与单测复用）。 */
 internal fun isLegacyOrFlaggedDemoTask(t: TodoTaskItem): Boolean {

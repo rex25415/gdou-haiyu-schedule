@@ -23,24 +23,30 @@ private const val ICS_UID_HASH_HEX_LENGTH = 24
  * 稳定 UID 的课程级前缀（不含 `-w<week>@domain`）。
  * 教务每次同步都会重新生成随机 `CourseItem.id`（调课副本也会新建 UUID），所以 UID 不能依赖 id；
  * 这里只对跨同步稳定的语义字段做 SHA-256：学期起点（周一，决定事件日期所在学期）、课名、教师、星期、
- * 起止节次、有效周次（排序去重）以及单周调课归属 `rescheduleMoveId`。地点/备注/学分等可变展示字段不参与，
+ * 起止节次、课程自身周次（去重排序的正周次）以及单周调课归属 `rescheduleMoveId`。地点/备注/学分等可变展示字段不参与，
  * 改教室不会换 UID；改名/改时间/改周次/换学期起点时 UID 变化是新事件，符合日历语义。
  *
- * 完全相同语义的多门课（真重复行）按出现顺序追加稳定序号（1、2、…）后再哈希，保证不碰撞且多次导出稳定；
- * 极少数哈希前缀碰撞会用稳定盐值重算直到唯一。前缀固定 24 位十六进制（96 bit），
- * 连同 `-w<week>@haiyu-schedule.local` 全长 <= 52 字节，远低于 RFC 5545 的 75 octets 折行阈值。
+ * D6：周次语义只取课程自身存储的 [CourseItem.weeks]，**不再按设置里的「总周数」过滤**。totalWeeks 是展示/排程范围，
+ * 调小或调大它只应改变导出展开的事件范围，不应让既有事件的 UID 漂移（否则重新导出再导入同一系统日历会按新 UID
+ * 新增一整套重复事件）。脏数据里的 0/负数周次从不产生事件，也不参与语义键。
+ *
+ * 完全相同语义的多门课（真重复行）按出现顺序追加稳定序号（1、2、…）后再哈希，保证不碰撞且多次导出稳定。
+ * 已知边界：删除排在前面的同语义重复课会让后面那门的序号前移、UID 随之改变（旧 UID 事件会留在日历里，需要手动清理），
+ * 因为 [CourseItem] 没有跨同步稳定且可区分的来源标识。极少数哈希前缀碰撞会用稳定盐值重算直到唯一。
+ * 前缀固定 24 位十六进制（96 bit），连同 `-w<week>@haiyu-schedule.local` 全长 <= 52 字节，远低于 RFC 5545 的 75 octets 折行阈值。
  */
 internal fun buildStableIcsCourseUidBases(
     courses: List<CourseItem>,
     semesterStartMonday: LocalDate,
-    maxWeek: Int = IMPORT_MAX_TOTAL_WEEKS
+    // 兼容旧调用（旧测试/调用点传 maxWeek）：D6 起该参数不参与 UID 语义键，仅保留签名不改调用方。
+    @Suppress("UNUSED_PARAMETER") legacyMaxWeek: Int = IMPORT_MAX_TOTAL_WEEKS
 ): List<String> {
     val occurrenceBySemantic = HashMap<String, Int>()
     val usedBases = HashMap<String, String>()
     return courses.map { course ->
-        val effectiveWeeks = course.weeks
+        val semanticWeeks = course.weeks
             .asSequence()
-            .filter { it in 1..maxWeek }
+            .filter { it > 0 }
             .distinct()
             .sorted()
             .joinToString(",")
@@ -52,7 +58,7 @@ internal fun buildStableIcsCourseUidBases(
             course.dayOfWeek.toString(),
             course.startSection.toString(),
             course.endSection.toString(),
-            effectiveWeeks,
+            semanticWeeks,
             course.rescheduleMoveId.trim()
         ).joinToString("\u001F")
         val occurrence = (occurrenceBySemantic[semantic] ?: 0) + 1
@@ -136,8 +142,9 @@ object IcsExporter {
         sb.append("X-WR-CALNAME:海屿空间-${escapeIcs(snapshot.settings.academicYearLabel)}\r\n")
         sb.append("X-WR-TIMEZONE:Asia/Shanghai\r\n")
 
-        // UID 跨同步稳定：按语义字段哈希，不依赖每次同步都重新生成的随机 course.id（S3）。
-        val uidBases = buildStableIcsCourseUidBases(snapshot.courses, startMonday, safeTotalWeeks)
+        // UID 跨同步稳定：按语义字段哈希，不依赖每次同步都重新生成的随机 course.id（S3）；
+        // D6：UID 语义键不读取 totalWeeks，仅按课程自身周次计算；事件范围仍由下方 safeTotalWeeks 决定展开哪些周。
+        val uidBases = buildStableIcsCourseUidBases(snapshot.courses, startMonday)
         snapshot.courses.forEachIndexed { courseIndex, course ->
             // 星期越界（非 1..7）的脏课程不生成事件，避免把日期推到本周之外。
             if (course.dayOfWeek !in IMPORT_MIN_DAY_OF_WEEK..IMPORT_MAX_DAY_OF_WEEK) return@forEachIndexed

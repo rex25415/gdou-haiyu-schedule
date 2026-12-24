@@ -10,6 +10,10 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 
+/** D3：示例态拒绝「立即备份」时返回给用户的明确中文原因（UI 直接把 failure.message 作为 toast）。 */
+internal const val DEMO_MODE_BACKUP_REJECTED_REASON =
+    "当前为示例课表（仅供体验），不会保存自动快照；请先同步真实课表或导入同学分享码"
+
 /**
  * 操作前自动快照（撤销）与「数据时光机」多版本自动备份的编排。
  *
@@ -308,21 +312,38 @@ internal class RepositoryBackupCoordinator(
         }
     }
 
-    /** 数据时光机「立即备份」：把当前状态保存为一份手动自动快照；空/无学业数据时返回明确失败。 */
+    /**
+     * 数据时光机「立即备份」：把当前状态保存为一份手动自动快照；空/无学业数据时返回明确失败。
+     * D3：示例态（[AppSettings.demoDataActive]）不是真实学业数据——拒绝写入并返回明确原因，
+     * 避免示例快照挤占 12 份配额、把真实历史快照挤掉。
+     */
     fun createManualAutoBackup(): Result<AutoBackupInfo> {
         return try {
+            var rejectedReason: String? = null
             val saved = synchronized(stateLock) {
                 val current = currentState()
+                if (current.settings.demoDataActive) {
+                    rejectedReason = DEMO_MODE_BACKUP_REJECTED_REASON
+                    return@synchronized null
+                }
                 if (!current.hasRecoverableBackupContent()) return@synchronized null
                 val result = withAutoStore {
-                    autoBackupStore.saveWithList(current, AUTO_BACKUP_REASON_MANUAL, System.currentTimeMillis())
+                    // D5：「立即备份」语义是用户主动要一份新快照——即使内容与最新一份相同也强制新建
+                    // （dedupeSameContent = false），不再静默复用旧快照却提示“已保存一份自动快照”；
+                    // 每日自动备份的去重逻辑保持不变。
+                    autoBackupStore.saveWithList(
+                        current,
+                        AUTO_BACKUP_REASON_MANUAL,
+                        System.currentTimeMillis(),
+                        dedupeSameContent = false
+                    )
                 }
                 result?.also { publishAutoBackupsLocked(it.all) }?.saved
             }
-            if (saved == null) {
-                Result.failure(IllegalArgumentException("当前没有可备份的课表/成绩等数据"))
-            } else {
-                Result.success(saved)
+            when {
+                saved != null -> Result.success(saved)
+                rejectedReason != null -> Result.failure(IllegalArgumentException(rejectedReason!!))
+                else -> Result.failure(IllegalArgumentException("当前没有可备份的课表/成绩等数据"))
             }
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("立即备份失败：${e.message ?: "未知错误"}"))
@@ -350,6 +371,8 @@ internal class RepositoryBackupCoordinator(
     fun ensureDailyAutoBackupIfNeeded(nowMs: Long = System.currentTimeMillis()): AutoBackupInfo? {
         return try {
             if (nowMs <= 0L) return null
+            // D3：示例态不是真实学业数据——不写「每日自动备份」、不触发 12 份裁剪，也不消费初始扫描缓存。
+            if (currentState().settings.demoDataActive) return null
             for (attempt in 0 until 2) {
                 var startRevision = 0L
                 val cachedOrNull = synchronized(stateLock) {
@@ -359,6 +382,7 @@ internal class RepositoryBackupCoordinator(
                     reusable
                 }
                 val current = currentState()
+                if (current.settings.demoDataActive) return null
                 if (!current.hasRecoverableBackupContent()) return null
                 val scan = cachedOrNull ?: withAutoStore { autoBackupStore.scan() }
                 // 今天已有「每日自动备份」→ 无需再算整份快照哈希。

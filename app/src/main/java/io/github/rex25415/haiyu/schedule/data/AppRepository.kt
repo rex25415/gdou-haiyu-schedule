@@ -808,6 +808,30 @@ class AppRepository internal constructor(
         }
     }
 
+    /**
+     * 退出示例课表（原子：一次计算、一次 persist）：清掉示例课程与示例项，保留示例态期间真实同步落库的
+     * 非示例成绩/考试/DDL/等级考，并把学期标签/开学日/总周数复位为调用方给的推断默认值。
+     * 纯状态迁移见 [planExitDemoData]；非示例态为幂等空操作（不改状态、不落盘），返回是否发生了变更。
+     */
+    fun exitDemoData(
+        defaultLabel: String,
+        defaultStartDate: String,
+        defaultTotalWeeks: Int = 20
+    ): Boolean {
+        return synchronized(stateLock) {
+            val current = _state.value
+            val next = planExitDemoData(current, defaultLabel, defaultStartDate, defaultTotalWeeks)
+            if (next == current) return@synchronized false
+            // 与 clearAllAcademicData 一致：真实态才写单槽撤销快照，示例态保留「加载示例前」的真实数据撤销槽。
+            if (shouldSaveUndoSnapshotBeforeBulkOverwrite(current)) {
+                saveSafetySnapshot("退出示例课表")
+            }
+            suppressNextExamHistoryForTermSwitch = false
+            persist(next)
+            true
+        }
+    }
+
     private fun nextColorForName(name: String, existing: List<CourseItem>): Int {
         existing.firstOrNull { it.name.trim() == name.trim() && it.colorIndex >= 0 }?.let {
             return it.colorIndex
