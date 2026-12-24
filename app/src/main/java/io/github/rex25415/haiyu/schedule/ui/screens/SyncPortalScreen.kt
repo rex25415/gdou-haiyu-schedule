@@ -104,6 +104,7 @@ import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
 import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
 import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
 import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
+import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
@@ -203,14 +204,20 @@ fun SyncPortalScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // L7：首帧选路读取新鲜探针（45s 内且同网络指纹），由纯函数裁决：
+    // 探针确认校园网可直连时绝不因默认 preferOffCampusChannel / 空缓存先选 WebVPN。
+    val entryFreshProbe = remember {
+        NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+    }
     var activeChannel by remember {
         mutableStateOf(
-            when {
-                nativeEngine.lastReadyChannel == SyncChannel.ON_CAMPUS -> SyncChannel.ON_CAMPUS
-                nativeEngine.lastReadyChannel == SyncChannel.WEBVPN -> SyncChannel.WEBVPN
-                NetworkChannelProbe.shouldPreferOffCampusImmediately(context) || settings.preferOffCampusChannel -> SyncChannel.WEBVPN
-                else -> SyncChannel.ON_CAMPUS
-            }
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = nativeEngine.lastReadyChannel,
+                preferOffCampusChannel = settings.preferOffCampusChannel,
+                freshProbeState = entryFreshProbe?.state,
+                cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                preferLegacyWfw = settings.preferLegacyWfw
+            )
         )
     }
     var manualChannelSelected by remember { mutableStateOf(false) }
@@ -239,7 +246,7 @@ fun SyncPortalScreen(
 
     var networkProbe by remember {
         mutableStateOf(
-            NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+            entryFreshProbe
                 ?: NetworkProbeResult(state = CampusNetworkState.PROBING, isOnWifi = false)
         )
     }
@@ -782,12 +789,17 @@ fun SyncPortalScreen(
                 onUpdateChannelPrefs(true, settings.preferDesktopUa, false)
                 verifySessionNow(SyncChannel.WEBVPN, true, false, false, "正在连接校外通道...")
             } else if (
-                probe.state == CampusNetworkState.ON_CAMPUS_DIRECT_READY &&
-                activeChannel.isOffCampus &&
-                !manualChannelSelected &&
-                !lastWebVpnDenied
+                PortalChannelSelection.shouldAutoRestoreToCampus(
+                    probeState = probe.state,
+                    currentlyOffCampus = activeChannel.isOffCampus,
+                    manualChannelSelected = manualChannelSelected,
+                    sessionReady = sessionState == PortalSessionUiState.READY,
+                    lastWebVpnDenied = lastWebVpnDenied
+                )
             ) {
+                // L9：被拒后回到校园网 Wi-Fi 也必须能自动恢复直连；切换时清理拒绝状态与偏好。
                 activeChannel = SyncChannel.ON_CAMPUS
+                lastWebVpnDenied = false
                 lastAuthResumeUrl = SyncChannel.ON_CAMPUS.authStartUrl()
                 onUpdateChannelPrefs(false, settings.preferDesktopUa, false)
                 verifySessionNow(SyncChannel.ON_CAMPUS, true, false, false, "正在连接校园网教务...")

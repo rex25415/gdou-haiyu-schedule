@@ -1,0 +1,238 @@
+package io.github.rex25415.haiyu.schedule
+
+import io.github.rex25415.haiyu.schedule.sync.CampusNetworkState
+import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
+import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * 第 11 轮登录链路纯函数 + 接线护栏（r11-login-flow）。
+ * 行为断言直接调用生产纯函数 [PortalChannelSelection]；源码护栏仅用于确认页面/首页快刷确实接到这些函数，
+ * 不替代行为测试。
+ */
+class Round11LoginFlowTest {
+
+    // ---------- L7：初始通道（校园网优先，默认偏好/空缓存不得先弹 WebVPN） ----------
+
+    @Test
+    fun freshCampusProbeWinsOverNewInstallDefaultPreference() {
+        // 新装：preferOffCampusChannel 默认 true、无缓存、无 lastReady；探针新鲜结果=校园网可直连。
+        val resolved = PortalChannelSelection.resolveInitialChannel(
+            lastReadyChannel = null,
+            preferOffCampusChannel = true,
+            freshProbeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            cellularOnly = false
+        )
+        assertEquals(SyncChannel.ON_CAMPUS, resolved)
+    }
+
+    @Test
+    fun freshCampusProbeWinsOverPreviousWebVpnLastReadyChannel() {
+        val resolved = PortalChannelSelection.resolveInitialChannel(
+            lastReadyChannel = SyncChannel.WEBVPN,
+            preferOffCampusChannel = true,
+            freshProbeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            cellularOnly = false
+        )
+        assertEquals(SyncChannel.ON_CAMPUS, resolved)
+    }
+
+    @Test
+    fun cellularOnlyDefaultsToWebVpn() {
+        val resolved = PortalChannelSelection.resolveInitialChannel(
+            lastReadyChannel = null,
+            preferOffCampusChannel = false,
+            freshProbeState = null,
+            cellularOnly = true
+        )
+        assertEquals(SyncChannel.WEBVPN, resolved)
+        // 纯蜂窝时即使上次成功记录是校园网直连，也应先走校外通道。
+        assertEquals(
+            SyncChannel.WEBVPN,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = SyncChannel.ON_CAMPUS,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+                cellularOnly = true
+            )
+        )
+    }
+
+    @Test
+    fun offCampusProbeDefaultsToWebVpn() {
+        val resolved = PortalChannelSelection.resolveInitialChannel(
+            lastReadyChannel = null,
+            preferOffCampusChannel = true,
+            freshProbeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+            cellularOnly = false
+        )
+        assertEquals(SyncChannel.WEBVPN, resolved)
+    }
+
+    @Test
+    fun manualWebVpnSelectionIsPreservedEvenWhenCampusProbeReady() {
+        val resolved = PortalChannelSelection.resolveInitialChannel(
+            lastReadyChannel = null,
+            preferOffCampusChannel = true,
+            freshProbeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            cellularOnly = false,
+            manualOffCampusSelected = true
+        )
+        assertEquals(SyncChannel.WEBVPN, resolved)
+    }
+
+    @Test
+    fun unknownProbeOnWifiDoesNotPreselectWebVpnFromDefaultPreference() {
+        // 无新鲜探针（空缓存 / 探测中）且非蜂窝：不得因默认 preferOffCampusChannel=true 先弹 WebVPN。
+        for (state in listOf(null, CampusNetworkState.PROBING, CampusNetworkState.OFFLINE_OR_BLOCKED)) {
+            val resolved = PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = null,
+                preferOffCampusChannel = true,
+                freshProbeState = state,
+                cellularOnly = false
+            )
+            assertEquals("state=$state", SyncChannel.ON_CAMPUS, resolved)
+        }
+    }
+
+    @Test
+    fun lastReadyChannelStillHonoredWithoutFreshProbe() {
+        assertEquals(
+            SyncChannel.ON_CAMPUS,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = SyncChannel.ON_CAMPUS,
+                preferOffCampusChannel = true,
+                freshProbeState = null,
+                cellularOnly = false
+            )
+        )
+        assertEquals(
+            SyncChannel.WEBVPN,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = SyncChannel.WEBVPN,
+                preferOffCampusChannel = true,
+                freshProbeState = null,
+                cellularOnly = false
+            )
+        )
+        assertEquals(
+            SyncChannel.WFW_LEGACY,
+            PortalChannelSelection.resolveInitialChannel(
+                lastReadyChannel = SyncChannel.WFW_LEGACY,
+                preferOffCampusChannel = true,
+                freshProbeState = CampusNetworkState.OFF_CAMPUS_ONLY,
+                cellularOnly = false
+            )
+        )
+    }
+
+    // ---------- L9：探针自动恢复校园网直连，不被拒绝状态阻挡 ----------
+
+    @Test
+    fun autoRestoreOnCampusReadyEvenAfterWebVpnDenied() {
+        val restore = PortalChannelSelection.shouldAutoRestoreToCampus(
+            probeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+            currentlyOffCampus = true,
+            manualChannelSelected = false,
+            sessionReady = false,
+            lastWebVpnDenied = true
+        )
+        assertTrue("被 WebVPN 拒绝后回到校园网 Wi-Fi，应自动恢复校园网直连", restore)
+    }
+
+    @Test
+    fun autoRestoreRespectsManualSelectionAndReadySession() {
+        assertFalse(
+            "用户手动选的校外通道不得被探针自动切走",
+            PortalChannelSelection.shouldAutoRestoreToCampus(
+                probeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+                currentlyOffCampus = true,
+                manualChannelSelected = true,
+                sessionReady = false
+            )
+        )
+        assertFalse(
+            "已连接时不自动重验",
+            PortalChannelSelection.shouldAutoRestoreToCampus(
+                probeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+                currentlyOffCampus = true,
+                manualChannelSelected = false,
+                sessionReady = true
+            )
+        )
+        assertFalse(
+            "已在校园网通道无需恢复",
+            PortalChannelSelection.shouldAutoRestoreToCampus(
+                probeState = CampusNetworkState.ON_CAMPUS_DIRECT_READY,
+                currentlyOffCampus = false,
+                manualChannelSelected = false,
+                sessionReady = false
+            )
+        )
+        for (state in listOf(null, CampusNetworkState.PROBING, CampusNetworkState.OFF_CAMPUS_ONLY, CampusNetworkState.OFFLINE_OR_BLOCKED)) {
+            assertFalse(
+                "state=$state 不得恢复校园网直连",
+                PortalChannelSelection.shouldAutoRestoreToCampus(
+                    probeState = state,
+                    currentlyOffCampus = true,
+                    manualChannelSelected = false,
+                    sessionReady = false
+                )
+            )
+        }
+    }
+
+    // ---------- 源码接线护栏（tripwire，非行为证明） ----------
+
+    private fun mainDir(): File {
+        var dir = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(4) {
+            val direct = File(dir, "src/main")
+            if (File(direct, "java").isDirectory) return direct
+            val nested = File(dir, "app/src/main")
+            if (File(nested, "java").isDirectory) return nested
+            dir = dir.parentFile ?: return@repeat
+        }
+        error("无法定位 app/src/main（user.dir=${System.getProperty("user.dir")}）")
+    }
+
+    private fun readMain(relative: String): String = File(mainDir(), relative).readText(Charsets.UTF_8)
+
+    @Test
+    fun syncPortalScreenInitialChannelUsesFreshProbePureFunction() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        assertTrue(src.contains("PortalChannelSelection.resolveInitialChannel("))
+        assertTrue(src.contains("getFreshCachedProbe(context, maxAgeMs = 45_000L)"))
+        assertTrue(
+            "初始选路不得再直接用 preferOffCampusChannel 二元决定 WEBVPN",
+            !src.contains("NetworkChannelProbe.shouldPreferOffCampusImmediately(context) || settings.preferOffCampusChannel")
+        )
+    }
+
+    @Test
+    fun homeQuickRefreshUsesFreshProbePureFunction() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppSync.kt")
+        assertTrue(src.contains("PortalChannelSelection.resolveInitialChannel("))
+        assertTrue(src.contains("NetworkChannelProbe.getFreshCachedProbe(context"))
+        assertTrue(
+            "快捷刷新不得再按上次通道/偏好二元直接选 WEBVPN",
+            !src.contains("else -> if (snap.settings.preferOffCampusChannel) SyncChannel.WEBVPN else SyncChannel.ON_CAMPUS")
+        )
+    }
+
+    @Test
+    fun probeAutoRestoreUsesPureFunctionAndClearsDeniedState() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        assertTrue(src.contains("PortalChannelSelection.shouldAutoRestoreToCampus("))
+        // 恢复分支内必须清理拒绝状态：定位调用后的分支片段并断言。
+        val idx = src.indexOf("PortalChannelSelection.shouldAutoRestoreToCampus(")
+        assertTrue(idx >= 0)
+        val branch = src.substring(idx, (idx + 1400).coerceAtMost(src.length))
+        assertTrue("恢复校园网直连后应清 lastWebVpnDenied", branch.contains("lastWebVpnDenied = false"))
+        assertTrue("恢复校园网直连后应写回 off-campus 偏好 false", branch.contains("onUpdateChannelPrefs(false, settings.preferDesktopUa, false)"))
+    }
+}
