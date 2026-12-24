@@ -5,6 +5,7 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
+import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
 import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
@@ -148,7 +149,8 @@ internal class HaiyuSyncController(
                         onSyncRequestedModeChange(0)
                         onSyncModeNonceIncrement()
                         onTabChange(1)
-                        showToast(outcome.reason)
+                        // L14：首页快刷先弹的 toast 与教务页同口径（被拒时用资格说明，不再先推荐企微扫码）。
+                        showToast(OffCampusAccessGuide.deniedReason(outcome.reason, outcome.isWebVpnDenied))
                     }
                     is QuickRefreshNativeOutcome.Error -> {
                         showToast(outcome.message)

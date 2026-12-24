@@ -316,7 +316,7 @@ fun SyncPortalScreen(
 
     fun openDiagnosticDialog() {
         diagnosticDialogText = OffCampusAccessGuide.buildDiagnosticText(
-            channelLabel = activeChannel.label,
+            channelLabel = OffCampusAccessGuide.shortChannelLabel(activeChannel),
             sessionStateLabel = when (sessionState) {
                 PortalSessionUiState.READY -> "已连接"
                 PortalSessionUiState.CHECKING -> "连接中"
@@ -869,7 +869,7 @@ fun SyncPortalScreen(
         switchChannel(target)
     }
 
-    val shortChannelLabel = if (activeChannel == SyncChannel.ON_CAMPUS) "校园网直连" else "校外 WebVPN"
+    val shortChannelLabel = OffCampusAccessGuide.shortChannelLabel(activeChannel)
 
     Box(
         modifier = Modifier
@@ -1363,11 +1363,10 @@ fun SyncPortalScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (activeChannel.isOffCampus) {
-                                        "暂未连通学校 WebVPN：请检查流量 / Wi-Fi 后重测；校外使用无需连接校园网"
-                                    } else {
-                                        "暂未连通学校服务器，请检查 Wi-Fi 或先完成校园网认证（点此重测）"
-                                    },
+                                    text = OffCampusAccessGuide.offlineBannerText(
+                                        isOffCampusChannel = activeChannel.isOffCampus,
+                                        channelLabel = shortChannelLabel
+                                    ),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.weight(1f)
@@ -1467,8 +1466,9 @@ fun SyncPortalScreen(
                                             }
                                         ) {
                                             Text(
-                                                text = "校外 WebVPN",
-                                                fontSize = 13.sp,
+                                                text = "校外 WebVPN（需校园网权限）",
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 2,
                                                 softWrap = true,
@@ -1707,10 +1707,12 @@ fun SyncPortalScreen(
                                     // Single prominent primary login CTA
                                     Button(
                                         onClick = {
-                                            val targetCh = if (activeChannel == SyncChannel.ON_CAMPUS) SyncChannel.ON_CAMPUS else SyncChannel.WEBVPN
+                                            // L4：目标通道直接沿用当前通道（含 WFW 兼容通道），不再二元压成 WEBVPN；
+                                            // 续登 URL 跟随目标通道，避免清缓存后「WEBVPN 频道 + WFW 起始页」错配。
+                                            val target = PortalChannelSelection.primaryAuthTarget(activeChannel, lastAuthResumeUrl)
                                             openAuthSheet(
-                                                channel = targetCh,
-                                                resumeUrl = lastAuthResumeUrl.ifBlank { targetCh.authStartUrl() },
+                                                channel = target.channel,
+                                                resumeUrl = target.resumeUrl,
                                                 autoActionAfter = "all"
                                             )
                                         },
@@ -1953,7 +1955,7 @@ fun SyncPortalScreen(
                 pendingAutoActionAfterAuth = null
                 returnScheduleAfterQuickRefresh = false
                 manualChannelSelected = false
-                lastAuthResumeUrl = activeChannel.authStartUrl()
+                lastAuthResumeUrl = PortalChannelSelection.resumeUrlAfterClearingAuthCache(activeChannel)
                 sessionStatusHint = "已清除登录缓存，请重新认证"
                 onShowMessage("已退出教务账号并清除登录缓存，本地数据不受影响")
             }
@@ -1979,7 +1981,7 @@ fun SyncPortalScreen(
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
                     ) {
                         Text(
-                            text = "被 WebVPN 拒绝 / 看不懂？点此「校外访问资格自查」›",
+                            text = "不确定有没有校外权限？点此「校外访问资格自查」›",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )

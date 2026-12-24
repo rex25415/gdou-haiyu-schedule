@@ -65,4 +65,25 @@ object PortalChannelSelection {
         currentlyOffCampus &&
         !manualChannelSelected &&
         !sessionReady
+
+    /** 主登录 CTA 实际打开认证弹层时的通道与起始 URL（两者必须同属一个通道，WFW 亦然）。 */
+    data class PortalAuthTarget(
+        val channel: SyncChannel,
+        val resumeUrl: String
+    )
+
+    /**
+     * L4：未登录主 CTA 不再把通道压成「非校园网即 WEBVPN」的二元：
+     * 目标通道直接沿用当前 [activeChannel]（含 WFW 兼容通道），起始 URL 跟随该通道已有的续登地址；
+     * 续登地址为空时退回该通道的认证起点。
+     */
+    fun primaryAuthTarget(activeChannel: SyncChannel, lastAuthResumeUrl: String): PortalAuthTarget =
+        PortalAuthTarget(
+            channel = activeChannel,
+            resumeUrl = lastAuthResumeUrl.ifBlank { activeChannel.authStartUrl() }
+        )
+
+    /** L4：清除登录缓存后，续登地址随当前 [activeChannel] 重算，避免通道与 URL 错配。 */
+    fun resumeUrlAfterClearingAuthCache(activeChannel: SyncChannel): String =
+        activeChannel.authStartUrl()
 }

@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.sync.CampusNetworkState
+import io.github.rex25415.haiyu.schedule.sync.NetworkProbeResult
 import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
 import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
@@ -365,5 +366,109 @@ class Round11LoginFlowTest {
         val start = dialog.lastIndexOf("FlowRow(", idx)
         val block = dialog.substring(start, (idx + 1300).coerceAtMost(dialog.length))
         assertTrue("弹窗底部各 TextButton 需 >=48dp 命中", Regex("heightIn\\(min = 48\\.dp\\)").findAll(block).count() >= 3)
+    }
+
+    // ---------- L12 / L4 / L14：文案口径与通道/URL 一致性 ----------
+
+    @Test
+    fun shortChannelLabelDistinguishesWfwAndMatchesMainCardAndDiagnostics() {
+        assertEquals("校园网直连", OffCampusAccessGuide.shortChannelLabel(SyncChannel.ON_CAMPUS))
+        assertEquals("校外 WebVPN", OffCampusAccessGuide.shortChannelLabel(SyncChannel.WEBVPN))
+        val wfw = OffCampusAccessGuide.shortChannelLabel(SyncChannel.WFW_LEGACY)
+        assertTrue("WFW 短标签必须显示兼容通道而不是冒充 WebVPN", wfw.contains("兼容通道"))
+        assertFalse(wfw.contains("WebVPN"))
+        val screen = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        assertTrue("主卡短标签使用统一 helper", screen.contains("val shortChannelLabel = OffCampusAccessGuide.shortChannelLabel(activeChannel)"))
+        assertTrue("诊断通道标签须与主卡同源", screen.contains("channelLabel = OffCampusAccessGuide.shortChannelLabel(activeChannel)"))
+    }
+
+    @Test
+    fun offlineBannerNoLongerPromisesPermissionFreeOffCampusAccess() {
+        val off = OffCampusAccessGuide.offlineBannerText(
+            isOffCampusChannel = true,
+            channelLabel = OffCampusAccessGuide.shortChannelLabel(SyncChannel.WEBVPN)
+        )
+        assertFalse("旧句『校外使用无需连接校园网』不得再现", off.contains("校外使用无需连接校园网"))
+        assertTrue("应说明 WebVPN 仍需账号已开通权限", off.contains("WebVPN 仍需账号已开通校园网 / VPN 权限"))
+        assertTrue("应给出回校直连出路", off.contains("回校直连"))
+        assertTrue("应给出同班分享码出路", off.contains("导入同班分享码"))
+        val wfw = OffCampusAccessGuide.offlineBannerText(
+            isOffCampusChannel = true,
+            channelLabel = OffCampusAccessGuide.shortChannelLabel(SyncChannel.WFW_LEGACY)
+        )
+        assertTrue("WFW 断网横幅也显示兼容通道，而不是冒充 WebVPN", wfw.contains("兼容通道"))
+        val campus = OffCampusAccessGuide.offlineBannerText(
+            isOffCampusChannel = false,
+            channelLabel = OffCampusAccessGuide.shortChannelLabel(SyncChannel.ON_CAMPUS)
+        )
+        assertTrue(campus.contains("校园网认证"))
+    }
+
+    @Test
+    fun diagnosticTextDescribesOffCampusProbeAsEntryReachabilityNotPermission() {
+        val text = OffCampusAccessGuide.buildDiagnosticText(
+            channelLabel = OffCampusAccessGuide.shortChannelLabel(SyncChannel.WEBVPN),
+            sessionStateLabel = "未登录",
+            sessionLatencyMs = null,
+            probe = NetworkProbeResult(state = CampusNetworkState.OFF_CAMPUS_ONLY, isOnWifi = false, wfwLatencyMs = 90L),
+            cellularOnly = false,
+            termLabel = "2026-2027 第一学期",
+            yearCode = "2026",
+            semesterCode = "3",
+            freshness = "尚未同步",
+            cachedMenuCount = 0,
+            lastDiagnosticBrief = null,
+            lastWebVpnDenied = false,
+            sessionReady = false
+        )
+        assertTrue("只能说明网关入口可达，权限另验", text.contains("校外网关入口可达（账号权限另验）"))
+        assertFalse("不得把门户根可达说成通道可用", text.contains("校外通道可用（需 WebVPN）"))
+    }
+
+    @Test
+    fun primaryAuthTargetAndClearedResumeUrlFollowActiveChannelIncludingWfw() {
+        for (channel in SyncChannel.values()) {
+            val clearedUrl = PortalChannelSelection.resumeUrlAfterClearingAuthCache(channel)
+            assertEquals("清缓存后的续登地址应属于当前通道 $channel", channel.authStartUrl(), clearedUrl)
+            val target = PortalChannelSelection.primaryAuthTarget(channel, clearedUrl)
+            assertEquals("主 CTA 目标通道不得被二元压成 WEBVPN", channel, target.channel)
+            assertEquals("主 CTA 起始 URL 必须与目标通道同源", channel.authStartUrl(), target.resumeUrl)
+            assertEquals(
+                "续登地址为空时退回当前通道认证起点",
+                channel.authStartUrl(),
+                PortalChannelSelection.primaryAuthTarget(channel, "").resumeUrl
+            )
+        }
+        // WFW 场景具体断言：不再出现 WEBVPN 频道 + WFW CAS 起始页的错配。
+        val wfwCleared = PortalChannelSelection.resumeUrlAfterClearingAuthCache(SyncChannel.WFW_LEGACY)
+        val wfwTarget = PortalChannelSelection.primaryAuthTarget(SyncChannel.WFW_LEGACY, wfwCleared)
+        assertEquals(SyncChannel.WFW_LEGACY, wfwTarget.channel)
+        assertEquals(SyncChannel.WFW_LEGACY.authStartUrl(), wfwTarget.resumeUrl)
+        assertTrue(wfwTarget.resumeUrl != SyncChannel.WEBVPN.authStartUrl())
+        // 已有自定义续登地址时保持原样。
+        val custom = "https://jw.gdou.edu.cn/sso/jziotlogin"
+        assertEquals(custom, PortalChannelSelection.primaryAuthTarget(SyncChannel.ON_CAMPUS, custom).resumeUrl)
+    }
+
+    @Test
+    fun screenAndHomeWireL4L12L14Fixes() {
+        val screen = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        assertTrue(screen.contains("PortalChannelSelection.primaryAuthTarget(activeChannel, lastAuthResumeUrl)"))
+        assertTrue(screen.contains("PortalChannelSelection.resumeUrlAfterClearingAuthCache(activeChannel)"))
+        assertFalse(
+            "主 CTA 不得再把除校园网外一律压成 WEBVPN",
+            screen.contains("val targetCh = if (activeChannel == SyncChannel.ON_CAMPUS) SyncChannel.ON_CAMPUS else SyncChannel.WEBVPN")
+        )
+        assertTrue("分段标签应说明 WebVPN 需校园网权限", screen.contains("\"校外 WebVPN（需校园网权限）\""))
+        assertTrue("断网横幅使用统一 helper", screen.contains("OffCampusAccessGuide.offlineBannerText("))
+        assertTrue(screen.contains("不确定有没有校外权限？点此「校外访问资格自查」›"))
+        assertFalse("诊断入口不再只对被拒者说话", screen.contains("被 WebVPN 拒绝 / 看不懂？"))
+
+        val home = readMain("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppSync.kt")
+        assertTrue(
+            "首页快刷 denied toast 须用 deniedReason 归一",
+            home.contains("showToast(OffCampusAccessGuide.deniedReason(outcome.reason, outcome.isWebVpnDenied))")
+        )
+        assertFalse("首页快刷不得再直接展示引擎旧 reason", home.contains("showToast(outcome.reason)"))
     }
 }
