@@ -423,11 +423,12 @@ class Round11LoginCoreTest {
     }
 
     @Test
-    fun webSheetLoginStateRequiresPositiveTitleOrDomEvidenceAfterFinished() {
+    fun webSheetLoginStateRequiresPortalHomeTitleAndPathOrDomEvidence() {
         val home = "https://jw.gdou.edu.cn/xtgl/index_initMenu.html"
         val webVpnHome = "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/xtgl/index_initMenu.html"
         val wfwHome = "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/xtgl/index_initMenu.html"
-        // URL-only + innocuous title must NOT be treated as logged in anymore (old resolveJwLoginState returned true).
+        val portalTitle = "教学管理信息服务平台"
+        // URL-only + innocuous/module titles must NOT be treated as logged in anymore (old resolveJwLoginState returned true).
         assertTrue(GdouSyncScript.resolveJwLoginState(home, "系统提示", null, domConfirmedLoggedIn = false))
         assertFalse(
             "unknown/non-login title without DOM evidence must not hand off",
@@ -435,30 +436,67 @@ class Round11LoginCoreTest {
         )
         assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(webVpnHome, "提示", null, domConfirmedLoggedIn = false))
         assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(wfwHome, "微门户", null, domConfirmedLoggedIn = false))
-        // Positive evidence: known logged-in JW title or DOM confirmed.
-        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(home, "教学管理信息服务平台", null, domConfirmedLoggedIn = false))
-        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(webVpnHome, "学生课表查询", null, domConfirmedLoggedIn = false))
-        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(wfwHome, "教学管理信息服务平台", null, domConfirmedLoggedIn = false))
-        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(home, "系统提示", null, domConfirmedLoggedIn = true))
-        // Error/permission/intercept titles never hand off, even on non-login URL or DOM claimed.
-        assertFalse(
-            GdouSyncScript.resolveWebSheetJwLoginState(
-                "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}/xtgl/index_initMenu.html",
-                "访问被拒绝",
-                null,
-                domConfirmedLoggedIn = false
-            )
+
+        // F2：模块名标题（旧白名单过宽）出现在非登录模块页且无 DOM 证据时不得交接，必须走 DOM 探针。
+        val wvBase = "https://webvpn.gdou.edu.cn/https/${GdouSyncScript.WEBVPN_JW_HEX}"
+        val moduleCases = listOf(
+            "$wvBase/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005" to "学生成绩查询",
+            "$wvBase/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005" to "成绩查询",
+            "$wvBase/cjcx/djkscx_cxXsDjksxxIndex.html?gnmkdm=N305010" to "等级考试成绩查询",
+            "$wvBase/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default" to "学生课表查询",
+            "$wvBase/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default" to "个人课表查询",
+            "$wvBase/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default" to "空教室查询",
+            "$wvBase/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105" to "考试信息查询",
+            "$wvBase/xspjgl/xspj_cxXspjIndex.html?gnmkdm=N401605" to "选课学分"
         )
+        for ((url, moduleTitle) in moduleCases) {
+            assertFalse(
+                "module title '$moduleTitle' on non-login module page without DOM must wait for DOM probe",
+                GdouSyncScript.resolveWebSheetJwLoginState(url, moduleTitle, null, domConfirmedLoggedIn = false)
+            )
+            assertFalse("module title '$moduleTitle' alone is not portal-home title", GdouSyncScript.hasConfirmedJwPortalTitle(moduleTitle))
+            assertFalse("module URL is not portal home path: $url", GdouSyncScript.isConfirmedJwPortalHomeUrl(url))
+        }
+        // 权限页 / 评教拦截页的 HTML 没有已登录教务模块 DOM；标题为模块名也不会提前 HANDOFF。
+        val permissionHtml = """<html><head><title>学生成绩查询</title></head><body>您没有权限访问该资源</body></html>"""
+        val evalHtml = """<html><head><title>学生课表查询</title></head><body>你有课程未通过，请点击查看详情并确认后方可进行后续操作</body></html>"""
+        assertFalse(GdouSyncHtmlParser.hasJwModuleDom(permissionHtml))
+        assertFalse(GdouSyncHtmlParser.hasJwModuleDom(evalHtml))
+        val gradeUrl = "$wvBase/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"
+        assertTrue("legacy resolver is title-permissive for module pages", GdouSyncScript.resolveJwLoginState(gradeUrl, "学生成绩查询", null, false))
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(gradeUrl, "学生成绩查询", null, false))
+        assertFalse(
+            "portal-home title on a module path must not bypass DOM probe",
+            GdouSyncScript.resolveWebSheetJwLoginState(gradeUrl, portalTitle, null, false)
+        )
+        assertFalse(
+            "module title on portal-home path must not bypass DOM probe",
+            GdouSyncScript.resolveWebSheetJwLoginState(home, "学生成绩查询", null, false)
+        )
+
+        // Positive title evidence: 仅「门户首页路径 + 门户首页专属标题」（含直连/WebVPN/WFW 代理首页）即时交接。
+        assertTrue(GdouSyncScript.hasConfirmedJwPortalTitle(portalTitle))
+        assertTrue(GdouSyncScript.hasConfirmedJwPortalTitle(" $portalTitle \n"))
+        assertFalse(GdouSyncScript.hasConfirmedJwPortalTitle("$portalTitle - 访问被拒绝"))
+        assertTrue(GdouSyncScript.isConfirmedJwPortalHomeUrl(home))
+        assertTrue(GdouSyncScript.isConfirmedJwPortalHomeUrl(webVpnHome))
+        assertTrue(GdouSyncScript.isConfirmedJwPortalHomeUrl(wfwHome))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(home, portalTitle, null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(webVpnHome, portalTitle, null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(wfwHome, portalTitle, null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(gradeUrl, "学生成绩查询", null, domConfirmedLoggedIn = true))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(home, "系统提示", null, domConfirmedLoggedIn = true))
+
+        // Error/permission/intercept titles never hand off, even on portal-home URL or DOM claimed.
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(webVpnHome, "访问被拒绝", null, domConfirmedLoggedIn = false))
         assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(home, "访问出错", null, domConfirmedLoggedIn = true))
         assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(home, "502 Bad Gateway", null, domConfirmedLoggedIn = true))
         // Login/ticket forwarding and bare entry paths still require real DOM confirmation.
         val loginUrl = "https://wfw.gdou.edu.cn/https://jw.gdou.edu.cn/xtgl/login_slogin.html"
-        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, "教学管理信息服务平台", null, domConfirmedLoggedIn = false))
-        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, "教学管理信息服务平台", null, domConfirmedLoggedIn = true))
-        assertFalse(
-            GdouSyncScript.resolveWebSheetJwLoginState(GdouSyncScript.URL_WEBVPN_JW_ENTRY, "教学管理信息服务平台", null, domConfirmedLoggedIn = false)
-        )
-        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(home, "教学管理信息服务平台", "页面加载失败", domConfirmedLoggedIn = true))
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, portalTitle, null, domConfirmedLoggedIn = false))
+        assertTrue(GdouSyncScript.resolveWebSheetJwLoginState(loginUrl, portalTitle, null, domConfirmedLoggedIn = true))
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(GdouSyncScript.URL_WEBVPN_JW_ENTRY, portalTitle, null, domConfirmedLoggedIn = false))
+        assertFalse(GdouSyncScript.resolveWebSheetJwLoginState(home, portalTitle, "页面加载失败", domConfirmedLoggedIn = true))
     }
 
     @Test
