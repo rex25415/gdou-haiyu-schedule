@@ -2,8 +2,10 @@ package io.github.rex25415.haiyu.schedule.sync
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -74,7 +76,8 @@ internal class SyncSessionGuard {
         } else {
             withContext(SyncOperationEpoch(opEpoch)) { block() }
         }
-        return if (sessionEpoch.get() != opEpoch) onAborted() else result
+        // N4：退出登录（代次变化）或本操作协程被取消/切走，都不得再把结果交给上层落库/展示为成功。
+        return if (sessionEpoch.get() != opEpoch || !currentCoroutineContext().isActive) onAborted() else result
     }
 
     /**
@@ -143,13 +146,33 @@ internal class SyncSessionGuard {
      * 仅当会话代次仍为 [epoch] 时，在提交锁内执行 [block]（Cookie 写入、缓存提交、warm 标记）。
      * 返回 true 表示已提交；false 表示期间发生过退出登录，调用方不得再提交/标记成功。
      */
-    fun commitIfEpoch(epoch: Long, block: () -> Unit): Boolean = synchronized(commitLock) {
-        if (sessionEpoch.get() != epoch) {
+    /**
+     * 仅当会话代次仍为 [epoch]、且 [isActive]（若提供）仍为 true 时，在提交锁内执行 [block]
+     * （Cookie 写入、缓存提交、warm 标记）。返回 true 表示已提交；false 表示期间发生过退出登录
+     * 或调用方协程已取消，调用方不得再提交/标记成功。
+     */
+    fun commitIfEpoch(
+        epoch: Long,
+        isActive: () -> Boolean = { true },
+        block: () -> Unit
+    ): Boolean = synchronized(commitLock) {
+        if (sessionEpoch.get() != epoch || !isActive()) {
             false
         } else {
             block()
             true
         }
+    }
+
+    /**
+     * N4：协程上下文感知的提交门控。除代次外同时校验当前协程 [Job.isActive]：
+     * - 被取消（非退出登录）的旧 verify / 同步请求即使阻塞响应随后才返回，也不能写 Cookie、markVerified、
+     *   写 lastReadyChannel 或任何缓存（取消不会递增 sessionEpoch）；
+     * - 与退出登录共用同一把提交锁与 sessionEpoch，二者仍是严格二选一。
+     */
+    suspend fun commitIfActive(epoch: Long, block: () -> Unit): Boolean {
+        val job = currentCoroutineContext()[Job]
+        return commitIfEpoch(epoch, isActive = { job?.isActive != false }, block = block)
     }
 
     fun isCurrent(epoch: Long): Boolean = sessionEpoch.get() == epoch

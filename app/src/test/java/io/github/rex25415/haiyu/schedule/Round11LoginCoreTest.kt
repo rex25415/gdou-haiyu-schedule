@@ -10,6 +10,8 @@ import io.github.rex25415.haiyu.schedule.sync.OffCampusLoginCopy
 import io.github.rex25415.haiyu.schedule.sync.SessionCheckResult
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.sync.QuickRefreshNativeOutcome
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,8 +21,12 @@ import java.io.BufferedInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 第 11 轮登录核心回归（r11-login-core）：
@@ -585,6 +591,72 @@ class Round11LoginCoreTest {
                 server.requests.none { it.path == "/sso/jziotlogin" || it.path == "/authserver/login" }
             )
             assertFalse("denied reason must not recommend WeCom QR: ${needs.reason}", needs.reason.contains("扫码"))
+        }
+    }
+
+    // ---------------- N4 ----------------
+
+    @Test
+    fun cancelledStaleVerifyCannotWriteCookiesMarkWarmOrOverwriteLastReadyChannel() = runBlocking {
+        val menuHits = AtomicInteger(0)
+        val staleRequestStarted = CountDownLatch(1)
+        val releaseStaleResponse = CountDownLatch(1)
+        MiniServer { req ->
+            when (req.path) {
+                "/xtgl/index_initMenu.html" -> {
+                    val hit = menuHits.incrementAndGet()
+                    if (hit == 1) {
+                        Resp(
+                            status = 200,
+                            body = menuHtml,
+                            headers = listOf("Set-Cookie" to "JSESSIONID=FIRST-OK; Path=/; HttpOnly")
+                        )
+                    } else {
+                        staleRequestStarted.countDown()
+                        releaseStaleResponse.await(5, TimeUnit.SECONDS)
+                        Resp(
+                            status = 200,
+                            body = menuHtml,
+                            headers = listOf("Set-Cookie" to "JSESSIONID=STALE-CANCELLED; Path=/; HttpOnly")
+                        )
+                    }
+                }
+                else -> Resp(status = 404, body = "not found")
+            }
+        }.use { server ->
+            val store = InMemoryGdouCookieStore()
+            val engine = GdouNativeSyncEngine(
+                cookieStore = store,
+                customBaseUrlOverride = server.baseUrl,
+                allowLoopbackForTest = true
+            )
+            // 先建立一个有效的 ON_CAMPUS 会话（warm + lastReadyChannel=ON_CAMPUS + 第一方 cookie）。
+            val first = engine.establishOrVerifySession(SyncChannel.ON_CAMPUS, forceReverify = true)
+            assertTrue("initial ON_CAMPUS verify should be Ready, got $first", first is SessionCheckResult.Ready)
+            assertEquals(SyncChannel.ON_CAMPUS, engine.lastReadyChannel)
+            assertTrue(engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+
+            // 第二次模拟旧通道/旧 verify 已在途，返回前被 cancel（不是 logout，epoch 不变）。
+            val staleResult = AtomicReference<Any?>(null)
+            val staleJob = launch(Dispatchers.Default) {
+                staleResult.set(engine.establishOrVerifySession(SyncChannel.WEBVPN, forceReverify = true))
+            }
+            assertTrue("stale verify request should reach the server", staleRequestStarted.await(5, TimeUnit.SECONDS))
+            staleJob.cancel()
+            releaseStaleResponse.countDown()
+            staleJob.join()
+
+            val cookies = store.getCookieHeader("${server.baseUrl}/").orEmpty()
+            assertTrue("existing valid cookie must remain: $cookies", cookies.contains("JSESSIONID=FIRST-OK"))
+            assertFalse("cancelled in-flight response must not write Set-Cookie: $cookies", cookies.contains("STALE-CANCELLED"))
+            assertFalse("cancelled verify must not mark its channel warm", engine.isSessionWarm(SyncChannel.WEBVPN))
+            assertEquals(
+                "cancelled verify must not overwrite lastReadyChannel",
+                SyncChannel.ON_CAMPUS,
+                engine.lastReadyChannel
+            )
+            assertTrue("prior ON_CAMPUS warm session must remain intact", engine.isSessionWarm(SyncChannel.ON_CAMPUS))
+            assertEquals("only the two expected menu requests may reach server", 2, menuHits.get())
         }
     }
 

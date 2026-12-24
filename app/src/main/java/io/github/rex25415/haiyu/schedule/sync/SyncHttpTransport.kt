@@ -160,6 +160,8 @@ internal class SyncHttpTransport(
             if (!sessionGuard.isCurrent(opEpoch)) return abortedHttpOutcome(urlStr)
             requestCounter.incrementAndGet()
             val outcome = executeHttpOnce(urlStr, method, channel, formBody, expectJson, timeoutMs, opEpoch)
+            // N4：阻塞 IO 返回后本协程若已被取消/切走，立即停止——不把响应交给上层，也不进入重试或提交。
+            currentCoroutineContext().ensureActive()
             lastOutcome = outcome
             if (!sessionGuard.isCurrent(opEpoch)) return abortedHttpOutcome(urlStr)
             val transient5xx = outcome.statusCode in listOf(502, 503, 504) ||
@@ -361,7 +363,7 @@ internal class SyncHttpTransport(
                 }
                 val setCookies = extractSetCookieHeaders(conn)
                 if (setCookies.isNotEmpty()) {
-                    val committed = sessionGuard.commitIfEpoch(opEpoch) {
+                    val committed = sessionGuard.commitIfActive(opEpoch) {
                         cookieStore.saveResponseCookies(currentUrl, setCookies)
                         for (raw in setCookies) {
                             val hc = parseSetCookieToHop(currentUrl, raw) ?: continue
@@ -506,7 +508,7 @@ internal class SyncHttpTransport(
             }
             val setCookies = extractSetCookieHeaders(conn)
             if (setCookies.isNotEmpty()) {
-                val saved = sessionGuard.commitIfEpoch(epochAtStart) {
+                val saved = sessionGuard.commitIfActive(epochAtStart) {
                     cookieStore.saveResponseCookies(reqUrl, setCookies)
                 }
                 if (!saved) return CasTicketMintResult.NetworkError("会话已退出，请求已作废")

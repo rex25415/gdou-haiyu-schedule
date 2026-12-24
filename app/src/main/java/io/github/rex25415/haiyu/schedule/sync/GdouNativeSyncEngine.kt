@@ -237,7 +237,7 @@ class GdouNativeSyncEngine(
     }
 
     private suspend fun ensureWfwJwProxyCookies() {
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             cookieStore.saveResponseCookies(
                 "${wfwRootUrl()}/",
                 listOf(
@@ -658,7 +658,7 @@ class GdouNativeSyncEngine(
                 engineLog(msg = "initMenuParsed ch=${channel.name} links=${discovered.dynamicLinks.size}")
             }
             val opEpoch = sessionGuard.operationEpoch()
-            val committed = sessionGuard.commitIfEpoch(opEpoch) {
+            val committed = sessionGuard.commitIfActive(opEpoch) {
                 menuCache[channel] = discovered
                 cacheRepo.markVerified(channel, elapsed)
                 lastReadyChannel = channel
@@ -760,7 +760,7 @@ class GdouNativeSyncEngine(
     private suspend fun markTermOptionsVerified(channel: SyncChannel, payload: TermOptionsPayload) {
         val opEpoch = sessionGuard.operationEpoch()
         // 只有“代次未变”才提交 lastVerifiedAt/termOptions/持久化，避免退出后旧响应把缓存标回 warm（SYNC-01）。
-        sessionGuard.commitIfEpoch(opEpoch) {
+        sessionGuard.commitIfActive(opEpoch) {
             cacheRepo.markTermOptionsVerified(channel, payload)
         }
     }
@@ -796,7 +796,7 @@ class GdouNativeSyncEngine(
                 // 时间戳沿用原保存时刻（TTL 不从命中时重新起算）。
                 val persisted = loadValidPersistedTermOptions(channel, now)
                 if (persisted != null) {
-                    sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                    sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                         termOptionsCache[channel] = persisted.savedAtMs to persisted.payload
                     }
                     return@withContext NativeCallResult.Success(persisted.payload)
@@ -1252,7 +1252,7 @@ class GdouNativeSyncEngine(
                 // 刷新 lastVerifiedAt，避免后续 warm 操作因缺少新鲜度标记又串行 GET 一次 initMenu。
                 // v4 起 options 直连成功不必再有 menuCache；isSessionWarm / verify 缓存只看 lastVerifiedAt。
                 val readyChannel = optimisticOutcome.channel
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     cacheRepo.markVerified(readyChannel)
                     lastReadyChannel = readyChannel
                 }
@@ -1652,7 +1652,7 @@ class GdouNativeSyncEngine(
         val totalWeeks = maxOf(maxWeek, semInfo?.second ?: 20)
         // 课程同步成功即视为确认了（可能已变化的）当前学年学期：清空空教室上下文/结果缓存，
         // 避免开学换学期后仍用旧 xnm/xqm 的上下文和旧空闲教室结果。
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             cacheRepo.markVerified(channel)
             cacheRepo.clearEmptyRoomCaches(channel)
         }
@@ -1715,7 +1715,7 @@ class GdouNativeSyncEngine(
                             isWebVpnDenied = fastRes.isWebVpnDenied
                         )
                     } else {
-                        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                             cacheRepo.workingGradeEpCache.remove(channel)
                             warmEndpointStore?.removeGradeEndpoint(channel)
                         }
@@ -1737,7 +1737,7 @@ class GdouNativeSyncEngine(
                 if (directGradeOutcome.ok) {
                     val directMapped = mapGradeItems(directGradeOutcome.items)
                     if (directMapped.isNotEmpty()) {
-                        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                             cacheRepo.workingGradeEpCache[channel] = directGradeEp
                             warmEndpointStore?.saveGradeEndpoint(channel, directGradeEp)
                         }
@@ -1812,7 +1812,7 @@ class GdouNativeSyncEngine(
                     }
                     val mapped = mapGradeItems(res.items)
                     if (mapped.isNotEmpty()) {
-                        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                             cacheRepo.workingGradeEpCache[channel] = ep
                             warmEndpointStore?.saveGradeEndpoint(channel, ep)
                         }
@@ -1951,7 +1951,7 @@ class GdouNativeSyncEngine(
                     isWebVpnDenied = fastRes.isWebVpnDenied
                 )
             } else if (!fastRes.ok) {
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     cacheRepo.workingExamEpCache.remove(channel)
                     warmEndpointStore?.removeExamEndpoint(channel)
                 }
@@ -1971,7 +1971,7 @@ class GdouNativeSyncEngine(
         prefetchedExamOutcomes[directExamEp] = directExamResult
         val (directExamOutcome, directExams) = directExamResult
         if (directExamOutcome.ok && directExams.isNotEmpty()) {
-            sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+            sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                 cacheRepo.workingExamEpCache[channel] = directExamEp
                 warmEndpointStore?.saveExamEndpoint(channel, directExamEp)
             }
@@ -2028,7 +2028,7 @@ class GdouNativeSyncEngine(
             }
             if (workingEp == null) workingEp = ep
             if (exams.isNotEmpty()) {
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     cacheRepo.workingExamEpCache[channel] = ep
                     warmEndpointStore?.saveExamEndpoint(channel, ep)
                 }
@@ -2196,7 +2196,7 @@ class GdouNativeSyncEngine(
             if (otherMaps.any { !it.containsKey(key) }) continue
             intersected[key] = item
         }
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             if (emptyRoomQueryCache.size >= 16) {
                 emptyRoomQueryCache.clear()
             }
@@ -2396,7 +2396,7 @@ class GdouNativeSyncEngine(
         val persisted = loadValidPersistedEmptyRoomCtx(channel, campusKeyword, fallbackYear, fallbackSem, now)
         if (persisted != null) {
             val ctx = EmptyRoomCtx(persisted.xnm, persisted.xqm, persisted.xqhId)
-            sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+            sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                 emptyRoomCtxCache[cacheKey] = persisted.savedAtMs to ctx
             }
             return NativeCallResult.Success(ctx)
@@ -2488,7 +2488,7 @@ class GdouNativeSyncEngine(
         }
         val resolved = EmptyRoomCtx(xnm, xqm, xqhId)
         // 只有页面显式给出学年/学期才缓存上下文；fallback 值（可能来自旧 settings）不再被缓存 10 分钟。
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             val savedAt = System.currentTimeMillis()
             emptyRoomCtxCache[cacheKey] = savedAt to resolved
             try {
@@ -2622,7 +2622,7 @@ class GdouNativeSyncEngine(
         val persisted = loadValidPersistedSemesterInfo(channel, xnm, xqm, now)
         if (persisted != null) {
             val pair = persisted.startDate to persisted.totalWeeks
-            sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+            sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                 semesterInfoCache[cacheKey] = persisted.savedAtMs to pair
             }
             return pair
@@ -2649,7 +2649,7 @@ class GdouNativeSyncEngine(
         val startDateText = startDate?.takeIf { it.isNotBlank() } ?: return null
         val result = startDateText to (if (maxWeekNo > 0) maxWeekNo else arr.size)
         val savedAt = System.currentTimeMillis()
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             semesterInfoCache[cacheKey] = savedAt to result
             try {
                 warmEndpointStore?.saveSemesterInfo(
@@ -2672,7 +2672,7 @@ class GdouNativeSyncEngine(
             val resp = executeHttp(buildJwUrl(channel, GdouSyncEndpoints.MENU), "GET", channel)
             if (resp.statusCode in 200..299 && resp.body.isNotBlank() && !isAuthExpiredHtml(resp.body)) {
                 val parsed = parseMenuEndpoints(resp.body)
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     menuCache[channel] = parsed
                 }
                 parsed
