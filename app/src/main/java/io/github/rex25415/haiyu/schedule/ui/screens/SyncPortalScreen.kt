@@ -412,7 +412,11 @@ fun SyncPortalScreen(
         holdOnWebVpnLogin: Boolean = false,
         autoActionAfter: String? = null
     ) {
-        if (channel != activeChannel) {
+        // P2：目标通道变更会推进通道意图并作废在途 verify；必须先记下当时是否处于「连接中」，
+        // 用户随后直接关闭认证弹层（未登录、未拒绝）时据此为保留通道补校验，避免永久停在 CHECKING。
+        val wasChecking = sessionState == PortalSessionUiState.CHECKING
+        val intentAdvanced = channel != activeChannel
+        if (intentAdvanced) {
             // 目标通道与当前通道不同：这是一次新的通道意图，作废此前在途任务的通道写回权。
             ChannelIntent.next()
         }
@@ -457,6 +461,17 @@ fun SyncPortalScreen(
                     sessionState = PortalSessionUiState.NEEDS_AUTH
                     sessionStatusHint = OffCampusAccessGuide.DENIED_SHORT_REASON
                     onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
+                }
+                // P2：本次打开曾换通道并把旧 verify 作废，而用户直接关闭认证层（未登录/未拒绝）→
+                // 旧 verify 收尾被代次门控丢弃，必须为当前通道补一次非强制校验；不打开新认证层、不覆盖拒绝态。
+                if (shouldRecheckAfterAuthSheetCancel(
+                        webVpnDenied = webVpnDenied,
+                        channelIntentAdvanced = intentAdvanced,
+                        wasChecking = wasChecking,
+                        sessionStateStillChecking = sessionState == PortalSessionUiState.CHECKING
+                    )
+                ) {
+                    verifySessionNow(activeChannel, false, false, false, "正在重新校验连接...")
                 }
             }
         )
@@ -2507,3 +2522,15 @@ internal class UiRequestGate {
         generation += 1
     }
 }
+
+/**
+ * P2（Critic A #1）：认证弹层被用户直接关闭（未登录、未被网关拒绝）后，是否需要为当前保留通道补一次校验。
+ * 仅当：打开弹层时确实因通道变更推进了意图（作废了旧代次 verify）、当时处于 CHECKING、关闭时仍停在
+ * CHECKING，且本次关闭不是 webVpnDenied 拒绝态时才补校验。认证成功走 onAuthCompleted 回调，不经过此判定。
+ */
+internal fun shouldRecheckAfterAuthSheetCancel(
+    webVpnDenied: Boolean,
+    channelIntentAdvanced: Boolean,
+    wasChecking: Boolean,
+    sessionStateStillChecking: Boolean
+): Boolean = !webVpnDenied && channelIntentAdvanced && wasChecking && sessionStateStillChecking
