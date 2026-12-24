@@ -160,6 +160,8 @@ internal class SyncHttpTransport(
             if (!sessionGuard.isCurrent(opEpoch)) return abortedHttpOutcome(urlStr)
             requestCounter.incrementAndGet()
             val outcome = executeHttpOnce(urlStr, method, channel, formBody, expectJson, timeoutMs, opEpoch)
+            // N4：阻塞 IO 返回后本协程若已被取消/切走，立即停止——不把响应交给上层，也不进入重试或提交。
+            currentCoroutineContext().ensureActive()
             lastOutcome = outcome
             if (!sessionGuard.isCurrent(opEpoch)) return abortedHttpOutcome(urlStr)
             val transient5xx = outcome.statusCode in listOf(502, 503, 504) ||
@@ -361,7 +363,7 @@ internal class SyncHttpTransport(
                 }
                 val setCookies = extractSetCookieHeaders(conn)
                 if (setCookies.isNotEmpty()) {
-                    val committed = sessionGuard.commitIfEpoch(opEpoch) {
+                    val committed = sessionGuard.commitIfActive(opEpoch) {
                         cookieStore.saveResponseCookies(currentUrl, setCookies)
                         for (raw in setCookies) {
                             val hc = parseSetCookieToHop(currentUrl, raw) ?: continue
@@ -403,8 +405,7 @@ internal class SyncHttpTransport(
                         "httpHop#$hop ch=${channel.name} $code ${sanitizeUrlForLog(currentUrl)} -> ${sanitizeUrlForLog(nextUrl)} sent=[$sentCookieNames] recv=[$recvCookieSummary]"
                     )
 
-                    val lowerNext = nextUrl.lowercase(Locale.US)
-                    if (lowerNext.contains("/wengine-vpn/denied") || lowerNext.contains("/wengine-vpn/failed")) {
+                    if (LoginTruthPolicy.isWebVpnGatewayDeniedRedirect(channel, nextUrl, webVpnRootUrl)) {
                         return HttpOutcome(code, nextUrl, "", "", authExpired = true, isWebVpnDenied = true)
                     }
                     if (GdouSyncScript.isMfaUrl(nextUrl)) {
@@ -429,12 +430,12 @@ internal class SyncHttpTransport(
                     )
                 }
 
-                val lowerFinal = currentUrl.lowercase(Locale.US)
-                if (lowerFinal.contains("/wengine-vpn/denied") || lowerFinal.contains("/wengine-vpn/failed") ||
-                    body.contains("未在本地用户库注册") || body.contains("没有权限访问该资源")
-                ) {
+                // N1：仅 WEBVPN 网关自身（denied/failed 路径或网关专属“未在本地用户库注册”页）才算 WebVPN 拒绝；
+                // 正方模块权限页（含“没有权限访问该资源”）是端点级业务错误，保留会话/票并由分类器给出准确说明。
+                if (LoginTruthPolicy.isWebVpnGatewayDeniedPage(channel, currentUrl, body, webVpnRootUrl)) {
                     return HttpOutcome(code, currentUrl, body, ct, authExpired = true, isWebVpnDenied = true)
                 }
+                val lowerFinal = currentUrl.lowercase(Locale.US)
                 if (GdouSyncScript.isMfaUrl(currentUrl)) {
                     return HttpOutcome(code, currentUrl, body, ct, authExpired = true, isMfa = true)
                 }
@@ -507,7 +508,7 @@ internal class SyncHttpTransport(
             }
             val setCookies = extractSetCookieHeaders(conn)
             if (setCookies.isNotEmpty()) {
-                val saved = sessionGuard.commitIfEpoch(epochAtStart) {
+                val saved = sessionGuard.commitIfActive(epochAtStart) {
                     cookieStore.saveResponseCookies(reqUrl, setCookies)
                 }
                 if (!saved) return CasTicketMintResult.NetworkError("会话已退出，请求已作废")

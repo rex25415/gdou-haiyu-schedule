@@ -237,7 +237,7 @@ class GdouNativeSyncEngine(
     }
 
     private suspend fun ensureWfwJwProxyCookies() {
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             cookieStore.saveResponseCookies(
                 "${wfwRootUrl()}/",
                 listOf(
@@ -319,13 +319,14 @@ class GdouNativeSyncEngine(
     /**
      * 核心会话建立与无头 CAS 静默换票：
      * - WebView 完成第一方 authserver.gdou.edu.cn 统一认证拿到 CASTGC 后即可立刻销毁；
-     * - 后台 ~150ms 通过纯 HTTP 直连 authserver 签发单次 ST 票据并核销到正方 / WebVPN / wfw；
-     * - 若学号未同步至新版 WebVPN 本地用户库（/wengine-vpn/denied），自动利用已有 CASTGC 零密码无缝切至兼容通道 (wfw)！
+     * - 后台 ~150ms 通过纯 HTTP 直连 authserver 签发单次 ST 票据并核销到正方 / WebVPN；
+     * - N7：生产默认关闭 WebVPN denied -> WFW 自动回退（allowAutoWfwFailover=false），仅保留显式 opt-in 实验入口；
+     *   真实拒绝时返回 NeedsAuth(isWebVpnDenied=true) 与准确权限说明。
      */
     suspend fun establishOrVerifySession(
         channel: SyncChannel,
         forceReverify: Boolean = false,
-        allowAutoWfwFailover: Boolean = true
+        allowAutoWfwFailover: Boolean = false
     ): SessionCheckResult {
         val run: suspend () -> SessionCheckResult = {
             runSyncOperation(
@@ -342,7 +343,7 @@ class GdouNativeSyncEngine(
     private suspend fun establishOrVerifySessionInternal(
         channel: SyncChannel,
         forceReverify: Boolean = false,
-        allowAutoWfwFailover: Boolean = true
+        allowAutoWfwFailover: Boolean = false
     ): SessionCheckResult = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
         engineLog(msg = "verifyStart ch=${channel.name} force=$forceReverify failover=$allowAutoWfwFailover ${cookieFlagsSummary()}")
@@ -373,7 +374,7 @@ class GdouNativeSyncEngine(
                         if (ssoResp?.isWebVpnDenied == true) {
                             clearStaleWebVpnTicket()
                             invalidateSessionCache(channel)
-                            if (allowAutoWfwFailover && hasDirectCasTgc()) {
+                            if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
                                 val fallback = establishOrVerifySession(
                                     channel = SyncChannel.WFW_LEGACY,
                                     forceReverify = true,
@@ -386,7 +387,7 @@ class GdouNativeSyncEngine(
                             return@withContext SessionCheckResult.NeedsAuth(
                                 channel = channel,
                                 resumeUrl = ssoResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                                reason = "学校 WebVPN 提示「未在本地用户库注册」：可在校内连校园网直连刷新一次，或先试企业微信扫码 / 导入同班分享码",
+                                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
                                 isWebVpnDenied = true
                             )
                         }
@@ -468,7 +469,7 @@ class GdouNativeSyncEngine(
                         if (vpnResp?.isWebVpnDenied == true) {
                             clearStaleWebVpnTicket()
                             invalidateSessionCache(channel)
-                            if (allowAutoWfwFailover && hasDirectCasTgc()) {
+                            if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
                                 val fallback = establishOrVerifySession(
                                     channel = SyncChannel.WFW_LEGACY,
                                     forceReverify = true,
@@ -481,7 +482,7 @@ class GdouNativeSyncEngine(
                             return@withContext SessionCheckResult.NeedsAuth(
                                 channel = channel,
                                 resumeUrl = vpnResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                                reason = "学校 WebVPN 提示「未在本地用户库注册」：可在校内连校园网直连刷新一次，或先试企业微信扫码 / 导入同班分享码",
+                                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
                                 isWebVpnDenied = true
                             )
                         }
@@ -553,7 +554,7 @@ class GdouNativeSyncEngine(
                 message = errMsg
             )
         }
-        if (resp.isWebVpnDenied) {
+        if (resp.isWebVpnDenied && channel == SyncChannel.WEBVPN) {
             clearStaleWebVpnTicket()
             invalidateSessionCache(channel)
             if (allowAutoWfwFailover && casBridgeEnabled() && hasDirectCasTgc()) {
@@ -571,7 +572,7 @@ class GdouNativeSyncEngine(
             return@withContext SessionCheckResult.NeedsAuth(
                 channel = channel,
                 resumeUrl = resp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                reason = "学校 WebVPN 提示「未在本地用户库注册」：可在校内连校园网直连刷新一次，或先试企业微信扫码 / 导入同班分享码",
+                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
                 isWebVpnDenied = true
             )
         }
@@ -657,7 +658,7 @@ class GdouNativeSyncEngine(
                 engineLog(msg = "initMenuParsed ch=${channel.name} links=${discovered.dynamicLinks.size}")
             }
             val opEpoch = sessionGuard.operationEpoch()
-            val committed = sessionGuard.commitIfEpoch(opEpoch) {
+            val committed = sessionGuard.commitIfActive(opEpoch) {
                 menuCache[channel] = discovered
                 cacheRepo.markVerified(channel, elapsed)
                 lastReadyChannel = channel
@@ -708,7 +709,7 @@ class GdouNativeSyncEngine(
     ): NativeCallResult.AuthExpired = NativeCallResult.AuthExpired(
         resumeUrl = resolveInteractiveResumeUrl(channel, needs.resumeUrl),
         message = when {
-            needs.isWebVpnDenied -> "学校 WebVPN 提示未在本地用户库注册"
+            needs.isWebVpnDenied -> OffCampusLoginCopy.WEBVPN_DENIED_REASON
             needs.isMfa -> "需要完成统一认证二次验证"
             needs.reason.isNotBlank() -> needs.reason
             else -> "教务登录态已过期，请重新登录后同步"
@@ -759,7 +760,7 @@ class GdouNativeSyncEngine(
     private suspend fun markTermOptionsVerified(channel: SyncChannel, payload: TermOptionsPayload) {
         val opEpoch = sessionGuard.operationEpoch()
         // 只有“代次未变”才提交 lastVerifiedAt/termOptions/持久化，避免退出后旧响应把缓存标回 warm（SYNC-01）。
-        sessionGuard.commitIfEpoch(opEpoch) {
+        sessionGuard.commitIfActive(opEpoch) {
             cacheRepo.markTermOptionsVerified(channel, payload)
         }
     }
@@ -795,7 +796,7 @@ class GdouNativeSyncEngine(
                 // 时间戳沿用原保存时刻（TTL 不从命中时重新起算）。
                 val persisted = loadValidPersistedTermOptions(channel, now)
                 if (persisted != null) {
-                    sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                    sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                         termOptionsCache[channel] = persisted.savedAtMs to persisted.payload
                     }
                     return@withContext NativeCallResult.Success(persisted.payload)
@@ -843,7 +844,7 @@ class GdouNativeSyncEngine(
                     invalidateSessionCache(channel)
                     authOutcome = NativeCallResult.AuthExpired(
                         resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
-                        message = if (resp.isWebVpnDenied) "学校 WebVPN 提示未在本地用户库注册"
+                        message = if (resp.isWebVpnDenied) OffCampusLoginCopy.WEBVPN_DENIED_REASON
                         else if (resp.isMfa) "需要完成统一认证二次验证"
                         else "教务登录态已过期，请重新登录后同步",
                         isMfa = resp.isMfa,
@@ -1251,7 +1252,7 @@ class GdouNativeSyncEngine(
                 // 刷新 lastVerifiedAt，避免后续 warm 操作因缺少新鲜度标记又串行 GET 一次 initMenu。
                 // v4 起 options 直连成功不必再有 menuCache；isSessionWarm / verify 缓存只看 lastVerifiedAt。
                 val readyChannel = optimisticOutcome.channel
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     cacheRepo.markVerified(readyChannel)
                     lastReadyChannel = readyChannel
                 }
@@ -1260,7 +1261,16 @@ class GdouNativeSyncEngine(
                 return@withContext optimisticOutcome
             }
             if (optimisticOutcome is QuickRefreshNativeOutcome.NeedsLogin) {
-                if (optimisticOutcome.isMfa || optimisticOutcome.isWebVpnDenied) {
+                // L11：旧 wengine_vpn_ticket + savedYear/savedSem 时，乐观路径收到真正的网关 denied 不得把残票
+                // 原样留下后永久返回同一失败：先清旧票并失效该通道缓存，下一次会走正常校验（有 CASTGC 时也会先静默换票）。
+                // N7 默认不回退 WFW，因此这里仍原样返回 denied 交给 UI 展示准确权限说明。
+                if (optimisticOutcome.isWebVpnDenied) {
+                    if (optimisticOutcome.channel == SyncChannel.WEBVPN) clearStaleWebVpnTicket()
+                    invalidateSessionCache(optimisticOutcome.channel)
+                    perfPhases["verify"] = 0L
+                    return@withContext optimisticOutcome
+                }
+                if (optimisticOutcome.isMfa) {
                     perfPhases["verify"] = 0L
                     return@withContext optimisticOutcome
                 }
@@ -1642,7 +1652,7 @@ class GdouNativeSyncEngine(
         val totalWeeks = maxOf(maxWeek, semInfo?.second ?: 20)
         // 课程同步成功即视为确认了（可能已变化的）当前学年学期：清空空教室上下文/结果缓存，
         // 避免开学换学期后仍用旧 xnm/xqm 的上下文和旧空闲教室结果。
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             cacheRepo.markVerified(channel)
             cacheRepo.clearEmptyRoomCaches(channel)
         }
@@ -1705,7 +1715,7 @@ class GdouNativeSyncEngine(
                             isWebVpnDenied = fastRes.isWebVpnDenied
                         )
                     } else {
-                        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                             cacheRepo.workingGradeEpCache.remove(channel)
                             warmEndpointStore?.removeGradeEndpoint(channel)
                         }
@@ -1727,7 +1737,7 @@ class GdouNativeSyncEngine(
                 if (directGradeOutcome.ok) {
                     val directMapped = mapGradeItems(directGradeOutcome.items)
                     if (directMapped.isNotEmpty()) {
-                        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                             cacheRepo.workingGradeEpCache[channel] = directGradeEp
                             warmEndpointStore?.saveGradeEndpoint(channel, directGradeEp)
                         }
@@ -1802,7 +1812,7 @@ class GdouNativeSyncEngine(
                     }
                     val mapped = mapGradeItems(res.items)
                     if (mapped.isNotEmpty()) {
-                        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                             cacheRepo.workingGradeEpCache[channel] = ep
                             warmEndpointStore?.saveGradeEndpoint(channel, ep)
                         }
@@ -1941,7 +1951,7 @@ class GdouNativeSyncEngine(
                     isWebVpnDenied = fastRes.isWebVpnDenied
                 )
             } else if (!fastRes.ok) {
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     cacheRepo.workingExamEpCache.remove(channel)
                     warmEndpointStore?.removeExamEndpoint(channel)
                 }
@@ -1961,7 +1971,7 @@ class GdouNativeSyncEngine(
         prefetchedExamOutcomes[directExamEp] = directExamResult
         val (directExamOutcome, directExams) = directExamResult
         if (directExamOutcome.ok && directExams.isNotEmpty()) {
-            sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+            sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                 cacheRepo.workingExamEpCache[channel] = directExamEp
                 warmEndpointStore?.saveExamEndpoint(channel, directExamEp)
             }
@@ -2018,7 +2028,7 @@ class GdouNativeSyncEngine(
             }
             if (workingEp == null) workingEp = ep
             if (exams.isNotEmpty()) {
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     cacheRepo.workingExamEpCache[channel] = ep
                     warmEndpointStore?.saveExamEndpoint(channel, ep)
                 }
@@ -2186,7 +2196,7 @@ class GdouNativeSyncEngine(
             if (otherMaps.any { !it.containsKey(key) }) continue
             intersected[key] = item
         }
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             if (emptyRoomQueryCache.size >= 16) {
                 emptyRoomQueryCache.clear()
             }
@@ -2386,7 +2396,7 @@ class GdouNativeSyncEngine(
         val persisted = loadValidPersistedEmptyRoomCtx(channel, campusKeyword, fallbackYear, fallbackSem, now)
         if (persisted != null) {
             val ctx = EmptyRoomCtx(persisted.xnm, persisted.xqm, persisted.xqhId)
-            sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+            sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                 emptyRoomCtxCache[cacheKey] = persisted.savedAtMs to ctx
             }
             return NativeCallResult.Success(ctx)
@@ -2478,7 +2488,7 @@ class GdouNativeSyncEngine(
         }
         val resolved = EmptyRoomCtx(xnm, xqm, xqhId)
         // 只有页面显式给出学年/学期才缓存上下文；fallback 值（可能来自旧 settings）不再被缓存 10 分钟。
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             val savedAt = System.currentTimeMillis()
             emptyRoomCtxCache[cacheKey] = savedAt to resolved
             try {
@@ -2612,7 +2622,7 @@ class GdouNativeSyncEngine(
         val persisted = loadValidPersistedSemesterInfo(channel, xnm, xqm, now)
         if (persisted != null) {
             val pair = persisted.startDate to persisted.totalWeeks
-            sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+            sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                 semesterInfoCache[cacheKey] = persisted.savedAtMs to pair
             }
             return pair
@@ -2639,7 +2649,7 @@ class GdouNativeSyncEngine(
         val startDateText = startDate?.takeIf { it.isNotBlank() } ?: return null
         val result = startDateText to (if (maxWeekNo > 0) maxWeekNo else arr.size)
         val savedAt = System.currentTimeMillis()
-        sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
             semesterInfoCache[cacheKey] = savedAt to result
             try {
                 warmEndpointStore?.saveSemesterInfo(
@@ -2662,7 +2672,7 @@ class GdouNativeSyncEngine(
             val resp = executeHttp(buildJwUrl(channel, GdouSyncEndpoints.MENU), "GET", channel)
             if (resp.statusCode in 200..299 && resp.body.isNotBlank() && !isAuthExpiredHtml(resp.body)) {
                 val parsed = parseMenuEndpoints(resp.body)
-                sessionGuard.commitIfEpoch(sessionGuard.operationEpoch()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
                     menuCache[channel] = parsed
                 }
                 parsed

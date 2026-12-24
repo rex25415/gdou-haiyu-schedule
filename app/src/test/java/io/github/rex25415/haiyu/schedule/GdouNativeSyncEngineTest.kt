@@ -517,10 +517,11 @@ class GdouNativeSyncEngineTest {
     }
 
     @Test
-    fun webVpnDeniedAutoFailsOverToWfwViaDirectCasTicketExchangeWithoutSecondPassword() = runBlocking {
+    fun webVpnDeniedDoesNotAutoFailoverByDefaultButExplicitOptInStillWorks() = runBlocking {
         val casMintedServices = mutableListOf<String>()
         val wfwSawPathSsoCookie = AtomicBoolean(false)
         val wfwSawUrlssCookie = AtomicBoolean(false)
+        val wfwRequestCount = AtomicInteger(0)
 
         // Mock direct public authserver.gdou.edu.cn
         LocalMiniHttpServer { req ->
@@ -557,6 +558,7 @@ class GdouNativeSyncEngineTest {
             }.use { webVpnServer ->
                 // Mock wfw.gdou.edu.cn raw proxy with exact Path=/sso + Path=/ JSESSIONID and https://jw.gdou.edu.cn redirect!
                 LocalMiniHttpServer { req ->
+                    wfwRequestCount.incrementAndGet()
                     val cookie = req.headers["cookie"].orEmpty()
                     when {
                         req.path == "/" && req.query.contains("ticket=ST-VALID-999") -> MockHttpResp(
@@ -628,7 +630,8 @@ class GdouNativeSyncEngineTest {
                         wfwHostOverride = wfwServer.baseUrl
                     )
 
-                    // Asking for WEBVPN hits /wengine-vpn/denied -> seamlessly auto-fails over to WFW_LEGACY!
+                    // N7：生产默认 path（quickRefresh -> establishOrVerifySession 默认 allowAutoWfwFailover=false）
+                    // 命中真实 WebVPN 网关拒绝后只清旧票并返回 NeedsLogin(denied)，不向 WFW 发任何请求。
                     val outcome = engine.quickRefreshCourses(
                         context = null,
                         preferredChannel = SyncChannel.WEBVPN,
@@ -637,17 +640,36 @@ class GdouNativeSyncEngineTest {
                         savedTermLabel = "2026-2027 第一学期",
                         preferLegacyWfw = false
                     )
-                    assertTrue("Expected seamless WFW_LEGACY Success on WebVPN denial, got $outcome", outcome is QuickRefreshNativeOutcome.Success)
-                    val ok = outcome as QuickRefreshNativeOutcome.Success
-                    assertEquals(SyncChannel.WFW_LEGACY, ok.channel)
-                    assertEquals(1, ok.courses.size)
-                    assertEquals("高等数学", ok.courses[0].name)
-                    assertTrue("Expected urlss cookie sent to wfw", wfwSawUrlssCookie.get())
+                    assertTrue("default production path must return NeedsLogin(denied), got $outcome", outcome is QuickRefreshNativeOutcome.NeedsLogin)
+                    val needs = outcome as QuickRefreshNativeOutcome.NeedsLogin
+                    assertEquals(SyncChannel.WEBVPN, needs.channel)
+                    assertTrue("real gateway denial must keep isWebVpnDenied flag", needs.isWebVpnDenied)
+                    assertFalse("stale denied wengine_vpn_ticket must be cleared even without failover", engine.hasWebVpnTicketCookie())
+                    assertEquals("default path must not send any WFW request", 0, wfwRequestCount.get())
+                    assertTrue(
+                        "default path must not mint WFW/ JW service ticket: $casMintedServices",
+                        casMintedServices.none { it == GdouSyncScript.URL_JW_SSO_SERVICE }
+                    )
+                    assertTrue("default denial reason must explain permission: ${needs.reason}", needs.reason.contains("暂未开通"))
+                    assertTrue("default denial reason must offer share code: ${needs.reason}", needs.reason.contains("分享码"))
+                    assertTrue("default denial reason must mention campus direct: ${needs.reason}", needs.reason.contains("校园网直连"))
+                    assertFalse("default denial reason must not recommend WeCom QR: ${needs.reason}", needs.reason.contains("扫码"))
+
+                    // 显式 opt-in（实验入口）才允许自动回退 WFW：CASTGC 已存在，零二次密码换取 WFW 会话并 Ready(WFW_LEGACY)。
+                    casMintedServices.clear()
+                    val optedIn = engine.establishOrVerifySession(
+                        channel = SyncChannel.WEBVPN,
+                        forceReverify = true,
+                        allowAutoWfwFailover = true
+                    )
+                    assertTrue("explicit opt-in must still allow WFW fallback, got $optedIn", optedIn is SessionCheckResult.Ready)
+                    assertEquals(SyncChannel.WFW_LEGACY, (optedIn as SessionCheckResult.Ready).channel)
+                    assertTrue("opt-in fallback should touch WFW at least once", wfwRequestCount.get() > 0)
+                    assertTrue("opt-in must mint JW SSO service ticket: $casMintedServices", casMintedServices.any { it == GdouSyncScript.URL_JW_SSO_SERVICE })
+                    assertTrue("expected urlss cookie sent to wfw", wfwSawUrlssCookie.get())
                     assertTrue("Expected Path=/sso JSESSIONID preserved across wfw redirect", wfwSawPathSsoCookie.get())
                     assertFalse("Stale denied wengine_vpn_ticket must be cleared", engine.hasWebVpnTicketCookie())
                     assertTrue("WFW session cookie should be established", engine.hasWfwSessionCookie())
-                    assertTrue(casMintedServices.any { it.contains("webvpn") || it.contains("cas_login=true") })
-                    assertTrue(casMintedServices.any { it == "https://jw.gdou.edu.cn/sso/jziotlogin" })
 
                     // Cold-restart simulation with preferLegacyWfw = true goes straight to WFW_LEGACY without ever touching WebVPN again!
                     casMintedServices.clear()
@@ -2318,7 +2340,11 @@ class GdouNativeSyncEngineTest {
         val optionsPath = "/kbcx/xskbcx_cxXskbcxIndex.html"
         val menuPath = "/xtgl/index_initMenu.html"
 
-        suspend fun runScenario(default: MockHttpResp): Triple<NativeCallResult<TermOptionsPayload>, Int, Int> {
+        suspend fun runScenario(
+            default: MockHttpResp,
+            channel: SyncChannel = SyncChannel.ON_CAMPUS,
+            useWebVpnHost: Boolean = false
+        ): Triple<NativeCallResult<TermOptionsPayload>, Int, Int> {
             val defaultHits = AtomicInteger(0)
             val menuHits = AtomicInteger(0)
             var result: NativeCallResult<TermOptionsPayload>? = null
@@ -2338,9 +2364,10 @@ class GdouNativeSyncEngineTest {
                 val engine = GdouNativeSyncEngine(
                     cookieStore = InMemoryGdouCookieStore(),
                     customBaseUrlOverride = server.baseUrl,
-                    allowLoopbackForTest = true
+                    allowLoopbackForTest = true,
+                    webVpnHostOverride = if (useWebVpnHost) server.baseUrl else null
                 )
-                result = engine.fetchAcademicOptions(SyncChannel.ON_CAMPUS)
+                result = engine.fetchAcademicOptions(channel)
             }
             return Triple(result!!, menuHits.get(), defaultHits.get())
         }
@@ -2365,15 +2392,22 @@ class GdouNativeSyncEngineTest {
         assertEquals(1, mfaMenu)
         assertEquals(1, mfaDefault)
 
-        // 3) WebVPN denied 302：保留 isWebVpnDenied
+        // 3) WebVPN denied 302：仅 WEBVPN 通道 + 网关自身主机/路径才保留 isWebVpnDenied
         val (denied, deniedMenu, deniedDefault) = runScenario(
-            MockHttpResp(302, headers = listOf("Location" to "/wengine-vpn/denied"))
+            MockHttpResp(302, headers = listOf("Location" to "/wengine-vpn/denied")),
+            channel = SyncChannel.WEBVPN,
+            useWebVpnHost = true
         )
         assertTrue("WebVPN denied redirect must surface as AuthExpired: $denied", denied is NativeCallResult.AuthExpired)
         assertTrue((denied as NativeCallResult.AuthExpired).isWebVpnDenied)
         assertTrue(denied.message.contains("WebVPN"))
         assertEquals(1, deniedMenu)
         assertEquals(1, deniedDefault)
+        // N1：同一路径在非 WEBVPN 通道不得被当成 WebVPN 拒绝
+        val (campusDeniedPath, _, _) = runScenario(
+            MockHttpResp(302, headers = listOf("Location" to "/wengine-vpn/denied"))
+        )
+        assertTrue("non-WebVPN channel hitting denied path must not be flagged as WebVPN denied: $campusDeniedPath", campusDeniedPath !is NativeCallResult.AuthExpired)
 
         // 4) 评教拦截 200 HTML
         val evalHtml = "<html><body><p>你有课程未通过，请点击查看详情并确认后方可进行后续操作</p></body></html>"
@@ -2936,6 +2970,10 @@ class GdouNativeSyncEngineTest {
         val initMenuHits = AtomicInteger(0)
         val optionsHits = AtomicInteger(0)
         val coursePostHits = AtomicInteger(0)
+        // 稳定并发夹具：乐观路径的 options 先失败时会立刻 cancel 并行的 saved 课表请求；
+        // 若它尚未真正到达服务端，后续只会有续期后的 1 次 POST，导致“>=2 次”断言时序抖动。
+        // 让首轮 options 失败等待首个课表 POST 到达后再返回，确保验证的是「续期后重试」而不是线程调度。
+        val firstCoursePostSeen = CountDownLatch(1)
         LocalMiniHttpServer { req ->
             val cookie = req.headers["cookie"].orEmpty()
             val hasNew = cookie.contains("JSESSIONID=JW-RENEWED")
@@ -2958,10 +2996,12 @@ class GdouNativeSyncEngineTest {
                 }
                 req.path == "/kbcx/xskbcx_cxXskbcxIndex.html" -> {
                     optionsHits.incrementAndGet()
+                    if (!hasNew) firstCoursePostSeen.await(2, TimeUnit.SECONDS)
                     MockHttpResp(200, body = if (hasNew) optionsHtml else loginForm)
                 }
                 req.path == "/kbcx/xskbcx_cxXsgrkb.html" -> {
                     coursePostHits.incrementAndGet()
+                    firstCoursePostSeen.countDown()
                     if (hasNew) {
                         MockHttpResp(
                             200,

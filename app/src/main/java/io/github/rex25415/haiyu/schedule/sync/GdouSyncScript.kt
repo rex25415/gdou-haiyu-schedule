@@ -609,4 +609,61 @@ object GdouSyncScript {
         }
         return true
     }
+
+    // ==================== 第 11 轮 N2/N3：WebSheet 纯判定 ====================
+
+    /** URL 是否属于 WebVPN 网关自身页面（精确 host，排除 `/https|http/<hex>/...` 反代正方页面）。 */
+    fun isWebVpnGatewayOwnPage(url: String?): Boolean = LoginTruthPolicy.isWebVpnGatewayOwnPage(url)
+
+    /** URL 是否就是 WebVPN 网关自身的 `/wengine-vpn/denied|failed` 拒绝页。 */
+    fun isWebVpnGatewayDeniedUrl(url: String?): Boolean =
+        LoginTruthPolicy.isWebVpnGatewayOwnPage(url) && LoginTruthPolicy.isWebVpnGatewayDeniedPath(url)
+
+    /**
+     * N2：WebSheet 红卡是否应展示。
+     * 只有 WebVPN 网关自身页面（非 `/https/<hex>/...` 代理正方路径）且证据为：
+     * - 网关 `/wengine-vpn/denied|failed` 路径；或
+     * - 网关非代理页可见「未在本地用户库注册」的 DOM 结果（domWebVpnDenied）；或
+     * - 网关非代理页标题「访问被拒绝」。
+     * 代理下的正方模块权限页（“没有权限访问该资源/您没有权限访问该资源”）永远不置红卡。
+     */
+    fun isWebSheetWebVpnDenied(
+        url: String?,
+        pageTitle: String?,
+        pageErrorMsg: String?,
+        domWebVpnDenied: Boolean
+    ): Boolean {
+        if (!pageErrorMsg.isNullOrBlank()) return false
+        if (!LoginTruthPolicy.isWebVpnGatewayOwnPage(url)) return false
+        if (LoginTruthPolicy.isWebVpnGatewayDeniedPath(url)) return true
+        if (domWebVpnDenied) return true
+        return pageTitle.orEmpty().contains("访问被拒绝")
+    }
+
+    private val CONFIRMED_JW_PORTAL_TITLE_RE = Regex(
+        """教学管理信息服务平台|学生课表查询|个人课表查询|学生成绩查询|成绩查询|考试信息查询|空教室查询|选课学分|等级考试成绩查询"""
+    )
+
+    /** 已知的已登录教务页面标题（正向证据；不包含通用“教务系统/广海教务”等可能在错误页出现的文案）。 */
+    fun hasConfirmedJwPortalTitle(pageTitle: String?): Boolean =
+        CONFIRMED_JW_PORTAL_TITLE_RE.containsMatchIn(pageTitle.orEmpty())
+
+    /**
+     * N3：onPageFinished 后的严格交接判定（取代 onPageStarted 仅凭 URL 的提前 HANDOFF）。
+     * - 基础安全检查（scheme host、MFA/CAS/authserver 排除、错误/登录标题排除）沿用 [resolveJwLoginState]；
+     * - 登录/票据转发路径或仅入口根路径：仍要求 DOM 已确认（domConfirmedLoggedIn=true）；
+     * - 其它非登录 URL：必须有正向证据——DOM 已确认，或页面标题是已知已登录教务页标题；
+     *   仅有“URL 像教务页 + 无害标题”不足以交接（由调用方再发 DOM 探针确认）。
+     */
+    fun resolveWebSheetJwLoginState(
+        url: String?,
+        pageTitle: String?,
+        pageErrorMsg: String?,
+        domConfirmedLoggedIn: Boolean
+    ): Boolean {
+        if (!resolveJwLoginState(url, pageTitle, pageErrorMsg, domConfirmedLoggedIn)) return false
+        val lower = url.orEmpty().lowercase(java.util.Locale.US)
+        if (isUrlOnPortalLoginPath(lower) || isBareJwEntryUrl(lower)) return domConfirmedLoggedIn
+        return domConfirmedLoggedIn || hasConfirmedJwPortalTitle(pageTitle)
+    }
 }

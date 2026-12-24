@@ -89,6 +89,7 @@ import io.github.rex25415.haiyu.schedule.sync.GdouJsBridge
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncCallback
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
+import io.github.rex25415.haiyu.schedule.sync.OffCampusLoginCopy
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -377,14 +378,7 @@ fun EphemeralGdouWebSheet(
     }
 
     val isWebVpnAccessDenied = remember(currentUrl, pageTitle, pageErrorMsg, domWebVpnDenied) {
-        if (!pageErrorMsg.isNullOrBlank()) return@remember false
-        val lower = currentUrl.lowercase()
-        lower.contains("webvpn.gdou.edu.cn") && (
-            domWebVpnDenied ||
-                lower.contains("/wengine-vpn/denied") ||
-                lower.contains("/wengine-vpn/failed") ||
-                pageTitle.contains("访问被拒绝")
-            )
+        GdouSyncScript.isWebSheetWebVpnDenied(currentUrl, pageTitle, pageErrorMsg, domWebVpnDenied)
     }
 
     // 把网页层的拒绝结果回传给根层/父页：用户点 X/返回关闭弹窗后，父页仍能展示
@@ -604,69 +598,50 @@ fun EphemeralGdouWebSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "学校 WebVPN 提示「未在本地用户库注册」",
+                            text = OffCampusLoginCopy.WEBVPN_DENIED_TITLE,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Text(
-                            text = "你的学号密码没错，但学校 WebVPN 通常仅对已开通校园网的学号放行。\n• 在校内连一下校园网点「切校园网直连」刷新一次，整学期课表即可永久离线保存；\n• 在校外也可直接导入同班同学的分享码免登录看课，或试企微扫码：",
+                            text = OffCampusLoginCopy.WEBVPN_DENIED_CARD_BODY,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
+                        // L6：主按钮只保留零成本分享码出路，次按钮关闭返回；去掉校外会徒劳失败的直连切换
+                        // 与通常无效的扫码旁路。两枚按钮显式 ≥48dp 命中。
                         Button(
                             onClick = {
                                 onDismiss()
                                 onOpenShareCode()
                             },
                             shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
-                            Text("免登录 · 导入同班分享码", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                OffCampusLoginCopy.WEBVPN_DENIED_PRIMARY_ACTION,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        OutlinedButton(
+                            onClick = { onDismiss() },
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    onSwitchRequest(
-                                        WebSheetRequest(
-                                            mode = WebSheetMode.AUTH_ONLY,
-                                            channel = SyncChannel.ON_CAMPUS,
-                                            startUrl = GdouSyncScript.URL_ON_CAMPUS,
-                                            titleHint = "校园网直连认证",
-                                            preferDesktopUa = false
-                                        )
-                                    )
-                                },
-                                shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("切校园网直连", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    onSwitchRequest(
-                                        WebSheetRequest(
-                                            mode = WebSheetMode.AUTH_ONLY,
-                                            channel = SyncChannel.WEBVPN,
-                                            startUrl = "https://webvpn.gdou.edu.cn/login",
-                                            titleHint = "企业微信扫码打通网关",
-                                            preferDesktopUa = true,
-                                            activateWeComTab = true,
-                                            holdOnWebVpnLogin = true
-                                        )
-                                    )
-                                },
-                                shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("试企微扫码", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            }
+                            Text(
+                                OffCampusLoginCopy.WEBVPN_DENIED_CLOSE_ACTION,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -836,12 +811,10 @@ fun EphemeralGdouWebSheet(
                                     suppressWebVpnFloat(view, url)
 
                                     if (request.mode == WebSheetMode.AUTH_ONLY && !url.isNullOrBlank()) {
-                                        val lowerStarted = url.lowercase()
-                                        // 0) WebVPN local-user-DB denial (/wengine-vpn/denied): if first-party CASTGC is already saved,
-                                        //    silently hand off to WFW_LEGACY with ZERO second password and ZERO red error screen!
+                                        // 0) WebVPN 网关自身 /wengine-vpn/denied|failed：只清旧票并等待 onPageFinished 证据，不再提前 HANDOFF。
                                         if (
                                             activeChannel == SyncChannel.WEBVPN &&
-                                            (lowerStarted.contains("/wengine-vpn/denied") || lowerStarted.contains("/wengine-vpn/failed"))
+                                            GdouSyncScript.isWebVpnGatewayDeniedUrl(url)
                                         ) {
                                             if (tryAutoFailoverWebVpnDenied(view)) return
                                         }
@@ -849,22 +822,9 @@ fun EphemeralGdouWebSheet(
                                         if (handleWebVpnPortalLanding(view, url)) {
                                             return
                                         }
-                                        // 1b) Proxied JW page reached directly inside WebVPN -> HANDOFF INSTANTLY!
-                                        if (
-                                            activeChannel == SyncChannel.WEBVPN &&
-                                            GdouSyncScript.resolveJwLoginState(url, pageTitle, null, domConfirmedLoggedIn = false)
-                                        ) {
-                                            triggerInstantAuthHandoff(view, SyncChannel.WEBVPN)
-                                            return
-                                        }
-                                        // 2) On-campus direct landed on logged-in JW page -> HANDOFF INSTANTLY!
-                                        if (
-                                            activeChannel == SyncChannel.ON_CAMPUS &&
-                                            GdouSyncScript.resolveJwLoginState(url, pageTitle, null, domConfirmedLoggedIn = false)
-                                        ) {
-                                            triggerInstantAuthHandoff(view, SyncChannel.ON_CAMPUS)
-                                            return
-                                        }
+                                        // N3：原 1b/2 在此仅凭 onPageStarted 的非登录 URL 就提前 HANDOFF 代理 JW 页面，
+                                        // 错误页/403/评教拦截页内容尚未加载即被关窗。现在统一推迟到 onPageFinished
+                                        // 的已知标题/DOM 正向证据或 DOM 探针 LOGGED_IN 后再交接。
                                         // 3) CAS service param dropped & landed on authserver personal portal -> CASTGC already valid, hand off!
                                         if (GdouSyncScript.isAuthenticatedCasFallbackUrl(url) && hasDirectCasTgcCookie()) {
                                             triggerInstantAuthHandoff(view, activeChannel)
@@ -901,10 +861,12 @@ fun EphemeralGdouWebSheet(
                                     }
                                     suppressWebVpnFloat(wv, finishedUrl)
 
-                                    // Check WebVPN local-user-DB denial text & auto-click WeCom QR tab
-                                    if (GdouSyncScript.extractHostLower(finishedUrl).endsWith("webvpn.gdou.edu.cn")) {
+                                    // Check WebVPN local-user-DB denial text & auto-click WeCom QR tab.
+                                    // N2：DOM 拒绝判据只在网关自身非代理页面执行，且移除通用“没有权限访问该资源”；
+                                    // 代理 JW 的模块权限页不会置 domWebVpnDenied / 红卡。
+                                    if (GdouSyncScript.isWebVpnGatewayOwnPage(finishedUrl)) {
                                         wv.evaluateJavascript(
-                                            """(function(){ var t = (document.body && document.body.textContent) || ''; return (t.indexOf('未在本地用户库注册') !== -1 || t.indexOf('没有权限访问该资源') !== -1) ? 'DENIED' : 'OK'; })();"""
+                                            """(function(){ var t = (document.body && document.body.textContent) || ''; return t.indexOf('未在本地用户库注册') !== -1 ? 'DENIED' : 'OK'; })();"""
                                         ) { res ->
                                             if (res != null && res.contains("DENIED") && wv.url == finishedUrl) {
                                                 if (!tryAutoFailoverWebVpnDenied(wv)) {
@@ -963,35 +925,26 @@ fun EphemeralGdouWebSheet(
                                             return
                                         }
                                         val host = GdouSyncScript.extractHostLower(finishedUrl)
-                                        val path = try { Uri.parse(finishedUrl).path.orEmpty() } catch (_: Exception) { "" }
-                                        val query = try { Uri.parse(finishedUrl).query.orEmpty() } catch (_: Exception) { "" }
-                                        if (
-                                            activeChannel == SyncChannel.WFW_LEGACY &&
-                                            host == "wfw.gdou.edu.cn" &&
-                                            !titleNow.contains("跳转") &&
-                                            !titleNow.contains("统一身份认证") &&
-                                            !titleNow.contains("登录") &&
-                                            (hasDirectCasTgcCookie() || !query.contains("ticket="))
-                                        ) {
+                                        // N3：WFW 实验通道保留代理 cookie 预置，但不再仅凭“有 TGC + 标题不含排除词”
+                                        // 就交接；与普通代理 JW 一样等待已知标题/DOM 正向证据（下方统一逻辑）。
+                                        if (activeChannel == SyncChannel.WFW_LEGACY && host == "wfw.gdou.edu.cn") {
                                             ensureWfwProxyCookiesInWebView()
-                                            if (hasDirectCasTgcCookie()) {
-                                                triggerInstantAuthHandoff(wv, SyncChannel.WFW_LEGACY)
-                                                return
-                                            }
-                                            wv.evaluateJavascript(
-                                                """(function(){ var txt = (document.body && document.body.textContent) || ''; var hasForm = !!document.querySelector('input[type=password]'); return (!hasForm && txt.indexOf('正在跳转到统一认证') === -1 && txt.indexOf('正在为您跳转') === -1) ? 'READY' : 'WAIT'; })();"""
-                                            ) { res ->
-                                                if (res != null && res.contains("READY")) {
-                                                    triggerInstantAuthHandoff(wv, SyncChannel.WFW_LEGACY)
-                                                }
-                                            }
-                                            return
                                         }
-                                        if (GdouSyncScript.resolveJwLoginState(finishedUrl, titleNow, null, domConfirmedLoggedIn = false)) {
+                                        // N3：onPageFinished 严格交接：登录/bare 路径需 DOM；其它教务页需已知已登录标题或 DOM。
+                                        if (
+                                            GdouSyncScript.resolveWebSheetJwLoginState(
+                                                url = finishedUrl,
+                                                pageTitle = titleNow,
+                                                pageErrorMsg = null,
+                                                domConfirmedLoggedIn = false
+                                            )
+                                        ) {
                                             triggerInstantAuthHandoff(wv, activeChannel)
                                             return
                                         }
-                                        if (GdouSyncScript.isUrlOnPortalLoginPath(finishedUrl) || GdouSyncScript.isBareJwEntryUrl(finishedUrl)) {
+                                        // 标题不在已知正向清单（或仍处过渡帧）时，用真实门户 DOM 探针确认；
+                                        // 错误页/登录页/评教拦截/无权限提示不含已登录教务 DOM，不会提前关闭弹窗。
+                                        if (GdouSyncScript.resolveJwLoginState(finishedUrl, titleNow, null, domConfirmedLoggedIn = true)) {
                                             wv.evaluateJavascript(GdouSyncScript.DOM_PORTAL_PROBE_SCRIPT) { res ->
                                                 if (res != null && res.contains("LOGGED_IN")) {
                                                     triggerInstantAuthHandoff(wv, activeChannel)
