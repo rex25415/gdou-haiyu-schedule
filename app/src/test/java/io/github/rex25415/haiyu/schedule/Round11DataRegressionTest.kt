@@ -1,6 +1,13 @@
 package io.github.rex25415.haiyu.schedule
 
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_DAILY
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_MANUAL
+import io.github.rex25415.haiyu.schedule.data.AutoBackupStore
+import io.github.rex25415.haiyu.schedule.data.DEMO_MODE_BACKUP_REJECTED_REASON
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.data.RepositoryBackupCoordinator
+import io.github.rex25415.haiyu.schedule.data.RepositoryLogSink
+import io.github.rex25415.haiyu.schedule.data.SafetySnapshotStore
 import io.github.rex25415.haiyu.schedule.data.applyScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.data.applySyncedExamsSnapshot
 import io.github.rex25415.haiyu.schedule.data.applySyncedGradesSnapshot
@@ -14,11 +21,16 @@ import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.Executor
 
 /**
  * 第 11 轮数据完整性行为回归（r11-data）：
@@ -354,6 +366,150 @@ class Round11DataRegressionTest {
         assertEquals(listOf(realGradeItem), imported.grades)
         assertEquals(listOf(manualExam), imported.exams)
         assertEquals(listOf("lv-real"), imported.levelExams.map { it.id })
+    }
+
+    // ------------------------------------------------------------ D3（P2）示例态不写每日/手动自动快照、不裁剪真实历史
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private class ManualExecutor : Executor {
+        val tasks = mutableListOf<Runnable>()
+        override fun execute(command: Runnable) {
+            tasks.add(command)
+        }
+
+        fun runAll() {
+            val pending = tasks.toList()
+            tasks.clear()
+            pending.forEach { it.run() }
+        }
+    }
+
+    private object SilentLog : RepositoryLogSink {
+        override fun warn(message: String, error: Throwable?) = Unit
+        override fun error(message: String, error: Throwable) = Unit
+    }
+
+    private fun tempDir(): File = Files.createTempDirectory("haiyu-r11-data-test").toFile()
+
+    private fun realBackupStore(dir: File): AutoBackupStore = AutoBackupStore(
+        directory = File(dir, "auto_backups"),
+        json = json,
+        legacySafetySnapshotFile = File(dir, "haiyu_safety_snapshot.json")
+    )
+
+    private fun safetyStore(dir: File): SafetySnapshotStore =
+        SafetySnapshotStore(File(dir, "haiyu_safety_snapshot.json"), json)
+
+    private fun realSnapshot(name: String) = AppDataSnapshot(
+        courses = listOf(realCourse("c-$name", name)),
+        settings = AppSettings(academicYearLabel = "2026-2027 第一学期")
+    )
+
+    private fun backupJsonFiles(dir: File): Set<String> =
+        File(dir, "auto_backups").listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".json") }
+            .map { it.name }
+            .toSet()
+
+    @Test
+    fun d3_demoModeSkipsDailyBackupAndRejectsManualBackupWithClearChineseReason() {
+        val dir = tempDir()
+        try {
+            val store = realBackupStore(dir)
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { demoSnapshot() },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = store,
+                loadExecutor = ManualExecutor()
+            )
+
+            assertNull("示例态不得写「每日自动备份」", coordinator.ensureDailyAutoBackupIfNeeded(10_000_000L))
+
+            val manual = coordinator.createManualAutoBackup()
+            assertTrue("示例态「立即备份」必须明确失败", manual.isFailure)
+            val reason = manual.exceptionOrNull()?.message.orEmpty()
+            assertEquals(DEMO_MODE_BACKUP_REJECTED_REASON, reason)
+            assertTrue("失败原因应为明确中文说明（含示例/不会保存）：$reason", reason.contains("示例") && reason.contains("不会保存"))
+
+            assertTrue("示例态不得产生任何自动快照文件", store.listInfo().isEmpty())
+            assertTrue(coordinator.autoBackupInfo.value.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun d3_demoStateNeverWritesOrPrunesTwelveRealAutoSnapshotsWhileRealStateStillBacksUp() {
+        val dir = tempDir()
+        try {
+            val seed = realBackupStore(dir)
+            val seeded = (1..12).map { i ->
+                val info = seed.save(realSnapshot("真实状态$i"), "真实快照$i", 1_000L * i)
+                assertNotNull("夹具：第 $i 份真实快照应写入成功", info)
+                info!!
+            }
+            val oldestId = seeded.first().id
+            val beforeIds = seed.listInfo().map { it.id }.toSet()
+            assertEquals(12, beforeIds.size)
+            val filesBefore = backupJsonFiles(dir)
+            assertEquals(12, filesBefore.size)
+
+            var current = demoSnapshot()
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safetyStore(dir),
+                autoBackupStore = seed,
+                loadExecutor = ManualExecutor()
+            )
+
+            // 示例态：每日入口返回 null；手动入口明确失败；都不写文件、不裁剪。
+            assertNull("示例态不得写每日自动备份", coordinator.ensureDailyAutoBackupIfNeeded(50_000_000L))
+            val rejected = coordinator.createManualAutoBackup()
+            assertTrue(rejected.isFailure)
+            assertEquals(DEMO_MODE_BACKUP_REJECTED_REASON, rejected.exceptionOrNull()?.message)
+
+            val afterDemo = seed.listInfo()
+            assertEquals("示例态操作后 12 份真实快照必须一份不少", beforeIds, afterDemo.map { it.id }.toSet())
+            assertTrue("最旧的真实快照不得被示例态裁剪", afterDemo.any { it.id == oldestId })
+            assertTrue(
+                "不得出现示例快照",
+                afterDemo.none { it.reason == AUTO_BACKUP_REASON_DAILY || it.reason == AUTO_BACKUP_REASON_MANUAL }
+            )
+            assertEquals("自动快照目录文件不得变化", filesBefore, backupJsonFiles(dir))
+
+            // 真实态回归：非示例时每日/手动备份照常写入；满 12 份按既有规则淘汰最旧。
+            current = realSnapshot("真实新状态")
+            val daily = coordinator.ensureDailyAutoBackupIfNeeded(50_000_000L)
+            assertNotNull("真实态每日自动备份必须恢复工作", daily)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, daily!!.reason)
+            val afterDaily = seed.listInfo()
+            assertEquals(12, afterDaily.size)
+            assertTrue("满 12 份时真实每日备份仍按既有规则淘汰最旧", afterDaily.none { it.id == oldestId })
+            assertEquals(AUTO_BACKUP_REASON_DAILY, afterDaily.first().reason)
+
+            current = realSnapshot("真实手动状态")
+            val manual = coordinator.createManualAutoBackup()
+            assertTrue("真实态手动备份必须成功", manual.isSuccess)
+            assertEquals(AUTO_BACKUP_REASON_MANUAL, manual.getOrThrow().reason)
+            assertTrue(coordinator.autoBackupInfo.value.any { it.reason == AUTO_BACKUP_REASON_MANUAL })
+            assertEquals(12, seed.listInfo().size)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     /** 源码 tripwire（非行为证明）：HaiyuAppActions.exitDemoData 必须只调用一次原子 repo.exitDemoData。 */
