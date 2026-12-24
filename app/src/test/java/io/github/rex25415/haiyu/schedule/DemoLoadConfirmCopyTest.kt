@@ -102,6 +102,7 @@ class DemoLoadConfirmCopyTest {
         assertEquals("退出示例", copy.confirmLabel)
         assertTrue(copy.message.contains("只影响本机示例数据"))
         assertTrue(copy.message.contains("欢迎页"))
+        assertTrue("退出示例确认文案应说明手动加课/已同步真实记录会保留", copy.message.contains("会保留"))
     }
 
     @Test

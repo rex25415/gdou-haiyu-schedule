@@ -185,6 +185,8 @@ private fun AppSettings.withDefaultTerm(
  * - 清掉示例课程与带 `isDemo` 标记的示例成绩/考试/DDL；示例态期间通过教务「仅成绩 / 仅考试」同步落库的
  *   真实非示例成绩、考试、DDL、等级考（以及实践课）一律保留——第 10 轮 F3「部分同步保留示例态」后，
  *   真实成绩/考试可能与示例课程并存，退出示例不得把它们连带清空；
+ * - 用户在示例态里手动添加的课程（`isManual` 且未带单周调课副本）也是自己的真实课表，退出示例一并保留
+ *   （Critic C1：旧实现 `courses = emptyList()` 会连它一起静默删除）；
  * - 清空调课覆盖、调课动态与历史学期档案（示例态本就没有真实档案），关闭 demoDataActive / importedShareBaseline；
  * - 学期名称、开学日、总周数复位为调用方传入的推断默认值，避免空欢迎页残留「…示例课表」标签。
  */
@@ -196,7 +198,7 @@ internal fun planExitDemoData(
 ): AppDataSnapshot {
     if (!current.settings.demoDataActive) return current
     return current.copy(
-        courses = emptyList(),
+        courses = current.courses.filter { it.isManual && it.rescheduleMoveId.isBlank() },
         grades = current.grades.filterNot { it.isDemo },
         exams = current.exams.filterNot { it.isDemo },
         tasks = current.tasks.filterNot { it.isDemo },
@@ -329,12 +331,13 @@ internal fun planReplaceSyncedCourses(
         upsertArchivedTimetable(current.archivedTimetables, archiveOnTermSwitch)
     } else current.archivedTimetables
     // Automatically clean up leftover demo tasks / demo grades / demo exams once real courses are synced!
-    // D4：只有同步前确实处于示例态（demoDataActive，或旧版 `…示例课表` 标签兜底）才做示例清理，
-    // 真实态绝不再按标题/备注「示例：」前缀/成绩三元组/[示例] 课名猜测并删除用户自己的真实 DDL/成绩/考试。
-    val wasDemoState = isDemoScheduleState(current.settings)
-    val cleanedTasks = if (wasDemoState) current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) } else current.tasks
-    val cleanedGrades = if (wasDemoState) current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) } else current.grades
-    val cleanedExams = if (wasDemoState) current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) } else current.exams
+    // D4/Critic C2：只有同步前 `demoDataActive=true`（用户确实加载过示例）才按旧版启发式清理残留示例项；
+    // 绝不能用可被用户编辑的学期名（如改成“2026-2027 示例课表”）触发启发式删除真实 DDL/成绩/考试。
+    // 显式 `isDemo` 标记（用户无法通过 UI 设置）在任何状态都只代表示例项，可安全清理。
+    val wasDemoState = current.settings.demoDataActive
+    val cleanedTasks = if (wasDemoState) current.tasks.filterNot { isLegacyOrFlaggedDemoTask(it) } else current.tasks.filterNot { it.isDemo }
+    val cleanedGrades = if (wasDemoState) current.grades.filterNot { isLegacyOrFlaggedDemoGrade(it) } else current.grades.filterNot { it.isDemo }
+    val cleanedExams = if (wasDemoState) current.exams.filterNot { isLegacyOrFlaggedDemoExam(it) } else current.exams.filterNot { it.isDemo }
     return ReplaceSyncedCoursesPlan(
         snapshot = current.copy(
             courses = nextCourses,
@@ -353,11 +356,12 @@ internal fun planReplaceSyncedCourses(
 
 /**
  * 旧版示例课表的学年标签兜底：旧版 `loadDemoData` 固定写成 `…示例课表`（无 demoDataActive 字段的旧快照）。
- * 仅用于「同步清理示例残留」等旧数据兼容判定；退出示例/清空等破坏性操作只认 [AppSettings.demoDataActive]。
+ * 仅用于清空数据时复位历史学期名（非破坏性的标签清理）；**不得**用于同步清理/退示例/备份门控等
+ * 会删除或拒绝用户数据的判定——`academicYearLabel` 是用户可编辑字段（Critic C2）。
  */
 internal fun isLegacyDemoScheduleLabel(label: String): Boolean = label.contains("示例课表")
 
-/** 同步前是否处于示例态（含旧版 `…示例课表` 标签兜底），口径与调课动态/历史归档的示例判定一致。 */
+/** 历史兼容的示例态判定（含旧版 `…示例课表` 标签兜底）；不得作为删除/拒绝真实数据的门控（见 Critic C2）。 */
 internal fun isDemoScheduleState(settings: AppSettings): Boolean =
     settings.demoDataActive || isLegacyDemoScheduleLabel(settings.academicYearLabel)
 

@@ -220,7 +220,8 @@ internal data class DemoExitConfirmCopy(
 
 internal fun demoExitConfirmCopy(): DemoExitConfirmCopy = DemoExitConfirmCopy(
     title = "退出示例并返回欢迎页？",
-    message = "将清空当前示例课表、示例成绩、示例考场与示例作业 DDL，并回到首次使用的欢迎页。" +
-        "只影响本机示例数据，不会联网、不会上传；之后可重新加载示例或直接登录教务同步自己的课表。",
+    message = "将清空示例课表、示例成绩、示例考场与示例作业 DDL，并回到首次使用的欢迎页。" +
+        "只影响本机示例数据，不会联网、不会上传；示例期间自己手动添加的课程与已同步的真实成绩/考试/DDL 会保留。" +
+        "之后可重新加载示例或直接登录教务同步自己的课表。",
     confirmLabel = "退出示例"
 )

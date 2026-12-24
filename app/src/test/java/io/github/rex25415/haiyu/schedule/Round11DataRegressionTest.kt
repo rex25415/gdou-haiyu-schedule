@@ -156,6 +156,34 @@ class Round11DataRegressionTest {
     }
 
     @Test
+    fun d1_exitDemoKeepsUserManualCourseAddedDuringDemoWhileClearingDemoCourses() {
+        // Critic C1：用户加载示例后自己手动加的课（isManual=true）也是真实数据，
+        // 退出示例不得像旧实现那样 courses=emptyList() 静默删掉；只清示例课程。
+        val demo = demoSnapshot()
+        val manualCourse = CourseItem(
+            id = "manual-real",
+            name = "我手动添加的课",
+            teacher = "自填教师",
+            location = "自填地点",
+            dayOfWeek = 3,
+            startSection = 5,
+            endSection = 6,
+            weeks = listOf(1, 2, 3),
+            isManual = true
+        )
+        val withManual = demo.copy(courses = demo.courses + manualCourse)
+
+        val exited = planExitDemoData(withManual, defaultLabel, defaultStart, defaultWeeks)
+
+        assertFalse(exited.settings.demoDataActive)
+        assertEquals("示例期间手动加的真实课程必须保留", listOf("manual-real"), exited.courses.map { it.id })
+        assertEquals("所有示例课程必须清空", "我手动添加的课", exited.courses.single().name)
+        assertTrue(exited.grades.isEmpty())
+        assertTrue(exited.exams.isEmpty())
+        assertTrue(exited.tasks.isEmpty())
+    }
+
+    @Test
     fun d1_demoPartialExamsSyncThenExitDemoKeepsRealAndManualExamsAndNonDemoTasks() {
         val demo = demoSnapshot()
         val userRealTask = TodoTaskItem(
@@ -693,8 +721,9 @@ class Round11DataRegressionTest {
     }
 
     @Test
-    fun d4_legacyDemoLabelWithoutFlagStillCleansFlaggedItemsAndDemoStateHelperSemantics() {
-        // 旧版无 demoDataActive 字段的示例快照：靠 `…示例课表` 标签兜底判为示例态。
+    fun d4_editableDemoLabelNeverTriggersHeuristicCleanupWhenDemoFlagIsOff() {
+        // Critic C2：`academicYearLabel` 是用户在设置里可编辑的字段。仅把学期名改成含「示例课表」
+        // （demoDataActive=false）绝不能触发启发式清理，否则会把用户真实 DDL/成绩/考试按名称误删。
         val legacySettings = AppSettings(
             academicYearLabel = "湖光校区示例课表",
             semesterStartDate = "2026-08-31",
@@ -703,6 +732,7 @@ class Round11DataRegressionTest {
         assertTrue(isDemoScheduleState(legacySettings))
         assertTrue(isDemoScheduleState(legacySettings.copy(academicYearLabel = "2026-2027 第一学期", demoDataActive = true)))
         assertFalse(isDemoScheduleState(AppSettings(academicYearLabel = "2026-2027 第一学期")))
+        assertFalse("兜底判据本身不得代表 demoDataActive", legacySettings.demoDataActive)
 
         val current = AppDataSnapshot(
             courses = listOf(realCourse("legacy-demo-c", "高等数学A(上)")),
@@ -733,9 +763,13 @@ class Round11DataRegressionTest {
         val plan = syncPlan(current)
 
         assertFalse(plan.snapshot.settings.demoDataActive)
-        assertEquals(listOf("real-t"), plan.snapshot.tasks.map { it.id })
-        assertEquals(listOf("real-g"), plan.snapshot.grades.map { it.id })
-        assertEquals(listOf("real-e"), plan.snapshot.exams.map { it.id })
+        assertEquals(
+            "真实态（含用户改名为…示例课表）不得按备注/标题/三元组/[示例] 启发式删任何记录",
+            listOf("legacy-demo-t", "real-t"),
+            plan.snapshot.tasks.map { it.id }
+        )
+        assertEquals(listOf("legacy-demo-g", "real-g"), plan.snapshot.grades.map { it.id })
+        assertEquals(listOf("legacy-demo-e", "real-e"), plan.snapshot.exams.map { it.id })
     }
 
     // ------------------------------------------------------------ D5（P3）立即备份强制新建，每日去重保持
