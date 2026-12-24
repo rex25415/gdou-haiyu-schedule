@@ -218,6 +218,17 @@ internal const val SETTINGS_UNDO_TITLE = "可撤销上次批量覆盖"
 internal const val SETTINGS_UNDO_BODY = "上次批量操作前的快照仍可恢复"
 internal const val SETTINGS_UNDO_ACTION = "去撤销"
 
+/** 展开态「桌面小组件与数据备份」行的固定能力说明；自动快照份数置前，避免 1.3× 换行时数字被尾部省略。 */
+internal const val BACKUP_DIRECTORY_FEATURES = "4 款桌面小组件 · .ics 日历 · 全量备份"
+
+/**
+ * 展开态备份目录行副标题：把自动快照份数放最前（与折叠摘要“N 份自动快照”一致），
+ * 负数钳到 0；0 份时明确显示“0 份自动快照”而非隐藏或负数。
+ * 副标题在 [WorkbenchDirectoryRow] 中 `maxLines = 2`：1.0× 约 2 行、1.3× 仍可 2 行容纳全句。
+ */
+internal fun backupDirectorySubtitle(autoBackupCount: Int): String =
+    "${autoBackupCount.coerceAtLeast(0)} 份自动快照 · $BACKUP_DIRECTORY_FEATURES"
+
 /**
  * 大字号自适应的并排按钮行：默认两列等宽并排；字体缩放超过阈值（含 1.3×）时改为上下堆叠、
  * 每个按钮占满整行，保证「三校区作息表 / 官网校历与公告 / 防杀后台保活指南 / 前往卸载旧版」
@@ -1005,7 +1016,8 @@ internal fun AppearanceBackupAboutCategoryBody(
     onOpenAppearance: () -> Unit,
     onOpenWidgetsBackup: () -> Unit,
     onOpenAboutUpdate: () -> Unit,
-    onOpenFeedback: () -> Unit
+    onOpenFeedback: () -> Unit,
+    autoBackupCount: Int = 0
 ) {
     Column(
         modifier = Modifier
@@ -1026,7 +1038,7 @@ internal fun AppearanceBackupAboutCategoryBody(
         WorkbenchDirectoryRow(
             icon = Icons.Rounded.Widgets,
             title = "桌面小组件与数据备份",
-            subtitle = "4 款桌面小组件 · .ics 日历 · 全量备份",
+            subtitle = backupDirectorySubtitle(autoBackupCount),
             showBadge = false,
             onClick = onOpenWidgetsBackup
         )

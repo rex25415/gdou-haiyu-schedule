@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.AppThemePalette
 import io.github.rex25415.haiyu.schedule.ui.components.DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP
 import io.github.rex25415.haiyu.schedule.ui.components.GRADE_FILTER_CHIP_MIN_TOUCH_DP
@@ -20,6 +21,8 @@ import io.github.rex25415.haiyu.schedule.ui.screens.HERO_COLLAPSE_VISUAL_DIAMETE
 import io.github.rex25415.haiyu.schedule.ui.screens.SETTINGS_UNDO_ACTION
 import io.github.rex25415.haiyu.schedule.ui.screens.SETTINGS_UNDO_BODY
 import io.github.rex25415.haiyu.schedule.ui.screens.SETTINGS_UNDO_TITLE
+import io.github.rex25415.haiyu.schedule.ui.screens.appearanceBackupAboutSummary
+import io.github.rex25415.haiyu.schedule.ui.screens.backupDirectorySubtitle
 import io.github.rex25415.haiyu.schedule.ui.screens.shouldRenderSettingsDirectorySummary
 import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import java.io.File
@@ -310,5 +313,60 @@ class Round12UiPolishTest {
         assertTrue(block.contains("heightIn(min = DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP.dp)"))
         assertTrue("dynamic weekday copy must be preserved", block.contains("加一节临时课") && block.contains("dayOfWeekLabel(selectedDay)"))
         assertTrue(block.contains("onQuickAddCourse(selectedDay)"))
+    }
+
+    // ---- Critic B UI-B2：展开 05 后备份目录行仍显示自动快照份数 ----
+
+    @Test
+    fun backupDirectorySubtitle_leadsWithSnapshotCountAndClampsNegative() {
+        val withCount = backupDirectorySubtitle(8)
+        assertEquals("8 份自动快照 · 4 款桌面小组件 · .ics 日历 · 全量备份", withCount)
+        assertTrue("count must lead so 1.3x wrapping cannot drop it", withCount.startsWith("8 份自动快照 · "))
+        assertTrue(withCount.contains("4 款桌面小组件"))
+        assertTrue(withCount.contains(".ics 日历"))
+        assertTrue(withCount.contains("全量备份"))
+
+        val zero = backupDirectorySubtitle(0)
+        assertTrue("zero snapshots must stay explicit", zero.startsWith("0 份自动快照 · "))
+        assertFalse("zero count must not render a negative sign", zero.contains("-"))
+        assertEquals("negative counts clamp to zero", zero, backupDirectorySubtitle(-3))
+        assertTrue("multi-digit counts keep the full token at the front", backupDirectorySubtitle(123).startsWith("123 份自动快照 · "))
+
+        // Folded summary is untouched and still leads with the same count wording.
+        assertTrue(appearanceBackupAboutSummary(AppSettings(), 8).startsWith("8 份自动快照 · "))
+        assertTrue(appearanceBackupAboutSummary(AppSettings(), 0).startsWith("0 份自动快照 · "))
+    }
+
+    @Test
+    fun settingsExpandedBackupRow_receivesAutoBackupCount_tripwire() {
+        val parts = sourceFile("screens/SettingsCategoryParts.kt")
+        val screen = sourceFile("screens/SettingsScreen.kt")
+
+        val fnStart = parts.indexOf("internal fun AppearanceBackupAboutCategoryBody(")
+        val fnBody = parts.indexOf(") {", fnStart)
+        assertTrue("AppearanceBackupAboutCategoryBody not found", fnStart >= 0 && fnBody > fnStart)
+        val signature = parts.substring(fnStart, fnBody)
+        assertTrue("signature must accept autoBackupCount with default", signature.contains("autoBackupCount: Int = 0"))
+
+        val rowStart = parts.indexOf("title = \"桌面小组件与数据备份\"", fnStart)
+        val rowEnd = parts.indexOf("SettingsSwitchRowRule()", rowStart)
+        assertTrue("backup directory row not found", rowStart > 0 && rowEnd > rowStart)
+        val backupRow = parts.substring(rowStart, rowEnd)
+        assertTrue(backupRow.contains("subtitle = backupDirectorySubtitle(autoBackupCount)"))
+        assertFalse(backupRow.contains("subtitle = \"4 款桌面小组件 · .ics 日历 · 全量备份\""))
+
+        val callStart = screen.indexOf("AppearanceBackupAboutCategoryBody(")
+        val callArgEnd = screen.indexOf("onOpenAppearance = { showAppearanceSheet = true }", callStart)
+        assertTrue("SettingsScreen call not found", callStart >= 0 && callArgEnd > callStart)
+        val call = screen.substring(callStart, callArgEnd)
+        assertTrue("SettingsScreen must forward existing autoBackupCount", call.contains("autoBackupCount = autoBackupCount"))
+        assertTrue(call.contains("safetySnapshotSummary = safetySnapshotSummary"))
+
+        // Directory row allows two subtitle lines; count is led first so even tighter widths never lose it.
+        val rowFnStart = parts.indexOf("internal fun WorkbenchDirectoryRow(")
+        val rowFn = parts.substring(rowFnStart, parts.indexOf("internal fun ", rowFnStart + 10).let { if (it > rowFnStart) it else parts.length })
+        assertTrue(rowFn.contains("maxLines = 2"))
+        assertTrue(shouldRenderSettingsDirectorySummary(expanded = false))
+        assertFalse(shouldRenderSettingsDirectorySummary(expanded = true))
     }
 }
