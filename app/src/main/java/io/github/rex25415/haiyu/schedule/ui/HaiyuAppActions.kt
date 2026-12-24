@@ -433,7 +433,7 @@ internal class HaiyuAppActions(
                 val ok = withContext(Dispatchers.IO) {
                     IcsExporter.exportToIcsAndShare(context, snap)
                 }
-                if (!ok) showToast("当前没有可导出的课程，请先同步课表")
+                if (!ok) showToast("当前没有可导出的课程、考试或 DDL")
             } catch (e: Exception) {
                 showToast("导出日历失败：${e.message}")
             }
