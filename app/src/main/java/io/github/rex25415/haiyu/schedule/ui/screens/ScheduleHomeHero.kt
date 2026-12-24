@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
 import io.github.rex25415.haiyu.schedule.data.TermWeekInfo
@@ -100,10 +101,14 @@ internal fun ScheduleLiveHeroHost(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
+    // 只在 RESUMED 前台运行；退后台/锁屏暂停，回前台立即校准一次。
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             nowDateTime = LocalDateTime.now()
+            while (true) {
+                delay(30_000L)
+                nowDateTime = LocalDateTime.now()
+            }
         }
     }
     val todayStatuses = remember(courses, semesterStartDate, totalWeeks, campus, nowDateTime, pinnedKeys) {

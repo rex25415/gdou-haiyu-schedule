@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -165,7 +166,7 @@ internal fun ScheduleConflictPickerSheet(
                                     onTogglePin(c)
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
@@ -176,14 +177,14 @@ internal fun ScheduleConflictPickerSheet(
                                     onOpenCourse(c)
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) { Text("查看详情", fontSize = 11.5.sp) }
                             FilledTonalButton(
                                 onClick = {
                                     onRequestSingleWeekShift(c, conflictWeek)
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) { Text("仅调第${conflictWeek}周", fontSize = 11.5.sp) }
                         }
                     }

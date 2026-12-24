@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.rex25415.haiyu.schedule.data.AgendaBuilder
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedExamGridBlock
@@ -171,9 +172,9 @@ fun ScheduleScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(gridTimeSlots, termWeekInfo.phase) {
-        while (true) {
-            delay(30_000L)
+    // 只在 RESUMED 前台运行；退后台/锁屏暂停，回前台先校准一次再按 30s 对齐。
+    LaunchedEffect(lifecycleOwner, gridTimeSlots, termWeekInfo.phase) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val now = LocalDateTime.now()
             val newDay = now.toLocalDate()
             if (newDay != today) today = newDay
@@ -181,6 +182,16 @@ fun ScheduleScreen(
             if (nextSec != currentInSessionSection) currentInSessionSection = nextSec
             val nextMin = computeMinuteBucket(now)
             if (nextMin != currentMinuteOfDay) currentMinuteOfDay = nextMin
+            while (true) {
+                delay(30_000L)
+                val tick = LocalDateTime.now()
+                val tickDay = tick.toLocalDate()
+                if (tickDay != today) today = tickDay
+                val tickSec = computeActiveSection(tick)
+                if (tickSec != currentInSessionSection) currentInSessionSection = tickSec
+                val tickMin = computeMinuteBucket(tick)
+                if (tickMin != currentMinuteOfDay) currentMinuteOfDay = tickMin
+            }
         }
     }
 
