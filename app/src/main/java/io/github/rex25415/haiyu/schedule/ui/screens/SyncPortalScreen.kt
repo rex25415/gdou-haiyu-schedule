@@ -1094,7 +1094,21 @@ fun SyncPortalScreen(
                     isInspectingRoom = isInspectingRoom,
                     onGoToWebLogin = {
                         activePortalMode = 0
-                        openAuthSheet(activeChannel, autoActionAfter = "empty_room")
+                        // L8：被 WebVPN 拒绝后不再重开认证弹层（已有 CASTGC 只会再撞 denied），
+                        // 回同步页提示并展示拒绝说明 / 分享码 / 回校直连；普通未登录沿用续登地址。
+                        val resumeUrl = OffCampusAccessGuide.emptyClassroomLoginResumeUrl(
+                            lastWebVpnDenied = lastWebVpnDenied,
+                            currentResumeUrl = lastAuthResumeUrl.ifBlank { activeChannel.authStartUrl() }
+                        )
+                        if (resumeUrl == null) {
+                            onShowMessage(OffCampusAccessGuide.DENIED_SHORT_REASON)
+                        } else {
+                            openAuthSheet(
+                                channel = activeChannel,
+                                resumeUrl = resumeUrl,
+                                autoActionAfter = "empty_room"
+                            )
+                        }
                     },
                     onExecuteQuery = { campusKeyword, weekNumber, dayOfWeek, startSection, endSection, buildingKeyword ->
                         // 新的筛选/点击总是使上一笔查询失效并取消它，旧响应不可覆盖新条件的结果。
@@ -2023,7 +2037,8 @@ fun SyncPortalScreen(
                 showOffCampusGuide = false
                 onOpenShareCode()
             },
-            primaryActionLabel = if (sessionState == PortalSessionUiState.READY) "切换到校外 WebVPN" else "去 WebVPN 登录"
+            primaryActionLabel = if (sessionState == PortalSessionUiState.READY) "切换到校外 WebVPN" else "去 WebVPN 登录",
+            lastWebVpnDenied = lastWebVpnDenied
         )
     }
 

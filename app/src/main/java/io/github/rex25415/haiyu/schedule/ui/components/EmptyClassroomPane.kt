@@ -1135,7 +1135,9 @@ fun EmptyClassroomPane(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "点此切回「教务登录与同步」完成一次登录后，即可跨校区实时查询湖光、海滨、阳江全楼栋空教室。",
+                                    text = "点此切回「教务登录与同步」完成一次登录后，即可跨校区实时查询湖光、海滨、阳江全楼栋空教室。" +
+                                        "校外 WebVPN 通常需账号已开通校园网 / VPN 权限，不是密码问题；" +
+                                        "未开通也能在教务页免登录导入同班分享码，或回校连校园网用「校园网直连」。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -89,6 +89,20 @@ object OffCampusAccessGuide {
     fun resumeUrlFor(isWebVpnDenied: Boolean, originalUrl: String): String =
         if (isWebVpnDenied) SyncChannel.WEBVPN.authStartUrl() else originalUrl
 
+    /**
+     * L8：空教室未登录入口的弹层决策。
+     * 已被 WebVPN 拒绝时返回 null（调用方只回同步页+提示，不再重开注定失败的认证层）；
+     * 普通未登录返回沿用当前通道的续登地址（与 [resumeUrlFor] 同源，拒绝态不会走到这里）。
+     */
+    fun emptyClassroomLoginResumeUrl(lastWebVpnDenied: Boolean, currentResumeUrl: String): String? =
+        if (lastWebVpnDenied) null else resumeUrlFor(false, currentResumeUrl)
+
+    /** L10：资格自查弹窗的主按钮动作。被拒后主按钮改为「导入同班分享码」，WebVPN 登录降为次按钮。 */
+    enum class GuidePrimaryAction { OPEN_SHARE_CODE, OPEN_WEBVPN }
+
+    fun guidePrimaryAction(lastWebVpnDenied: Boolean): GuidePrimaryAction =
+        if (lastWebVpnDenied) GuidePrimaryAction.OPEN_SHARE_CODE else GuidePrimaryAction.OPEN_WEBVPN
+
     /** `lastWebVpnDenied` 内联告警的正文：可行动、不指责用户、不承诺免费/永久。 */
     fun deniedNotice(hasLocalData: Boolean = false): String = buildString {
         appendLine(DENIED_REASON)

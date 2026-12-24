@@ -1,10 +1,12 @@
 package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.sync.CampusNetworkState
+import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
 import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -234,5 +236,78 @@ class Round11LoginFlowTest {
         val branch = src.substring(idx, (idx + 1400).coerceAtMost(src.length))
         assertTrue("恢复校园网直连后应清 lastWebVpnDenied", branch.contains("lastWebVpnDenied = false"))
         assertTrue("恢复校园网直连后应写回 off-campus 偏好 false", branch.contains("onUpdateChannelPrefs(false, settings.preferDesktopUa, false)"))
+    }
+
+    // ---------- L8：被拒后空教室登录入口不再重开 WebVPN 认证层 ----------
+
+    @Test
+    fun emptyClassroomLoginAfterDenialDoesNotReopenAuthSheet() {
+        assertNull(
+            "已被 WebVPN 拒绝后，空教室登录入口不得再给出认证弹层目标",
+            OffCampusAccessGuide.emptyClassroomLoginResumeUrl(
+                lastWebVpnDenied = true,
+                currentResumeUrl = "https://webvpn.gdou.edu.cn/wengine-vpn/denied"
+            )
+        )
+        // 普通未登录仍沿用当前续登地址（不是硬编码的 WebVPN 起始页）。
+        val normal = "https://jw.gdou.edu.cn/sso/jziotlogin"
+        assertEquals(
+            normal,
+            OffCampusAccessGuide.emptyClassroomLoginResumeUrl(lastWebVpnDenied = false, currentResumeUrl = normal)
+        )
+        // 普通未登录若当前是 WebVPN，续登地址同样来自调用方传入的当前地址。
+        assertEquals(
+            SyncChannel.WEBVPN.authStartUrl(),
+            OffCampusAccessGuide.emptyClassroomLoginResumeUrl(
+                lastWebVpnDenied = false,
+                currentResumeUrl = SyncChannel.WEBVPN.authStartUrl()
+            )
+        )
+    }
+
+    @Test
+    fun emptyClassroomPaneCopyMentionsPermissionAndShareCodeWayOut() {
+        val pane = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/EmptyClassroomPane.kt")
+        val idx = pane.indexOf("尚未登录广海教务会话")
+        assertTrue(idx >= 0)
+        val block = pane.substring(idx, (idx + 900).coerceAtMost(pane.length))
+        assertTrue("未登录文案应说明校外 WebVPN 需校园网 / VPN 权限", block.contains("校园网 / VPN 权限"))
+        assertTrue("未登录文案应给出同班分享码出路", block.contains("导入同班分享码"))
+        assertTrue("未登录文案应给出回校校园网直连出路", block.contains("校园网直连"))
+
+        val screen = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        val idx2 = screen.indexOf("OffCampusAccessGuide.emptyClassroomLoginResumeUrl(")
+        assertTrue(idx2 >= 0)
+        val goBlock = screen.substring(idx2, (idx2 + 900).coerceAtMost(screen.length))
+        assertTrue(goBlock.contains("if (resumeUrl == null)"))
+        assertTrue(goBlock.contains("OffCampusAccessGuide.DENIED_SHORT_REASON"))
+    }
+
+    // ---------- L10：被拒后资格自查弹窗主按钮改为导入分享码 ----------
+
+    @Test
+    fun guideDialogPrimaryActionBecomesShareCodeWhenDenied() {
+        assertEquals(
+            OffCampusAccessGuide.GuidePrimaryAction.OPEN_WEBVPN,
+            OffCampusAccessGuide.guidePrimaryAction(lastWebVpnDenied = false)
+        )
+        assertEquals(
+            OffCampusAccessGuide.GuidePrimaryAction.OPEN_SHARE_CODE,
+            OffCampusAccessGuide.guidePrimaryAction(lastWebVpnDenied = true)
+        )
+    }
+
+    @Test
+    fun guideDialogAndCallSiteWireDeniedState() {
+        val dialog = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/OffCampusGuideDialog.kt")
+        assertTrue(dialog.contains("lastWebVpnDenied: Boolean = false"))
+        assertTrue(dialog.contains("OffCampusAccessGuide.guidePrimaryAction(lastWebVpnDenied)"))
+        assertTrue("被拒时主按钮应调用分享码导入回调", dialog.contains("onClick = onOpenShareCode"))
+        assertTrue("被拒时 WebVPN 登录应保留为次按钮", dialog.contains("已开通？去 WebVPN 登录"))
+        val screen = readMain("java/io/github/rex25415/haiyu/schedule/ui/screens/SyncPortalScreen.kt")
+        val call = screen.indexOf("OffCampusGuideDialog(")
+        assertTrue(call >= 0)
+        val block = screen.substring(call, (call + 3500).coerceAtMost(screen.length))
+        assertTrue("调用点必须传入 lastWebVpnDenied = lastWebVpnDenied", block.contains("lastWebVpnDenied = lastWebVpnDenied"))
     }
 }
