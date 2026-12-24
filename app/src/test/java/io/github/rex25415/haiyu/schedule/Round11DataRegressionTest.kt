@@ -14,6 +14,7 @@ import io.github.rex25415.haiyu.schedule.data.applySyncedExamsSnapshot
 import io.github.rex25415.haiyu.schedule.data.applySyncedGradesSnapshot
 import io.github.rex25415.haiyu.schedule.data.buildStableIcsCourseUidBases
 import io.github.rex25415.haiyu.schedule.data.isDemoScheduleState
+import io.github.rex25415.haiyu.schedule.data.planClearAllAcademicData
 import io.github.rex25415.haiyu.schedule.data.planExitDemoData
 import io.github.rex25415.haiyu.schedule.data.planReplaceSyncedCourses
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
@@ -847,6 +848,107 @@ class Round11DataRegressionTest {
         for (week in 1..18) {
             assertEquals("第 $week 周 UID 在总周数 20→18 后必须保持不变", map20[week], map18[week])
         }
+    }
+
+    // ------------------------------------------------------------ 可选 P3：清空/退出示例统一学期复位，避免残留示例 label 触发 demo 回退
+
+    @Test
+    fun p3_clearAllFromDemoStateResetsDemoTermLabelAndIsIdempotent() {
+        val cleared = planClearAllAcademicData(demoSnapshot(), defaultLabel, defaultStart, defaultWeeks)
+
+        assertTrue(cleared.courses.isEmpty())
+        assertTrue(cleared.practiceCourses.isEmpty())
+        assertTrue(cleared.grades.isEmpty())
+        assertTrue(cleared.levelExams.isEmpty())
+        assertTrue(cleared.exams.isEmpty())
+        assertTrue(cleared.tasks.isEmpty())
+        assertTrue(cleared.syncEvents.isEmpty())
+        assertTrue(cleared.archivedTimetables.isEmpty())
+        assertTrue(cleared.settings.courseWeekMoves.isEmpty())
+        assertFalse(cleared.settings.demoDataActive)
+        assertFalse(cleared.settings.importedShareBaseline)
+        assertEquals("示例态清空后不得残留「…示例课表」标签", defaultLabel, cleared.settings.academicYearLabel)
+        assertEquals("示例态清空后开学日复位为默认值", defaultStart, cleared.settings.semesterStartDate)
+        assertEquals("示例态清空后总周数复位为默认值", defaultWeeks, cleared.settings.totalWeeks)
+        assertFalse(
+            "清空后不得再被旧标签兜底判为示例态（否则首次真实同步不记动态/不归档）",
+            isDemoScheduleState(cleared.settings)
+        )
+
+        // 幂等：清空后已是真实空态，再用不同默认值清空不得改写已复位的学期设置。
+        val again = planClearAllAcademicData(cleared, "2099-2100 第一学期", "2099-08-31", 20)
+        assertEquals("清空后的真实空态再次清空必须保持原样", cleared, again)
+    }
+
+    @Test
+    fun p3_clearAllResetsLegacyDemoLabelWithoutFlagWhileRealStateKeepsCustomTermSettings() {
+        // 旧版无 demoDataActive 字段的示例快照：靠 `…示例课表` 标签兜底复位，清空后不再触发 demo 回退。
+        val legacyDemo = AppDataSnapshot(
+            courses = listOf(realCourse("old-demo-c", "高等数学A(上)")),
+            tasks = listOf(TodoTaskItem(id = "t-demo", title = "示例作业", isDemo = true)),
+            settings = AppSettings(
+                academicYearLabel = "湖光校区示例课表",
+                semesterStartDate = "2026-08-31",
+                totalWeeks = 20,
+                demoDataActive = false
+            )
+        )
+        val clearedLegacy = planClearAllAcademicData(legacyDemo, defaultLabel, defaultStart, defaultWeeks)
+        assertTrue(clearedLegacy.courses.isEmpty())
+        assertTrue(clearedLegacy.tasks.isEmpty())
+        assertFalse(clearedLegacy.settings.demoDataActive)
+        assertEquals(defaultLabel, clearedLegacy.settings.academicYearLabel)
+        assertEquals(defaultStart, clearedLegacy.settings.semesterStartDate)
+        assertEquals(defaultWeeks, clearedLegacy.settings.totalWeeks)
+        assertFalse(isDemoScheduleState(clearedLegacy.settings))
+
+        // 真实态：只清数据，保留用户自定义的学期标签/开学日/总周数（与旧行为一致，不越界改写设置）。
+        val real = AppDataSnapshot(
+            courses = listOf(realCourse("real-c", "真实课程")),
+            grades = listOf(realGrade("real-g", "真实成绩课程")),
+            exams = listOf(realExam("real-e", "真实考试")),
+            tasks = listOf(TodoTaskItem(id = "real-t", title = "真实作业")),
+            levelExams = listOf(LevelExamItem(id = "lv", examName = "CET-4", score = "520")),
+            settings = AppSettings(
+                academicYearLabel = "2024-2025 第一学期",
+                semesterStartDate = "2024-09-02",
+                totalWeeks = 19,
+                importedShareBaseline = true
+            )
+        )
+        val clearedReal = planClearAllAcademicData(real, defaultLabel, defaultStart, defaultWeeks)
+        assertTrue(clearedReal.courses.isEmpty())
+        assertTrue(clearedReal.grades.isEmpty())
+        assertTrue(clearedReal.exams.isEmpty())
+        assertTrue(clearedReal.tasks.isEmpty())
+        assertTrue(clearedReal.levelExams.isEmpty())
+        assertFalse(clearedReal.settings.demoDataActive)
+        assertFalse(clearedReal.settings.importedShareBaseline)
+        assertEquals("真实态清空保留自定义学期标签", "2024-2025 第一学期", clearedReal.settings.academicYearLabel)
+        assertEquals("真实态清空保留自定义开学日", "2024-09-02", clearedReal.settings.semesterStartDate)
+        assertEquals("真实态清空保留自定义总周数", 19, clearedReal.settings.totalWeeks)
+    }
+
+    /** 源码 tripwire（非行为证明）：清空动作与仓库入口同样只调用一次并传入推断默认学期值。 */
+    @Test
+    fun tripwire_clearAllActionPassesInferredTermDefaultsInSingleRepoCall() {
+        val action = readMainFile("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppActions.kt")
+        val start = action.indexOf("fun clearAllAcademicData()")
+        assertTrue("HaiyuAppActions.clearAllAcademicData 必须存在", start >= 0)
+        val body = action.substring(start).substringBefore("// ---------- 反馈上下文 ----------")
+        assertTrue("必须调用 repo.clearAllAcademicData(", body.contains("repo.clearAllAcademicData("))
+        assertTrue("必须传入推断默认学期标签", body.contains("defaultLabel = inferDefaultTermLabel(today)"))
+        assertTrue("必须传入推断默认开学日", body.contains("defaultStartDate = inferDefaultSemesterMonday(today)"))
+        assertTrue("必须传入默认总周数", body.contains("defaultTotalWeeks = 20"))
+        assertFalse("不得再额外 updateSettings 二次落盘", body.contains("updateSettings"))
+        assertEquals("repo. 调用必须恰好一次", 1, Regex("""\brepo\.\w+\(""").findAll(body).count())
+
+        val repo = readMainFile("java/io/github/rex25415/haiyu/schedule/data/AppRepository.kt")
+        val repoStart = repo.indexOf("fun clearAllAcademicData(")
+        assertTrue("AppRepository.clearAllAcademicData 必须存在", repoStart >= 0)
+        val repoBody = repo.substring(repoStart).substringBefore("\n    /**\n     * 退出示例课表")
+        assertTrue(repoBody.contains("planClearAllAcademicData("))
+        assertEquals("清空入口只 persist 一次", 1, Regex("""\bpersist\(""").findAll(repoBody).count())
     }
 
     private fun readMainFile(relative: String): String {
