@@ -319,13 +319,14 @@ class GdouNativeSyncEngine(
     /**
      * 核心会话建立与无头 CAS 静默换票：
      * - WebView 完成第一方 authserver.gdou.edu.cn 统一认证拿到 CASTGC 后即可立刻销毁；
-     * - 后台 ~150ms 通过纯 HTTP 直连 authserver 签发单次 ST 票据并核销到正方 / WebVPN / wfw；
-     * - 若学号未同步至新版 WebVPN 本地用户库（/wengine-vpn/denied），自动利用已有 CASTGC 零密码无缝切至兼容通道 (wfw)！
+     * - 后台 ~150ms 通过纯 HTTP 直连 authserver 签发单次 ST 票据并核销到正方 / WebVPN；
+     * - N7：生产默认关闭 WebVPN denied -> WFW 自动回退（allowAutoWfwFailover=false），仅保留显式 opt-in 实验入口；
+     *   真实拒绝时返回 NeedsAuth(isWebVpnDenied=true) 与准确权限说明。
      */
     suspend fun establishOrVerifySession(
         channel: SyncChannel,
         forceReverify: Boolean = false,
-        allowAutoWfwFailover: Boolean = true
+        allowAutoWfwFailover: Boolean = false
     ): SessionCheckResult {
         val run: suspend () -> SessionCheckResult = {
             runSyncOperation(
@@ -342,7 +343,7 @@ class GdouNativeSyncEngine(
     private suspend fun establishOrVerifySessionInternal(
         channel: SyncChannel,
         forceReverify: Boolean = false,
-        allowAutoWfwFailover: Boolean = true
+        allowAutoWfwFailover: Boolean = false
     ): SessionCheckResult = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
         engineLog(msg = "verifyStart ch=${channel.name} force=$forceReverify failover=$allowAutoWfwFailover ${cookieFlagsSummary()}")
@@ -386,7 +387,7 @@ class GdouNativeSyncEngine(
                             return@withContext SessionCheckResult.NeedsAuth(
                                 channel = channel,
                                 resumeUrl = ssoResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                                reason = "学校 WebVPN 提示「未在本地用户库注册」：可在校内连校园网直连刷新一次，或先试企业微信扫码 / 导入同班分享码",
+                                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
                                 isWebVpnDenied = true
                             )
                         }
@@ -481,7 +482,7 @@ class GdouNativeSyncEngine(
                             return@withContext SessionCheckResult.NeedsAuth(
                                 channel = channel,
                                 resumeUrl = vpnResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                                reason = "学校 WebVPN 提示「未在本地用户库注册」：可在校内连校园网直连刷新一次，或先试企业微信扫码 / 导入同班分享码",
+                                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
                                 isWebVpnDenied = true
                             )
                         }
@@ -571,7 +572,7 @@ class GdouNativeSyncEngine(
             return@withContext SessionCheckResult.NeedsAuth(
                 channel = channel,
                 resumeUrl = resp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                reason = "学校 WebVPN 提示「未在本地用户库注册」：可在校内连校园网直连刷新一次，或先试企业微信扫码 / 导入同班分享码",
+                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
                 isWebVpnDenied = true
             )
         }
@@ -708,7 +709,7 @@ class GdouNativeSyncEngine(
     ): NativeCallResult.AuthExpired = NativeCallResult.AuthExpired(
         resumeUrl = resolveInteractiveResumeUrl(channel, needs.resumeUrl),
         message = when {
-            needs.isWebVpnDenied -> "学校 WebVPN 提示未在本地用户库注册"
+            needs.isWebVpnDenied -> OffCampusLoginCopy.WEBVPN_DENIED_REASON
             needs.isMfa -> "需要完成统一认证二次验证"
             needs.reason.isNotBlank() -> needs.reason
             else -> "教务登录态已过期，请重新登录后同步"
@@ -843,7 +844,7 @@ class GdouNativeSyncEngine(
                     invalidateSessionCache(channel)
                     authOutcome = NativeCallResult.AuthExpired(
                         resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
-                        message = if (resp.isWebVpnDenied) "学校 WebVPN 提示未在本地用户库注册"
+                        message = if (resp.isWebVpnDenied) OffCampusLoginCopy.WEBVPN_DENIED_REASON
                         else if (resp.isMfa) "需要完成统一认证二次验证"
                         else "教务登录态已过期，请重新登录后同步",
                         isMfa = resp.isMfa,
