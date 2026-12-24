@@ -10,6 +10,10 @@ import io.github.rex25415.haiyu.schedule.data.isTermSwitchForCourses
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.CourseWeekMove
+import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.ui.demoLoadConfirmCopy
+import io.github.rex25415.haiyu.schedule.ui.hasAnyAcademicData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -46,6 +50,20 @@ class Round12DemoScopeFixTest {
         startSection = 1,
         endSection = 2,
         weeks = (1..16).toList()
+    )
+
+    private fun move() = CourseWeekMove(
+        id = "move-1",
+        sourceName = "海洋科学导论",
+        sourceDayOfWeek = 1,
+        sourceStartSection = 1,
+        sourceEndSection = 2,
+        sourceWeek = 3,
+        targetWeek = 4,
+        targetDayOfWeek = 2,
+        targetStartSection = 3,
+        targetEndSection = 4,
+        targetLocation = "钟海楼0101"
     )
 
     private fun realRenamedLabel() = settings(
@@ -135,5 +153,39 @@ class Round12DemoScopeFixTest {
             )
         )
         assertFalse(isTermSwitchForCourses(demo, nextTerm))
+    }
+
+    // ==================== D12-2：加载示例影响范围 ====================
+
+    @Test
+    fun courseWeekMovesOnly_snapshotIsCountedAsRealDataAndGetsDestructiveDemoConfirmCopy() {
+        val movesOnly = AppDataSnapshot(
+            settings = AppSettings(courseWeekMoves = listOf(move()))
+        )
+        assertTrue("仅留存调课记录也是 loadDemoData 会清掉的真实数据", hasAnyAcademicData(movesOnly))
+        val copy = demoLoadConfirmCopy(movesOnly)
+        assertTrue("有真实数据时加载示例必须是破坏性确认", copy.isDestructive)
+        assertEquals("用示例数据覆盖当前数据？", copy.title)
+        assertEquals("仍要加载示例", copy.confirmLabel)
+        assertFalse("不得再承诺不影响真实数据", copy.message.contains("不会影响任何真实数据"))
+        assertTrue("必须提示先导出全量备份", copy.message.contains("导出全量备份"))
+        assertTrue("必须提示可撤销上一次批量覆盖", copy.message.contains("撤销上一次批量覆盖"))
+    }
+
+    @Test
+    fun nonAcademicSettingsStayNonDestructiveWhileRealDataStillCounts() {
+        // 只改过提醒等非学业设置：不算学业数据，仍走非破坏性文案（不把全部 settings 算作学术数据）。
+        val settingsOnly = AppDataSnapshot(settings = AppSettings(reminderEnabled = true))
+        assertFalse(hasAnyAcademicData(settingsOnly))
+        assertFalse(demoLoadConfirmCopy(settingsOnly).isDestructive)
+
+        // 空快照仍为非破坏性。
+        assertFalse(hasAnyAcademicData(AppDataSnapshot()))
+        assertFalse(demoLoadConfirmCopy(AppDataSnapshot()).isDestructive)
+
+        // 已有真实成绩/档案等回归不变：仍视为有真实学业数据。
+        val withTask = AppDataSnapshot(tasks = listOf(TodoTaskItem(title = "作业")))
+        assertTrue(hasAnyAcademicData(withTask))
+        assertTrue(demoLoadConfirmCopy(withTask).isDestructive)
     }
 }

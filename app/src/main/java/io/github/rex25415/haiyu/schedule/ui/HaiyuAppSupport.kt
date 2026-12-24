@@ -167,14 +167,16 @@ internal data class DemoLoadConfirmCopy(
 /**
  * 纯判断：当前是否已有任何学业数据（决定「加载示例」用非破坏性文案还是强警示）。
  * 必须与 `loadDemoData()` 实际会清空的真实数据集合对齐：除当前学期课程/实践/等级考/成绩/考试/作业外，
- * 还包括历史学期档案 `archivedTimetables` 与调课动态 `syncEvents`。否则「只有历史档案」的用户会被
- * 误导为「不会影响任何真实数据」并被清掉档案（Critic round-3 P1）。
+ * 还包括历史学期档案 `archivedTimetables`、调课动态 `syncEvents` 与留存的调课记录
+ * `settings.courseWeekMoves`。否则「只有历史档案/调课记录」的用户会被误导为「不会影响任何真实数据」
+ * 并被清掉（Critic round-3 P1、第 12 轮 D12-2）。只统计确有学业含义的字段，不把全部设置算作学业数据。
  */
 internal fun hasAnyAcademicData(snapshot: AppDataSnapshot): Boolean =
     snapshot.courses.isNotEmpty() || snapshot.practiceCourses.isNotEmpty() ||
         snapshot.grades.isNotEmpty() || snapshot.levelExams.isNotEmpty() ||
         snapshot.exams.isNotEmpty() || snapshot.tasks.isNotEmpty() ||
-        snapshot.archivedTimetables.isNotEmpty() || snapshot.syncEvents.isNotEmpty()
+        snapshot.archivedTimetables.isNotEmpty() || snapshot.syncEvents.isNotEmpty() ||
+        snapshot.settings.courseWeekMoves.isNotEmpty()
 
 /**
  * 示例态判定（P1-3）：只认持久化标记 [AppSettings.demoDataActive]（loadDemoData 置 true，
