@@ -27,6 +27,25 @@ import io.github.rex25415.haiyu.schedule.widget.nextWidgetRefreshAt
 import java.time.LocalDateTime
 import java.time.ZoneId
 
+/**
+ * 通知隔离命名空间（D3）：Android 通知唯一键是包内 `(tag, id)`，channel 不参与去重。
+ * 四类提醒各用独立 tag，再配合各自的 id 规则：跨类永不互相覆盖（含每日简报固定 ID 7007），
+ * 同类仍保留“毫秒哈希派生 id”的原语义（不同毫秒 = 多条并存；同一毫秒 = 合并/更新同一条）。
+ */
+internal const val REMINDER_NOTIFICATION_TAG_CLASS = "haiyu.course"
+internal const val REMINDER_NOTIFICATION_TAG_DDL = "haiyu.ddl"
+internal const val REMINDER_NOTIFICATION_TAG_EXAM = "haiyu.exam"
+internal const val REMINDER_NOTIFICATION_TAG_DAILY_BRIEFING = "haiyu.briefing"
+
+/** 课程提醒通知 id（原公式保留）：0..99999，由触发毫秒取模派生。 */
+internal fun classReminderNotificationId(nowMs: Long): Int = (nowMs % 100000L).toInt()
+
+/** 作业 DDL 提醒通知 id（原公式保留）：10000..99999，由触发毫秒取模派生。 */
+internal fun ddlReminderNotificationId(nowMs: Long): Int = ((nowMs % 90000L) + 10000L).toInt()
+
+/** 考试提醒通知 id（原公式保留）：20000..99999，由触发毫秒取模派生。 */
+internal fun examReminderNotificationId(nowMs: Long): Int = ((nowMs % 80000L) + 20000L).toInt()
+
 object ClassReminderScheduler {
 
     const val CHANNEL_ID = "haiyu_class_reminders"
@@ -461,7 +480,11 @@ object ClassReminderScheduler {
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify((System.currentTimeMillis() % 100000).toInt(), notification)
+        nm.notify(
+            REMINDER_NOTIFICATION_TAG_CLASS,
+            classReminderNotificationId(System.currentTimeMillis()),
+            notification
+        )
     }
 
     fun showDdlNotification(
@@ -510,7 +533,11 @@ object ClassReminderScheduler {
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(((System.currentTimeMillis() % 90000) + 10000).toInt(), notification)
+        nm.notify(
+            REMINDER_NOTIFICATION_TAG_DDL,
+            ddlReminderNotificationId(System.currentTimeMillis()),
+            notification
+        )
     }
 
     fun showExamNotification(
@@ -556,7 +583,11 @@ object ClassReminderScheduler {
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(((System.currentTimeMillis() % 80000) + 20000).toInt(), notification)
+        nm.notify(
+            REMINDER_NOTIFICATION_TAG_EXAM,
+            examReminderNotificationId(System.currentTimeMillis()),
+            notification
+        )
     }
 
     /**
@@ -608,7 +639,11 @@ object ClassReminderScheduler {
             }
             .build()
         try {
-            NotificationManagerCompat.from(context).notify(DAILY_BRIEFING_NOTIFICATION_ID, notification)
+            NotificationManagerCompat.from(context).notify(
+                REMINDER_NOTIFICATION_TAG_DAILY_BRIEFING,
+                DAILY_BRIEFING_NOTIFICATION_ID,
+                notification
+            )
         } catch (_: SecurityException) {
             // 权限在检查与发送之间被撤回时保持安全，不中断广播接收器的续排逻辑。
         }

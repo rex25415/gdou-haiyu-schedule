@@ -11,7 +11,13 @@ import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 import java.util.UUID
 
-/** 同步课表时按「同名同节次」优先、同名笔记/考勤兜底继承用户本地字段（笔记、考勤、课程备注等）。 */
+/**
+ * 同步课表时按「同名同节次」优先、同名笔记/考勤兜底继承用户本地字段（笔记、考勤、课程备注等）。
+ *
+ * 同名兜底只在候选全局唯一时生效：同一门课一周多节（如周一 1-2 节与周三 3-4 节）在本地是两条同名
+ * 非手工记录，其中一条换节次后无法判断它对应哪条旧记录；此时不猜、不回填，保留本次同步自己的字段，
+ * 避免把另一节的笔记/考勤错配、覆盖或复制过来。
+ */
 internal fun mergeSyncedCourseMetadata(
     previousCourses: List<CourseItem>,
     syncedCourses: List<CourseItem>
@@ -20,9 +26,15 @@ internal fun mergeSyncedCourseMetadata(
     val prevBySlot = nonManualPrev.associateBy {
         "${it.name.trim()}|${it.dayOfWeek}|${it.startSection}|${it.endSection}"
     }
+    // 以全部非手工旧课按名分组：同名多条（无论另一条是否带过记录）都视为歧义，整组放弃按名回退；
+    // 仅当同名课程全局只剩一条且它带笔记/考勤时才允许进入映射。
     val prevByName = nonManualPrev
-        .filter { it.note.isNotBlank() || it.absenceCount > 0 || it.bonusCount > 0 }
-        .associateBy { it.name.trim() }
+        .groupBy { it.name.trim() }
+        .mapNotNull { (name, candidates) ->
+            val only = candidates.singleOrNull() ?: return@mapNotNull null
+            if (only.note.isNotBlank() || only.absenceCount > 0 || only.bonusCount > 0) name to only else null
+        }
+        .toMap()
     return syncedCourses.map { c ->
         val matched = prevBySlot["${c.name.trim()}|${c.dayOfWeek}|${c.startSection}|${c.endSection}"]
             ?: prevByName[c.name.trim()]

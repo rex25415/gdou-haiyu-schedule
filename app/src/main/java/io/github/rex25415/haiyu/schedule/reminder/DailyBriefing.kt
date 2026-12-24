@@ -7,6 +7,7 @@ import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -163,7 +164,8 @@ internal fun buildDailyBriefing(
     if (todayDueTasks.isNotEmpty()) {
         val names = todayDueTasks.take(DAILY_BRIEFING_MAX_DDLS).joinToString("、") { task ->
             val title = inlineText(task.title.ifBlank { "未命名作业" }, 16)
-            val dueTime = task.dueTime.trim().takeIf { Regex("^([01]?\\d|2[0-3]):[0-5]\\d$").matches(it) }
+            // 与任务列表/议程/DDL 提醒同一解析口径，并规范显示为两位小时 HH:mm（如 8:00 → 08:00）。
+            val dueTime = parseTaskDueTime(task.dueTime)?.format(BRIEFING_TIME_FORMATTER)
             if (dueTime != null) "$title($dueTime)" else title
         }
         val more = if (todayDueTasks.size > DAILY_BRIEFING_MAX_DDLS) " 等 ${todayDueTasks.size} 项" else ""

@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule.data
 
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import io.github.rex25415.haiyu.schedule.reminder.isCountdownOnlyExam
 import java.time.LocalDate
 import java.util.Locale
@@ -254,8 +255,7 @@ object AgendaBuilder {
             endMinute % 60
         )
 
-    private fun parseDueTimeMinutes(raw: String): Int? {
-        val match = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").matchEntire(raw.trim()) ?: return null
-        return match.groupValues[1].toIntOrNull()?.times(60)?.plus(match.groupValues[2].toIntOrNull() ?: return null)
-    }
+    /** 与任务列表/DDL 提醒/每日简报共用 [parseTaskDueTime] 唯一口径（`H:mm` 与 `HH:mm` 等价）。 */
+    private fun parseDueTimeMinutes(raw: String): Int? =
+        parseTaskDueTime(raw)?.let { it.hour * 60 + it.minute }
 }
