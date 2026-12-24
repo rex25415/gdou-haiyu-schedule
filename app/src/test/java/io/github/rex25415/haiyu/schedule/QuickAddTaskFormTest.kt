@@ -246,7 +246,9 @@ class QuickAddTaskFormTest {
         assertEquals(QuickTaskInvalidField.DATE, quickTaskInvalidField("实验报告", "2026-02-30", ""))
         assertEquals(QuickTaskInvalidField.TIME, quickTaskInvalidField("实验报告", "2026-12-20", "24:00"))
         assertEquals(QuickTaskInvalidField.TIME, quickTaskInvalidField("实验报告", "2026-12-20", "23:60"))
-        assertEquals(QuickTaskInvalidField.TIME, quickTaskInvalidField("实验报告", "2026-12-20", "9:30"))
+        // D2：合法的单数字小时（H:mm，如 9:30）与旧数据/各模块统一接受，保存后规范为 09:30；
+        // 越界的小时/分钟（24:00、23:60）仍然拒绝。
+        assertEquals(QuickTaskInvalidField.NONE, quickTaskInvalidField("实验报告", "2026-12-20", "9:30"))
     }
 
     // ---- 主表单实时「已选 日期 / 时间」说明 ----
