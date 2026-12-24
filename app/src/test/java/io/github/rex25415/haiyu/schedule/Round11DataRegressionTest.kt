@@ -1,0 +1,278 @@
+package io.github.rex25415.haiyu.schedule
+
+import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.data.applySyncedExamsSnapshot
+import io.github.rex25415.haiyu.schedule.data.applySyncedGradesSnapshot
+import io.github.rex25415.haiyu.schedule.data.planExitDemoData
+import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.model.GradeItem
+import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * 第 11 轮数据完整性行为回归（r11-data）：
+ * - D1（P1）：示例态只同步成绩/考试后退出示例，真实记录必须保留，示例课程/示例项清空，学期字段复位；
+ * - 后续 D2–D6 用例见文件下半部分。
+ *
+ * 全部为纯 JVM 测试：直接调用生产纯函数/协调器，不依赖 Android Context；AppRepository 的接线另有
+ * 源码 tripwire 测试标注（见 `tripwire_` 前缀用例）。
+ */
+class Round11DataRegressionTest {
+
+    private val syncEpoch = 1_800_000_000_000L
+    private val defaultLabel = "2026-2027 第二学期"
+    private val defaultStart = "2027-02-22"
+    private val defaultWeeks = 18
+
+    // ------------------------------------------------------------ 公共夹具
+
+    private fun demoSnapshot(): AppDataSnapshot {
+        val campus = GdouCampus.HUGUANG
+        return AppDataSnapshot(
+            courses = GdouTimeRules.createDemoCourses(campus),
+            grades = GdouTimeRules.createDemoGrades(),
+            exams = GdouTimeRules.createDemoExams(campus),
+            tasks = listOf(
+                TodoTaskItem(
+                    id = "demo-task-1",
+                    title = "高数第 5 章课后习题",
+                    courseName = "高等数学A(上)",
+                    dueDate = "2026-12-30",
+                    note = "示例：在课表点任意课程即可快捷添加作业 DDL",
+                    isDemo = true
+                ),
+                TodoTaskItem(
+                    id = "demo-task-2",
+                    title = "数据结构实验报告（链表与栈）",
+                    courseName = "数据结构与算法实验",
+                    dueDate = "2027-01-02",
+                    isDemo = true
+                )
+            ),
+            settings = AppSettings(
+                campus = campus,
+                semesterStartDate = "2026-08-31",
+                totalWeeks = 20,
+                academicYearLabel = "湖光校区示例课表",
+                demoDataActive = true
+            )
+        )
+    }
+
+    private fun realGrade(id: String, name: String, score: String = "88") = GradeItem(
+        id = id,
+        academicYear = "2025-2026",
+        semester = "第二学期",
+        courseName = name,
+        score = score,
+        gradePoint = 3.7,
+        credit = 3.0
+    )
+
+    private fun realExam(id: String, name: String, time: String = "2027-01-06(09:00-11:00)") = ExamItem(
+        id = id,
+        academicYear = "2026-2027",
+        semester = "第一学期",
+        courseName = name,
+        examTimeRaw = time
+    )
+
+    private fun realCourse(id: String, name: String) = CourseItem(
+        id = id,
+        name = name,
+        teacher = "真实教师",
+        location = "真实楼101",
+        dayOfWeek = 2,
+        startSection = 3,
+        endSection = 4,
+        weeks = (1..16).toList()
+    )
+
+    // ------------------------------------------------------------ D1（P1）退出示例保留真实同步记录
+
+    @Test
+    fun d1_demoPartialGradesSyncThenExitDemoKeepsRealGradesAndLevelExams() {
+        val demo = demoSnapshot()
+        // 1) 示例态只同步成绩（+ 权威等级考）：真实记录落库，示例态按第 10 轮 F3 保留。
+        val afterGrades = applySyncedGradesSnapshot(
+            current = demo,
+            grades = listOf(realGrade("real-g1", "真实成绩课程")),
+            levelExams = listOf(LevelExamItem(id = "lv-real", examName = "真实等级考", score = "540")),
+            levelExamsAuthoritative = true,
+            nowLabel = "12-24 10:00",
+            syncEpochMs = syncEpoch
+        )
+        assertTrue("前置：部分同步后示例态仍在", afterGrades.settings.demoDataActive)
+        assertEquals(listOf("真实成绩课程"), afterGrades.grades.map { it.courseName })
+
+        // 2) 退出示例：真实成绩/等级考必须保留，示例课程/示例成绩/示例考试/示例 DDL 全部清掉。
+        val exited = planExitDemoData(afterGrades, defaultLabel, defaultStart, defaultWeeks)
+
+        assertFalse("退出后必须关闭示例标记", exited.settings.demoDataActive)
+        assertEquals("学期标签复位为默认值", defaultLabel, exited.settings.academicYearLabel)
+        assertEquals("开学日复位为默认值", defaultStart, exited.settings.semesterStartDate)
+        assertEquals("总周数复位为默认值", defaultWeeks, exited.settings.totalWeeks)
+        assertTrue("示例课程必须清空", exited.courses.isEmpty())
+        assertEquals("真实成绩必须保留", listOf("真实成绩课程"), exited.grades.map { it.courseName })
+        assertEquals("real-g1", exited.grades.single().id)
+        assertTrue("不得残留示例成绩", exited.grades.none { it.isDemo })
+        assertEquals("真实等级考必须保留", listOf("lv-real"), exited.levelExams.map { it.id })
+        assertTrue("示例考试必须清空", exited.exams.isEmpty())
+        assertTrue("示例 DDL 必须清空", exited.tasks.isEmpty())
+        assertTrue(exited.syncEvents.isEmpty())
+        assertTrue(exited.archivedTimetables.isEmpty())
+        assertFalse(exited.settings.importedShareBaseline)
+    }
+
+    @Test
+    fun d1_demoPartialExamsSyncThenExitDemoKeepsRealAndManualExamsAndNonDemoTasks() {
+        val demo = demoSnapshot()
+        val userRealTask = TodoTaskItem(
+            id = "real-task",
+            title = "我的真实作业",
+            courseName = "真实课程",
+            dueDate = "2027-01-03",
+            note = "示例：老师给的排版格式要求",
+            isDemo = false
+        )
+        val manualExam = ExamItem(
+            id = "manual-exam",
+            courseName = "我的手工考试",
+            examTimeRaw = "2027-01-08(14:30-16:30)",
+            isManual = true
+        )
+        val withUserItems = demo.copy(
+            tasks = demo.tasks + userRealTask,
+            exams = demo.exams + manualExam
+        )
+        // 1) 示例态只同步考试：真实考试替换示例考试，手工考试保留，示例态仍保留。
+        val afterExams = applySyncedExamsSnapshot(
+            current = withUserItems,
+            exams = listOf(realExam("e-real", "真实考试课程")),
+            nowLabel = "12-24 10:05",
+            syncEpochMs = syncEpoch
+        )
+        assertTrue("前置：部分同步后示例态仍在", afterExams.settings.demoDataActive)
+        assertTrue(afterExams.exams.any { it.id == "e-real" })
+
+        // 2) 退出示例：真实考试 + 手工考试 + 非示例 DDL 保留，示例成绩/示例课程/示例 DDL 清空。
+        val exited = planExitDemoData(afterExams, defaultLabel, defaultStart, defaultWeeks)
+
+        assertFalse(exited.settings.demoDataActive)
+        assertTrue("示例课程必须清空", exited.courses.isEmpty())
+        assertEquals(
+            "真实同步考试与手工考试必须保留",
+            setOf("e-real", "manual-exam"),
+            exited.exams.map { it.id }.toSet()
+        )
+        assertTrue("不得残留示例考试", exited.exams.none { it.isDemo })
+        assertTrue("手工考试标记保持", exited.exams.single { it.id == "manual-exam" }.isManual)
+        assertEquals("非示例真实 DDL 必须保留（即便备注以「示例：」开头）", listOf("real-task"), exited.tasks.map { it.id })
+        assertTrue("示例成绩必须清空", exited.grades.isEmpty())
+        assertEquals(defaultLabel, exited.settings.academicYearLabel)
+        assertEquals(defaultStart, exited.settings.semesterStartDate)
+        assertEquals(defaultWeeks, exited.settings.totalWeeks)
+    }
+
+    @Test
+    fun d1_pureDemoExitClearsEverythingAndIsIdempotent() {
+        val exited = planExitDemoData(demoSnapshot(), defaultLabel, defaultStart, defaultWeeks)
+        assertTrue(exited.courses.isEmpty())
+        assertTrue(exited.grades.isEmpty())
+        assertTrue(exited.exams.isEmpty())
+        assertTrue(exited.tasks.isEmpty())
+        assertTrue(exited.levelExams.isEmpty())
+        assertTrue(exited.practiceCourses.isEmpty())
+        assertTrue(exited.syncEvents.isEmpty())
+        assertTrue(exited.archivedTimetables.isEmpty())
+        assertFalse(exited.settings.demoDataActive)
+        assertFalse(exited.settings.importedShareBaseline)
+        assertEquals(defaultLabel, exited.settings.academicYearLabel)
+        assertEquals(defaultStart, exited.settings.semesterStartDate)
+        assertEquals(defaultWeeks, exited.settings.totalWeeks)
+
+        // 幂等：已退出（非示例态）再调用不改任何字段，也不接受新的默认值覆盖。
+        val again = planExitDemoData(exited, "2099-2100 第一学期", "2099-08-31", 20)
+        assertEquals("非示例态必须原样返回（幂等）", exited, again)
+    }
+
+    @Test
+    fun d1_exitDemoNeverTouchesRealStateEvenWithDemoLookingContentOrLegacyLabel() {
+        val real = AppDataSnapshot(
+            courses = listOf(realCourse("real-c", "高等数学A(上)")),
+            grades = listOf(realGrade("real-g", "线性代数", "91").copy(teacher = "王启明")),
+            exams = listOf(realExam("real-e", "高等数学A(上) [示例]")),
+            tasks = listOf(
+                TodoTaskItem(
+                    id = "real-t",
+                    title = "高数第 5 章课后习题",
+                    courseName = "高等数学A(上)",
+                    note = "示例：按老师模板交"
+                )
+            ),
+            levelExams = listOf(LevelExamItem(id = "real-lv", examName = "CET-4", score = "520")),
+            settings = AppSettings(
+                academicYearLabel = "2026-2027 第一学期",
+                semesterStartDate = "2026-08-31",
+                totalWeeks = 19
+            )
+        )
+        assertEquals(
+            "真实态（demoDataActive=false）退出示例必须是无操作",
+            real,
+            planExitDemoData(real, defaultLabel, defaultStart, defaultWeeks)
+        )
+        // 旧版仅残留「…示例课表」标签但持久化标记为 false：退出示例入口不会出现，也不得凭标签误清真实数据。
+        val legacyLabelOnly = real.copy(settings = real.settings.copy(academicYearLabel = "湖光校区示例课表"))
+        assertEquals(
+            "仅标签含「示例课表」不得触发清空",
+            legacyLabelOnly,
+            planExitDemoData(legacyLabelOnly, defaultLabel, defaultStart, defaultWeeks)
+        )
+    }
+
+    /** 源码 tripwire（非行为证明）：HaiyuAppActions.exitDemoData 必须只调用一次原子 repo.exitDemoData。 */
+    @Test
+    fun tripwire_exitDemoActionUsesSingleAtomicRepositoryCall() {
+        val action = readMainFile("java/io/github/rex25415/haiyu/schedule/ui/HaiyuAppActions.kt")
+        val start = action.indexOf("fun exitDemoData()")
+        assertTrue("HaiyuAppActions.exitDemoData 必须存在", start >= 0)
+        val body = action.substring(start).substringBefore("\n    fun ", "")
+        assertTrue("必须调用原子入口 repo.exitDemoData(", body.contains("repo.exitDemoData("))
+        assertFalse("不得再先 clearAllAcademicData 两次落盘", body.contains("clearAllAcademicData"))
+        assertFalse("不得再额外 updateSettings 二次落盘", body.contains("updateSettings"))
+        assertEquals("repo. 调用必须恰好一次", 1, Regex("""\brepo\.\w+\(""").findAll(body).count())
+
+        val repo = readMainFile("java/io/github/rex25415/haiyu/schedule/data/AppRepository.kt")
+        val repoStart = repo.indexOf("fun exitDemoData(")
+        assertTrue("AppRepository.exitDemoData 必须存在", repoStart >= 0)
+        val repoBody = repo.substring(repoStart).substringBefore("\n    private fun ", "")
+        assertTrue(repoBody.contains("planExitDemoData("))
+        assertEquals("原子入口只 persist 一次", 1, Regex("""\bpersist\(""").findAll(repoBody).count())
+    }
+
+    private fun readMainFile(relative: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            val direct = File(dir, "src/main")
+            val nested = File(dir, "app/src/main")
+            val root = when {
+                direct.isDirectory -> direct
+                nested.isDirectory -> nested
+                else -> null
+            }
+            if (root != null) return File(root, relative).readText(Charsets.UTF_8).replace("\r\n", "\n")
+            dir = dir.parentFile
+        }
+        error("无法定位 app/src/main（user.dir=${System.getProperty("user.dir")}）")
+    }
+}

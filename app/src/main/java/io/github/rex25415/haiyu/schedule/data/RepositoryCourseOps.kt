@@ -160,6 +160,40 @@ internal fun applyScheduleShareBundle(
 internal fun shouldSaveUndoSnapshotBeforeBulkOverwrite(current: AppDataSnapshot): Boolean =
     !current.settings.demoDataActive
 
+/**
+ * 「退出示例课表」的纯状态迁移（[AppRepository.exitDemoData] 的状态部分，单次 persist 落库）：
+ * - 只在示例态（[AppSettings.demoDataActive]）生效；真实态/已退出状态原样返回（幂等，绝不误清真实数据）；
+ * - 清掉示例课程与带 `isDemo` 标记的示例成绩/考试/DDL；示例态期间通过教务「仅成绩 / 仅考试」同步落库的
+ *   真实非示例成绩、考试、DDL、等级考（以及实践课）一律保留——第 10 轮 F3「部分同步保留示例态」后，
+ *   真实成绩/考试可能与示例课程并存，退出示例不得把它们连带清空；
+ * - 清空调课覆盖、调课动态与历史学期档案（示例态本就没有真实档案），关闭 demoDataActive / importedShareBaseline；
+ * - 学期名称、开学日、总周数复位为调用方传入的推断默认值，避免空欢迎页残留「…示例课表」标签。
+ */
+internal fun planExitDemoData(
+    current: AppDataSnapshot,
+    defaultLabel: String,
+    defaultStartDate: String,
+    defaultTotalWeeks: Int
+): AppDataSnapshot {
+    if (!current.settings.demoDataActive) return current
+    return current.copy(
+        courses = emptyList(),
+        grades = current.grades.filterNot { it.isDemo },
+        exams = current.exams.filterNot { it.isDemo },
+        tasks = current.tasks.filterNot { it.isDemo },
+        settings = current.settings.copy(
+            academicYearLabel = defaultLabel,
+            semesterStartDate = defaultStartDate,
+            totalWeeks = defaultTotalWeeks.coerceIn(IMPORT_MIN_TOTAL_WEEKS, IMPORT_MAX_TOTAL_WEEKS),
+            courseWeekMoves = emptyList(),
+            demoDataActive = false,
+            importedShareBaseline = false
+        ),
+        syncEvents = emptyList(),
+        archivedTimetables = emptyList()
+    )
+}
+
 /** [planReplaceSyncedCourses] 的纯计算结果：下一次快照、检测到的校区，以及是否抑制紧随其后的考试历史。 */
 internal data class ReplaceSyncedCoursesPlan(
     val snapshot: AppDataSnapshot,

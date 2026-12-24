@@ -134,20 +134,17 @@ internal class HaiyuAppActions(
     }
 
     /**
-     * 退出示例课表：清空示例数据，并把学期名称/开学日期恢复为首次安装时的推断默认值
-     * （否则 academicYearLabel 会残留「<校区>示例课表」，空欢迎页头部仍显示示例标签）。
+     * 退出示例课表（原子单次 persist）：仓库一次调用同时完成「清示例项、保留示例态期间真实同步的非示例
+     * 成绩/考试/DDL、复位学期标签/开学日/总周数」，不再先 clearAllAcademicData 再 updateSettings 两次落盘。
      */
     fun exitDemoData() {
         runBulkAcademicOperation(toastAfterSuccess = { "已退出示例课表，回到欢迎页" }) {
             val today = LocalDate.now()
-            repo.clearAllAcademicData()
-            repo.updateSettings {
-                it.copy(
-                    academicYearLabel = inferDefaultTermLabel(today),
-                    semesterStartDate = inferDefaultSemesterMonday(today).format(DateTimeFormatter.ISO_LOCAL_DATE),
-                    totalWeeks = 20
-                )
-            }
+            repo.exitDemoData(
+                defaultLabel = inferDefaultTermLabel(today),
+                defaultStartDate = inferDefaultSemesterMonday(today).format(DateTimeFormatter.ISO_LOCAL_DATE),
+                defaultTotalWeeks = 20
+            )
         }
     }
 
