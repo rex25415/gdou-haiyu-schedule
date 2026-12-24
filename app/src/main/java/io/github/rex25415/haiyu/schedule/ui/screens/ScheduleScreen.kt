@@ -968,6 +968,7 @@ fun ScheduleScreen(
             currentCourseCount = snapshot.courses.size,
             currentTermLabel = settings.academicYearLabel,
             currentCampus = settings.campus,
+            currentStartDate = snapshot.settings.semesterStartDate,
             onDismiss = { showShareCodeDialog = false }
         )
     }

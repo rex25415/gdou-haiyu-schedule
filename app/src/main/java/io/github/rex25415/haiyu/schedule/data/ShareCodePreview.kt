@@ -15,7 +15,7 @@ private const val SHARE_CODE_PREVIEW_ERROR_MAX_CHARS = 160
  * 真正导入仍由原有 `onImportCode` → `importScheduleShareCode` 完成解析、校验、安全快照与落盘，
  * 本模型不参与任何写操作。
  *
- * 跨校区 / 跨学期只作为提醒，不阻塞导入。
+ * 跨校区 / 跨学期 / 开学日变化只作为提醒，不阻塞导入。
  */
 data class ShareCodePreview(
     /** 对方分享包里的目标校区。 */
@@ -43,7 +43,16 @@ data class ShareCodePreview(
     /** 目标校区与本机当前校区不同。 */
     val switchesCampus: Boolean,
     /** 对方填写了学期标签且与本机当前标签（trim 后）不同。 */
-    val switchesTerm: Boolean
+    val switchesTerm: Boolean,
+    /** 本机当前开学日（trim 后的原值；比较时按严格 ISO 日期规范化）。 */
+    val currentStartDate: String,
+    /** 对方分享包内规范化后的开学日（yyyy-MM-dd）；未填写或非法时为 null。 */
+    val targetStartDate: String?,
+    /**
+     * 对方开学日非空、规范化后有效，且与本机有效开学日不同（本机为空或非法时也按不同处理）。
+     * 目标为空时导入会沿用本机开学日，因此不算变化。
+     */
+    val startDateChanged: Boolean
 ) {
     /** 第一行：对方课表的校区、学期与规模汇总。 */
     val summaryLine: String
@@ -71,13 +80,29 @@ data class ShareCodePreview(
             }
         }
 
+    /**
+     * 开学日变化提醒：明确给出新旧日期与周次日期影响，避免只提示“学期设置改变”。
+     * 开学日未变化（或目标为空 / 非法）时为 null。
+     */
+    val startDateReminder: String?
+        get() {
+            if (!startDateChanged) return null
+            val newDate = targetStartDate ?: return null
+            val oldDate = normalizeStrictIsoDate(currentStartDate)
+            return if (oldDate != null) {
+                "开学日将由 $oldDate 改为 $newDate，周次日期会随之调整。"
+            } else {
+                "开学日将改为 $newDate（本机未填写或无效），周次日期会随之调整。"
+            }
+        }
+
     /** 对方未填写学期名时，说明导入后会沿用本机学期标签；否则为 null。 */
     val termFallbackNote: String?
         get() = if (targetTermMissing) "对方未填写学期名，导入后沿用本机学期标签。" else null
 
     /** 确认面板按顺序展示的纯文本行（全部为聚合信息，不含任何课程明细）。 */
     val previewLines: List<String>
-        get() = listOfNotNull(summaryLine, countLine, switchReminder, termFallbackNote)
+        get() = listOfNotNull(summaryLine, countLine, switchReminder, startDateReminder, termFallbackNote)
 }
 
 /**
@@ -86,6 +111,8 @@ data class ShareCodePreview(
  * 语义与 `applyScheduleShareBundle` 对齐：
  * - 校区总是改用对方的，因此与本机不同即提醒“将切换校区”；
  * - 对方填写了学期标签才覆盖本机标签，未填写时沿用本机标签，因此空标签不算“跨学期”；
+ * - 对方开学日非空且规范化为合法日期时覆盖本机开学日，与本机有效值不同即单独给出新旧日期提醒；
+ *   对方开学日为空表示沿用本机（不算变化）；非法目标日期在生产解析阶段已被拒绝，这里安全忽略、不当作变化；
  * - 字符串比较前 trim，避免仅首尾空白造成误报；
  * - 导入后课程条数 = 规范化分享包内的课程条数。
  */
@@ -93,11 +120,17 @@ fun buildShareCodePreview(
     bundle: ScheduleShareBundle,
     currentCourseCount: Int,
     currentTermLabel: String,
-    currentCampus: GdouCampus
+    currentCampus: GdouCampus,
+    currentStartDate: String = ""
 ): ShareCodePreview {
     val targetTermRaw = bundle.academicYearLabel.trim()
     val currentTermRaw = currentTermLabel.trim()
     val targetTermMissing = targetTermRaw.isEmpty()
+    val targetStartNormalized = normalizeStrictIsoDate(bundle.semesterStartDate)
+    val currentStartRaw = currentStartDate.trim()
+    val currentStartNormalized = normalizeStrictIsoDate(currentStartRaw)
+    // 目标开学日为空 → 导入沿用本机（不算变化）；目标非空但非法 → 生产解析已拒绝，纯函数安全忽略。
+    val startDateChanged = targetStartNormalized != null && targetStartNormalized != currentStartNormalized
     return ShareCodePreview(
         targetCampus = bundle.campus,
         targetCampusLabel = bundle.campus.label,
@@ -111,7 +144,10 @@ fun buildShareCodePreview(
         currentCampus = currentCampus,
         currentTermLabel = currentTermRaw,
         switchesCampus = bundle.campus != currentCampus,
-        switchesTerm = !targetTermMissing && targetTermRaw != currentTermRaw
+        switchesTerm = !targetTermMissing && targetTermRaw != currentTermRaw,
+        currentStartDate = currentStartRaw,
+        targetStartDate = targetStartNormalized,
+        startDateChanged = startDateChanged
     )
 }
 

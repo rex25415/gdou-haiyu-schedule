@@ -1008,6 +1008,7 @@ fun HaiyuApp(
                 currentCourseCount = snapshot.courses.size,
                 currentTermLabel = snapshot.settings.academicYearLabel,
                 currentCampus = snapshot.settings.campus,
+                currentStartDate = snapshot.settings.semesterStartDate,
                 onDismiss = { showGlobalShareCodeDialog = false }
             )
         }

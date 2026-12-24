@@ -291,7 +291,8 @@ fun ScheduleShareCodeDialog(
     onPreviewCode: ((String) -> Result<ScheduleShareBundle>)? = null,
     currentCourseCount: Int = 0,
     currentTermLabel: String = "",
-    currentCampus: GdouCampus = GdouCampus.HUGUANG
+    currentCampus: GdouCampus = GdouCampus.HUGUANG,
+    currentStartDate: String = ""
 ) {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -341,7 +342,8 @@ fun ScheduleShareCodeDialog(
                         bundle = bundle,
                         currentCourseCount = currentCourseCount,
                         currentTermLabel = currentTermLabel,
-                        currentCampus = currentCampus
+                        currentCampus = currentCampus,
+                        currentStartDate = currentStartDate
                     )
                 )
             }.onFailure { error ->
@@ -566,6 +568,14 @@ private fun ShareCodePreviewCard(preview: ShareCodePreview) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             preview.switchReminder?.let { reminder ->
+                Text(
+                    text = reminder,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            preview.startDateReminder?.let { reminder ->
                 Text(
                     text = reminder,
                     style = MaterialTheme.typography.bodySmall,
