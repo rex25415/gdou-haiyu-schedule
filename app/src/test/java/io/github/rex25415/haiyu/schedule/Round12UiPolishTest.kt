@@ -5,8 +5,10 @@ import androidx.compose.ui.graphics.luminance
 import io.github.rex25415.haiyu.schedule.model.AppThemePalette
 import io.github.rex25415.haiyu.schedule.ui.components.DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP
 import io.github.rex25415.haiyu.schedule.ui.components.GRADE_FILTER_CHIP_MIN_TOUCH_DP
+import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_EXAM_BADGE_LABEL
 import io.github.rex25415.haiyu.schedule.ui.components.gradeNatureChipColors
 import io.github.rex25415.haiyu.schedule.ui.components.shouldShowTodayTomorrowPreview
+import io.github.rex25415.haiyu.schedule.ui.components.weekGridExamBadgeParts
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_ALPHA
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_FONT_SIZE_SP
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_LINE_HEIGHT_SP
@@ -213,7 +215,39 @@ class Round12UiPolishTest {
 
     // ---- Lead 新发现：1.3× 周网格考试徽标硬裁（ScheduleWeekGrid.kt） ----
 
-            // ---- #5 设置展开去重 + 撤销条中性化（SettingsCategoryParts.kt） ----
+    @Test
+    fun examBadgeParts_keepLabelAndFullStartTimeAsAtomicTokens() {
+        assertEquals("考试", WEEK_GRID_EXAM_BADGE_LABEL)
+        for (time in listOf("10:10", "08:05", "00:00", "23:59")) {
+            val parts = weekGridExamBadgeParts(time)
+            assertEquals(listOf("考试", time), parts)
+            assertEquals("full HH:mm token must stay intact", 5, parts[1].length)
+        }
+    }
+
+    @Test
+    fun examBadge_usesFlowRowPartsWithEllipsisFallback_tripwire() {
+        val src = sourceFile("components/ScheduleWeekGrid.kt")
+        val helperStart = src.indexOf("private fun WeekGridExamBadge(")
+        assertTrue("WeekGridExamBadge helper not found", helperStart >= 0)
+        val helperEnd = src.indexOf("@Composable", helperStart)
+        val helper = src.substring(helperStart, if (helperEnd > helperStart) helperEnd else src.length)
+        assertTrue("badge must use FlowRow so 考试 / 10:10 can wrap", helper.contains("FlowRow("))
+        assertTrue(helper.contains("weekGridExamBadgeParts(startTime).forEach"))
+        assertTrue("every badge part must carry an ellipsis fallback", helper.contains("overflow = TextOverflow.Ellipsis"))
+        assertFalse("must not hard-clip with no overflow", helper.contains("maxLines = 1,\n                    softWrap = false,\n                    modifier"))
+
+        val oldConcatenated = "text = \"考试 \${exBlock.startTime}\""
+        assertFalse("old concatenated hard-clipped badge must be gone", src.contains(oldConcatenated))
+        assertTrue(
+            "exam block must call the shared badge helper",
+            src.contains("WeekGridExamBadge(") &&
+                src.contains("startTime = exBlock.startTime,") &&
+                src.contains("accent = examAccent")
+        )
+    }
+
+    // ---- #5 设置展开去重 + 撤销条中性化（SettingsCategoryParts.kt） ----
 
     @Test
     fun settingsDirectorySummary_onlyRenderedWhenCollapsed() {

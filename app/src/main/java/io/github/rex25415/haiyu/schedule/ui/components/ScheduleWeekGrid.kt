@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -121,6 +123,51 @@ internal fun shouldShowWeekGridEndTime(
 ): Boolean {
     val requiredDp = if (isTightRow) 37f * fontScale.coerceAtLeast(1f) else 37f
     return rowHeightDp >= requiredDp
+}
+
+/**
+ * 考试卡顶部徽标的两个原子片段：`考试` 与完整开始时间（如 `10:10`）。
+ * 拆成独立片段交给 FlowRow：宽度足够时同一行紧凑显示（1.0× 默认），放不下时时间整体换到第二行，
+ * 绝不把 `10:10` 从中间硬裁成 `10:1`。每个片段自身 `softWrap = false, maxLines = 1` 并带
+ * `TextOverflow.Ellipsis`，极端窄宽下也只会出现省略号，不会无提示丢字。
+ */
+internal const val WEEK_GRID_EXAM_BADGE_LABEL = "考试"
+
+internal fun weekGridExamBadgeParts(startTime: String): List<String> =
+    listOf(WEEK_GRID_EXAM_BADGE_LABEL, startTime)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WeekGridExamBadge(
+    startTime: String,
+    fgColor: Color,
+    accent: Color
+) {
+    Surface(
+        // 同色系浅底 + 深色字，避免小字号白字压在橙底上对比不足。
+        color = accent.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(5.dp)
+    ) {
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            weekGridExamBadgeParts(startTime).forEach { part ->
+                Text(
+                    text = part,
+                    fontSize = 7.2.sp,
+                    lineHeight = 8.8.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                    color = fgColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -716,24 +763,13 @@ internal fun WeekGridScheduleView(
                                         .padding(horizontal = 3.5.dp, vertical = 4.5.dp),
                                     verticalArrangement = Arrangement.Top
                                 ) {
-                                    Surface(
-                                        // 考试语义仍用暖琥珀，但标签改成同色系浅底 + 深色字，
-                                        // 避免 7sp 白字压在橙底上对比不足。
-                                        color = examAccent.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(5.dp)
-                                    ) {
-                                        Text(
-                                            text = "考试 ${exBlock.startTime}",
-                                            fontSize = 7.2.sp,
-                                            lineHeight = 8.8.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            letterSpacing = 0.2.sp,
-                                            color = examFg,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
-                                        )
-                                    }
+                                    // Round 12：1.3× 周网格曾把「考试 10:10」硬裁成「考试 10:1」；
+                                    // 改为两枚原子片段，放不下时整体换行（考试 / 10:10），极窄时带省略号。
+                                    WeekGridExamBadge(
+                                        startTime = exBlock.startTime,
+                                        fgColor = examFg,
+                                        accent = examAccent
+                                    )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = exBlock.exam.courseName,
