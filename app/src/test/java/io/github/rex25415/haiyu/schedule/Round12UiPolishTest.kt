@@ -2,12 +2,16 @@ package io.github.rex25415.haiyu.schedule
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import io.github.rex25415.haiyu.schedule.model.AppThemePalette
+import io.github.rex25415.haiyu.schedule.ui.components.GRADE_FILTER_CHIP_MIN_TOUCH_DP
+import io.github.rex25415.haiyu.schedule.ui.components.gradeNatureChipColors
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_ALPHA
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_FONT_SIZE_SP
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_LINE_HEIGHT_SP
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_TIME_END_ALPHA
 import io.github.rex25415.haiyu.schedule.ui.components.shouldShowWeekGridEndTime
 import io.github.rex25415.haiyu.schedule.ui.components.weekGridTimeRailSpec
+import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,5 +132,54 @@ class Round12UiPolishTest {
         assertTrue("three KPI columns must be retained", hero.contains("StatSmallColumn(") && hero.contains("\"门数\""))
         // Tide mark stays available for non-data empty states elsewhere in the file.
         assertTrue("tide mark should remain on empty states", src.contains("HaiyuTideMark("))
+    }
+
+    // ---- #3 成绩性质筛选 chip 软选中 + 48dp 命中（AcademicGradesPane.kt） ----
+
+    @Test
+    fun gradeNatureChipColors_selectedUsesPrimaryContainerNotSolidPrimaryOnAllSchemes() {
+        assertEquals(48, GRADE_FILTER_CHIP_MIN_TOUCH_DP)
+        for (palette in AppThemePalette.values()) {
+            for (dark in listOf(false, true)) {
+                val scheme = haiYuColorScheme(palette, dark)
+                val tag = "$palette/dark=$dark"
+                val selected = gradeNatureChipColors(selected = true, scheme = scheme)
+                assertEquals(tag, scheme.primaryContainer, selected.container)
+                assertEquals(tag, scheme.onPrimaryContainer, selected.content)
+                assertEquals(tag, scheme.onPrimaryContainer, selected.checkTint)
+                assertEquals(tag, scheme.primary.copy(alpha = 0.40f), selected.border)
+                assertTrue("$tag selected must not fall back to solid primary", selected.container != scheme.primary)
+                assertTrue(
+                    "$tag selected content contrast=${contrast(selected.content, selected.container)}",
+                    contrast(selected.content, selected.container) >= 4.5f
+                )
+
+                val normal = gradeNatureChipColors(selected = false, scheme = scheme)
+                assertEquals(tag, scheme.surfaceContainerLowest, normal.container)
+                assertEquals(tag, scheme.onSurfaceVariant, normal.content)
+                assertEquals(tag, scheme.outlineVariant.copy(alpha = 0.75f), normal.border)
+                assertTrue(
+                    "$tag unselected content contrast=${contrast(normal.content, normal.container)}",
+                    contrast(normal.content, normal.container) >= 4.5f
+                )
+                assertTrue("$tag selected state needs a hairline border", selected.border.alpha > 0f)
+            }
+        }
+    }
+
+    @Test
+    fun gradeNatureChips_sourceUsesSoftStyleAnd48dpTouch_tripwire() {
+        val src = sourceFile("components/AcademicGradesPane.kt")
+        val start = src.indexOf("// 性质筛选自适应换行")
+        val end = src.indexOf("if (showSearchField || searchQuery.isNotBlank())", start)
+        assertTrue("chip FlowRow block not found", start >= 0 && end > start)
+        val block = src.substring(start, end)
+        assertTrue(block.contains("gradeNatureChipColors("))
+        assertTrue(block.contains("heightIn(min = GRADE_FILTER_CHIP_MIN_TOUCH_DP.dp)"))
+        assertTrue(block.contains("widthIn(min = GRADE_FILTER_CHIP_MIN_TOUCH_DP.dp)"))
+        assertTrue(block.contains("horizontalArrangement = Arrangement.spacedBy(6.dp)"))
+        assertTrue(block.contains("Icons.Rounded.Check"))
+        assertFalse("old solid-primary selected fill must be removed", block.contains("if (sel) MaterialTheme.colorScheme.primary else"))
+        assertFalse("old 40dp touch height must be removed", block.contains("heightIn(min = 40.dp)"))
     }
 }
