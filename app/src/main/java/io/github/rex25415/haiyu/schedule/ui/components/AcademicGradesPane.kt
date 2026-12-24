@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -105,6 +106,41 @@ internal enum class GradeNatureFilter(val label: String) {
     ELECTIVE("选/公选"),
     HIGH_SCORE("≥90满绩"),
     RETAKE_OR_FAILED("挂科/补重")
+}
+
+/**
+ * Round 12 成绩性质筛选 chip 的视觉/命中契约：
+ * - 选中态不再用实心 `primary`（与 GPA 封面、章节 Tab 争同一块墨绿重量），改用
+ *   `primaryContainer / onPrimaryContainer` 纸感淡底 + 主色 40% 发丝细描边 + 对勾（非颜色线索）；
+ * - 命中高度由 40dp 提到 48dp（与全应用其它 48dp 胶囊/按钮纪律一致），宽度同样不低于 48dp；
+ * - 默认态维持 `surfaceContainerLowest` + outlineVariant 细边，FlowRow 间距 6dp。
+ */
+internal const val GRADE_FILTER_CHIP_MIN_TOUCH_DP = 48
+
+internal data class GradeNatureChipColors(
+    val container: Color,
+    val content: Color,
+    val border: Color,
+    val checkTint: Color
+)
+
+internal fun gradeNatureChipColors(
+    selected: Boolean,
+    scheme: ColorScheme
+): GradeNatureChipColors = if (selected) {
+    GradeNatureChipColors(
+        container = scheme.primaryContainer,
+        content = scheme.onPrimaryContainer,
+        border = scheme.primary.copy(alpha = 0.40f),
+        checkTint = scheme.onPrimaryContainer
+    )
+} else {
+    GradeNatureChipColors(
+        container = scheme.surfaceContainerLowest,
+        content = scheme.onSurfaceVariant,
+        border = scheme.outlineVariant.copy(alpha = 0.75f),
+        checkTint = scheme.onSurfaceVariant
+    )
 }
 
 internal fun isRetakeOrFailedGrade(grade: GradeItem): Boolean {
@@ -301,7 +337,9 @@ internal fun AcademicGradesPane(
         }
 
         // Coastal Editorial GPA 封面：深松绿横向渐变（primary → lerp(primary, black, 0.24f)；暗色用
-        // primaryContainer → lerp(primaryContainer, black, 0.18f)）+ 淡潮汐水印 + serif 展示体主数字。
+        // primaryContainer → lerp(primaryContainer, black, 0.18f)）+ serif 展示体主数字。
+        // Round 12：移除原先叠在右下角的潮汐水印——它与第三列“门数”的数字/标签重叠，数据区保持干净；
+        // 潮汐签名继续保留在页头、空态等无数据区域。
         // 层级：口径摘要（整块可点开详情）+ 右上报告入口 → 大号 serif GPA + 口径/性质小标签
         // → 发丝线 → 三列统计（细竖线切分，值在上/标签在下，1.3× 允许换行不裁切）。
         item {
@@ -340,16 +378,6 @@ internal fun AcademicGradesPane(
                     .clip(RoundedCornerShape(HaiyuEditorial.CardRadius))
                     .background(Brush.horizontalGradient(listOf(heroStart, heroEnd)))
             ) {
-                HaiyuTideMark(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 12.dp)
-                        .width(126.dp)
-                        .height(44.dp),
-                    color = heroFg,
-                    alpha = 0.13f,
-                    strokeWidth = 1.6.dp
-                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -786,26 +814,31 @@ internal fun AcademicGradesPane(
                     modifier = Modifier
                         .fillMaxWidth()
                         .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     GradeNatureFilter.entries.forEach { nat ->
                         val sel = selectedNatureFilter == nat
+                        val chipColors = gradeNatureChipColors(
+                            selected = sel,
+                            scheme = MaterialTheme.colorScheme
+                        )
                         val chipLabel = if (nat == GradeNatureFilter.RETAKE_OR_FAILED && retakeOrFailedCount > 0) {
                             "${nat.label}($retakeOrFailedCount)"
                         } else {
                             nat.label
                         }
                         Surface(
-                            color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
+                            color = chipColors.container,
+                            contentColor = chipColors.content,
                             shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                            border = if (sel) null else BorderStroke(
+                            border = BorderStroke(
                                 HaiyuEditorial.Hairline,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                chipColors.border
                             ),
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .widthIn(min = 40.dp)
+                                .heightIn(min = GRADE_FILTER_CHIP_MIN_TOUCH_DP.dp)
+                                .widthIn(min = GRADE_FILTER_CHIP_MIN_TOUCH_DP.dp)
                                 .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                                 .selectable(selected = sel, role = Role.RadioButton) { selectedNatureFilter = nat }
                         ) {
@@ -817,7 +850,7 @@ internal fun AcademicGradesPane(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        tint = chipColors.checkTint,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
@@ -826,7 +859,7 @@ internal fun AcademicGradesPane(
                                     text = chipLabel,
                                     fontSize = 12.sp,
                                     fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = chipColors.content,
                                     maxLines = 1,
                                     softWrap = false
                                 )

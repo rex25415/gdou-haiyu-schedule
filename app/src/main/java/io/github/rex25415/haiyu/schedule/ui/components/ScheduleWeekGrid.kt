@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,6 +75,100 @@ private data class WeekDayCellData(
     val outWeekCourses: List<CourseItem>,
     val activeClusters: List<CourseOverlapCluster>
 )
+
+/**
+ * Round 12 周网格时间栏规格：只收敛浅色可读性，不改行高/列数/结构。
+ *
+ * - 结束时间原为 `onSurfaceVariant.copy(alpha = 0.62f)`（Mint Light 纸底合成后约 2.76:1，低于小字 4.5:1）；
+ *   现统一 0.90f（纸底约 5.01:1，深色更高），与起始时间只保留一档透明度差。
+ * - 时间字号 8.5→9.5sp（紧凑行 8→9sp），行高 10→11.5sp（紧凑 9→10.5sp）；时间列仍 36dp 起，
+ *   等宽 `HH:mm` 约 31dp 不换行，1.15× 封顶下仍在公式扩宽后的列宽内。
+ * - 大课间“午/晚”8.5→9.5sp、alpha 0.68→0.85f（纸底/课间带合成后 ≥4.7:1）。
+ */
+internal const val WEEK_GRID_TIME_END_ALPHA = 0.90f
+internal const val WEEK_GRID_BREAK_LABEL_ALPHA = 0.85f
+internal const val WEEK_GRID_BREAK_LABEL_FONT_SIZE_SP = 9.5f
+internal const val WEEK_GRID_BREAK_LABEL_LINE_HEIGHT_SP = 10.5f
+
+internal data class WeekGridTimeRailSpec(
+    val timeFontSizeSp: Float,
+    val timeLineHeightSp: Float,
+    val endTimeAlpha: Float
+)
+
+internal fun weekGridTimeRailSpec(isTightRow: Boolean): WeekGridTimeRailSpec =
+    if (isTightRow) {
+        WeekGridTimeRailSpec(
+            timeFontSizeSp = 9f,
+            timeLineHeightSp = 10.5f,
+            endTimeAlpha = WEEK_GRID_TIME_END_ALPHA
+        )
+    } else {
+        WeekGridTimeRailSpec(
+            timeFontSizeSp = 9.5f,
+            timeLineHeightSp = 11.5f,
+            endTimeAlpha = WEEK_GRID_TIME_END_ALPHA
+        )
+    }
+
+/**
+ * 结束时间仅在时间栏高度足够容纳「节号 + 起始 + 结束」三行时显示，避免紧凑行/放大字号下溢出。
+ * 紧凑行（isTightRow）随局部 fontScale 放大阈值（原固定 37dp 在大字号紧凑行可能不够）；
+ * 非紧凑行固定 37dp。7 列 1.0×/1.15× 仅影响是否显示末行，不影响任何时间文本是否换行。
+ */
+internal fun shouldShowWeekGridEndTime(
+    rowHeightDp: Float,
+    isTightRow: Boolean,
+    fontScale: Float
+): Boolean {
+    val requiredDp = if (isTightRow) 37f * fontScale.coerceAtLeast(1f) else 37f
+    return rowHeightDp >= requiredDp
+}
+
+/**
+ * 考试卡顶部徽标的两个原子片段：`考试` 与完整开始时间（如 `10:10`）。
+ * 拆成独立片段交给 FlowRow：宽度足够时同一行紧凑显示（1.0× 默认），放不下时时间整体换到第二行，
+ * 绝不把 `10:10` 从中间硬裁成 `10:1`。每个片段自身 `softWrap = false, maxLines = 1` 并带
+ * `TextOverflow.Ellipsis`，极端窄宽下也只会出现省略号，不会无提示丢字。
+ */
+internal const val WEEK_GRID_EXAM_BADGE_LABEL = "考试"
+
+internal fun weekGridExamBadgeParts(startTime: String): List<String> =
+    listOf(WEEK_GRID_EXAM_BADGE_LABEL, startTime)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WeekGridExamBadge(
+    startTime: String,
+    fgColor: Color,
+    accent: Color
+) {
+    Surface(
+        // 同色系浅底 + 深色字，避免小字号白字压在橙底上对比不足。
+        color = accent.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(5.dp)
+    ) {
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            weekGridExamBadgeParts(startTime).forEach { part ->
+                Text(
+                    text = part,
+                    fontSize = 7.2.sp,
+                    lineHeight = 8.8.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                    color = fgColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
 
 @Composable
 internal fun WeekGridScheduleView(
@@ -158,7 +254,7 @@ internal fun WeekGridScheduleView(
     CompositionLocalProvider(
         LocalDensity provides Density(density = outerDensity.density, fontScale = fontScale)
     ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
         // Coastal Editorial 日期头：左侧月份 overline + 短刻线，星期小号 letterspaced，
         // 日期数字用 serif；今天用深松绿实心小圆承托（暗色自动跟随 primary / onPrimary）。
         Row(
@@ -238,6 +334,7 @@ internal fun WeekGridScheduleView(
             }
             val totalGridHeight = rowHeight * slots.size + breakGap * totalBreaks
             val isTightRow = rowHeight < 46.dp
+            val timeRailSpec = weekGridTimeRailSpec(isTightRow)
 
             fun yOffsetForSection(section: Int): Dp {
                 val breaksBefore = (if (section > 4) 1 else 0) + (if (section > 8) 1 else 0)
@@ -350,23 +447,27 @@ internal fun WeekGridScheduleView(
                             Spacer(modifier = Modifier.height(if (isTightRow) 0.5.dp else 1.5.dp))
                             Text(
                                 text = slot.startTime,
-                                fontSize = if (isTightRow) 8.sp else 8.5.sp,
-                                lineHeight = if (isTightRow) 9.sp else 10.sp,
+                                fontSize = timeRailSpec.timeFontSizeSp.sp,
+                                lineHeight = timeRailSpec.timeLineHeightSp.sp,
                                 style = tabularTimeStyle,
                                 maxLines = 1,
                                 softWrap = false,
                                 fontWeight = if (isCurrentSlot) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (isCurrentSlot) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (rowHeight >= 37.dp) {
+                            if (shouldShowWeekGridEndTime(rowHeight.value, isTightRow, fontScale)) {
                                 Text(
                                     text = slot.endTime,
-                                    fontSize = if (isTightRow) 8.sp else 8.5.sp,
-                                    lineHeight = if (isTightRow) 9.sp else 10.sp,
+                                    fontSize = timeRailSpec.timeFontSizeSp.sp,
+                                    lineHeight = timeRailSpec.timeLineHeightSp.sp,
                                     style = tabularTimeStyle,
                                     maxLines = 1,
                                     softWrap = false,
-                                    color = if (isCurrentSlot) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+                                    color = if (isCurrentSlot) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = timeRailSpec.endTimeAlpha)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = timeRailSpec.endTimeAlpha)
+                                    }
                                 )
                             }
                         }
@@ -380,11 +481,11 @@ internal fun WeekGridScheduleView(
                             ) {
                                 Text(
                                     text = if (slot.number == 4) "午" else "晚",
-                                    fontSize = 8.5.sp,
-                                    lineHeight = 9.5.sp,
-                                    letterSpacing = 0.6.sp,
+                                    fontSize = WEEK_GRID_BREAK_LABEL_FONT_SIZE_SP.sp,
+                                    lineHeight = WEEK_GRID_BREAK_LABEL_LINE_HEIGHT_SP.sp,
+                                    letterSpacing = 0.4.sp,
                                     style = tightTextStyle,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.68f),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = WEEK_GRID_BREAK_LABEL_ALPHA),
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false
@@ -662,24 +763,13 @@ internal fun WeekGridScheduleView(
                                         .padding(horizontal = 3.5.dp, vertical = 4.5.dp),
                                     verticalArrangement = Arrangement.Top
                                 ) {
-                                    Surface(
-                                        // 考试语义仍用暖琥珀，但标签改成同色系浅底 + 深色字，
-                                        // 避免 7sp 白字压在橙底上对比不足。
-                                        color = examAccent.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(5.dp)
-                                    ) {
-                                        Text(
-                                            text = "考试 ${exBlock.startTime}",
-                                            fontSize = 7.2.sp,
-                                            lineHeight = 8.8.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            letterSpacing = 0.2.sp,
-                                            color = examFg,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
-                                        )
-                                    }
+                                    // Round 12：1.3× 周网格曾把「考试 10:10」硬裁成「考试 10:1」；
+                                    // 改为两枚原子片段，放不下时整体换行（考试 / 10:10），极窄时带省略号。
+                                    WeekGridExamBadge(
+                                        startTime = exBlock.startTime,
+                                        fgColor = examFg,
+                                        accent = examAccent
+                                    )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = exBlock.exam.courseName,
