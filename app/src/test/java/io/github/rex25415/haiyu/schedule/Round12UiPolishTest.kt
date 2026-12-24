@@ -3,8 +3,10 @@ package io.github.rex25415.haiyu.schedule
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import io.github.rex25415.haiyu.schedule.model.AppThemePalette
+import io.github.rex25415.haiyu.schedule.ui.components.DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP
 import io.github.rex25415.haiyu.schedule.ui.components.GRADE_FILTER_CHIP_MIN_TOUCH_DP
 import io.github.rex25415.haiyu.schedule.ui.components.gradeNatureChipColors
+import io.github.rex25415.haiyu.schedule.ui.components.shouldShowTodayTomorrowPreview
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_ALPHA
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_FONT_SIZE_SP
 import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_BREAK_LABEL_LINE_HEIGHT_SP
@@ -248,5 +250,31 @@ class Round12UiPolishTest {
 
     // ---- #2 日视图今天预告提前露出 + 加课降级（ScheduleViewComponents.kt） ----
 
-        
+    @Test
+    fun todayTomorrowPreview_showsForTodayWithTomorrowClassesOnly() {
+        assertTrue(shouldShowTodayTomorrowPreview(isViewingToday = true, tomorrowCourseCount = 1))
+        assertTrue(shouldShowTodayTomorrowPreview(isViewingToday = true, tomorrowCourseCount = 3))
+        assertFalse("no tomorrow classes -> no preview", shouldShowTodayTomorrowPreview(true, 0))
+        assertFalse("other days/cross-week -> no preview", shouldShowTodayTomorrowPreview(false, 2))
+        assertFalse(shouldShowTodayTomorrowPreview(false, 0))
+        assertFalse(shouldShowTodayTomorrowPreview(true, -1))
+        assertEquals(48, DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP)
+    }
+
+    @Test
+    fun dayViewTail_previewBeforeQuietTextQuickAdd_tripwire() {
+        val src = sourceFile("components/ScheduleViewComponents.kt")
+        assertTrue(src.contains("shouldShowTodayTomorrowPreview("))
+        assertFalse("old all-classes-finished gate must be gone", src.contains("val allTodayClassesFinished"))
+        val previewKey = src.indexOf("key = \"tomorrow_preview_done\"")
+        val addKey = src.indexOf("item(key = \"day_quick_add_btn\")")
+        assertTrue("preview item must exist", previewKey > 0)
+        assertTrue("quick add item must follow tomorrow preview", addKey > previewKey)
+        val block = src.substring(addKey)
+        assertTrue("quick add must be a quiet TextButton", block.contains("TextButton("))
+        assertFalse("outlined primary-like button must be gone", block.contains("ButtonDefaults.outlinedButtonColors"))
+        assertTrue(block.contains("heightIn(min = DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP.dp)"))
+        assertTrue("dynamic weekday copy must be preserved", block.contains("加一节临时课") && block.contains("dayOfWeekLabel(selectedDay)"))
+        assertTrue(block.contains("onQuickAddCourse(selectedDay)"))
+    }
 }

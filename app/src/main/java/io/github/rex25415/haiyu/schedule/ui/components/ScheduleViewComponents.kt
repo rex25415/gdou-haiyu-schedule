@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -499,6 +500,20 @@ fun AttendanceCounterPill(
 /** 日课时间线左侧时间栏宽度（起止时间 + 节次）；1.3× 下 14sp serif 时间仍可单行完整展示。 */
 private val DayTimeGutterWidth = 52.dp
 
+/**
+ * Round 12 日视图“今天”尾部收束：
+ * - 只要正在看今天（isViewingToday）且明日有课（tomorrowCourseCount > 0）就展示既有明日预告卡，
+ *   不再要求“今天所有课程都已结束”。上课前/课间也能在列表尾部看到明日预告，填补大片空白；
+ * - 查看非今天（跨周/其他星期）或明日无课（含假期/数据为空）时不展示，保持原行为。
+ */
+internal fun shouldShowTodayTomorrowPreview(
+    isViewingToday: Boolean,
+    tomorrowCourseCount: Int
+): Boolean = isViewingToday && tomorrowCourseCount > 0
+
+/** 日视图“给周X加一节临时课”文字按钮的最小命中高度对齐全应用 48dp。 */
+internal const val DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP = 48
+
 @Composable
 fun DayTimelineScheduleView(
     courses: List<CourseItem>,
@@ -546,13 +561,10 @@ fun DayTimelineScheduleView(
             nowMinuteOfDay < st.hour * 60 + st.minute
         }?.first?.id
     }
-    val allTodayClassesFinished = remember(dayCourses, isViewingToday, nowMinuteOfDay) {
-        isViewingToday && dayCourses.all { (_, r) ->
-            val et = GdouTimeRules.parseLocalTime(r.endTime)
-            nowMinuteOfDay > et.hour * 60 + et.minute
-        }
-    }
-    val showTomorrowPreview = isViewingToday && allTodayClassesFinished && tomorrowCourses.isNotEmpty()
+    val showTomorrowPreview = shouldShowTodayTomorrowPreview(
+        isViewingToday = isViewingToday,
+        tomorrowCourseCount = tomorrowCourses.size
+    )
     val isLargeFont = isLargeFontScale(LocalDensity.current.fontScale)
     val pageHorizontal = HaiyuEditorial.PageHorizontal
     val primary = MaterialTheme.colorScheme.primary
@@ -833,19 +845,17 @@ fun DayTimelineScheduleView(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 12.dp),
+                                .padding(top = 4.dp, bottom = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            OutlinedButton(
+                            // Round 12：临时加课是低频次级动作，放在明日预告之后并降级为安静文字按钮；
+                            // 仍保持 48dp 最小命中与动态星期文案、原回调/读屏语义不变。
+                            TextButton(
                                 onClick = { onQuickAddCourse(selectedDay) },
                                 shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                                border = BorderStroke(
-                                    HaiyuEditorial.Hairline,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.95f)
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = primary),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                colors = ButtonDefaults.textButtonColors(contentColor = primary),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP.dp)
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
