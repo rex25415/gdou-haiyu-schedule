@@ -219,7 +219,7 @@ internal const val SETTINGS_UNDO_BODY = "上次批量操作前的快照仍可恢
 internal const val SETTINGS_UNDO_ACTION = "去撤销"
 
 /** 展开态「桌面小组件与数据备份」行的固定能力说明；自动快照份数置前，避免 1.3× 换行时数字被尾部省略。 */
-internal const val BACKUP_DIRECTORY_FEATURES = "4 款桌面小组件 · .ics 日历 · 全量备份"
+internal const val BACKUP_DIRECTORY_FEATURES = "4 款小组件 · .ics 日历 · 全量备份"
 
 /**
  * 展开态备份目录行副标题：把自动快照份数放最前（与折叠摘要“N 份自动快照”一致），

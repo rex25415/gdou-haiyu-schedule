@@ -320,9 +320,9 @@ class Round12UiPolishTest {
     @Test
     fun backupDirectorySubtitle_leadsWithSnapshotCountAndClampsNegative() {
         val withCount = backupDirectorySubtitle(8)
-        assertEquals("8 份自动快照 · 4 款桌面小组件 · .ics 日历 · 全量备份", withCount)
+        assertEquals("8 份自动快照 · 4 款小组件 · .ics 日历 · 全量备份", withCount)
         assertTrue("count must lead so 1.3x wrapping cannot drop it", withCount.startsWith("8 份自动快照 · "))
-        assertTrue(withCount.contains("4 款桌面小组件"))
+        assertTrue(withCount.contains("4 款小组件"))
         assertTrue(withCount.contains(".ics 日历"))
         assertTrue(withCount.contains("全量备份"))
 
