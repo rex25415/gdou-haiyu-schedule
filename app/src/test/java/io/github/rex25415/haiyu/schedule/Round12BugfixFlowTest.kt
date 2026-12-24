@@ -234,4 +234,29 @@ class Round12BugfixFlowTest {
             src.contains("LaunchedEffect(pagerState.currentPage, isDayViewMode, pagerRestoreAligned) {\n        if (pagerRestoreAligned && !isDayViewMode) {")
         )
     }
+
+    // ---------- F3：星期胶囊 48dp 命中盒 + 单选语义 ----------
+
+    @Test
+    fun daySelectorRowUses48dpHitBoxAndRadioSemantics() {
+        val src = readMain("java/io/github/rex25415/haiyu/schedule/ui/components/ScheduleEditorsAndDialogs.kt")
+        val start = src.indexOf("fun DaySelectorRow(")
+        assertTrue("找不到 DaySelectorRow", start >= 0)
+        val block = src.substring(start, (start + 2400).coerceAtMost(src.length))
+        assertTrue("星期行应组成 selectableGroup（单选组）", block.contains(".selectableGroup()"))
+        assertTrue(
+            "星期胶囊应使用 selectable(selected = …, role = Role.RadioButton)",
+            block.contains(".selectable(") && block.contains("selected = selected") && block.contains("role = Role.RadioButton")
+        )
+        assertTrue("外层命中盒高度应 ≥48dp", block.contains(".heightIn(min = 48.dp)"))
+        assertTrue("内层视觉胶囊仍保持 34dp 高", block.contains(".height(34.dp)"))
+        assertFalse("不得再用裸 clickable 承担星期点击", block.contains(".clickable { onSelect(d) }"))
+        assertTrue(
+            "星期文字单行不换行，1.0/1.3× 不折行溢出",
+            block.contains("maxLines = 1") && block.contains("softWrap = false")
+        )
+        assertTrue("点击回调保持 onSelect(d)", block.contains("onClick = { onSelect(d) }"))
+        val calls = Regex("DaySelectorRow\\(selectedDay = [^)]*\\)").findAll(src).count()
+        assertTrue("4 处调用行为不变（添加/编辑课程、仅调本周、调休源/目标），实际 $calls", calls == 4)
+    }
 }
