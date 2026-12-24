@@ -211,6 +211,11 @@ class Round11LoginFlowTest {
         assertTrue(src.contains("PortalChannelSelection.resolveInitialChannel("))
         assertTrue(src.contains("getFreshCachedProbe(context, maxAgeMs = 45_000L)"))
         assertTrue(
+            "手动选中的校外 WebVPN 在同一页面重建后应保留（saveable 标记并传入纯函数）",
+            src.contains("var manualChannelSelected by rememberSaveable { mutableStateOf(false) }") &&
+                src.contains("manualOffCampusSelected = manualChannelSelected && settings.preferOffCampusChannel")
+        )
+        assertTrue(
             "初始选路不得再直接用 preferOffCampusChannel 二元决定 WEBVPN",
             !src.contains("NetworkChannelProbe.shouldPreferOffCampusImmediately(context) || settings.preferOffCampusChannel")
         )

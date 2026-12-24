@@ -212,6 +212,8 @@ fun SyncPortalScreen(
     val entryFreshProbe = remember {
         NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
     }
+    // 手动选过通道（含切到校外 WebVPN）在同一 Tab 返回/重建后仍保留；自动降级/被拒不算手动选择。
+    var manualChannelSelected by rememberSaveable { mutableStateOf(false) }
     var activeChannel by remember {
         mutableStateOf(
             PortalChannelSelection.resolveInitialChannel(
@@ -219,11 +221,12 @@ fun SyncPortalScreen(
                 preferOffCampusChannel = settings.preferOffCampusChannel,
                 freshProbeState = entryFreshProbe?.state,
                 cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                // 手动选校外时 pref 被写为 true；手动选校园网时 pref 为 false，故两者同时成立才算手动校外。
+                manualOffCampusSelected = manualChannelSelected && settings.preferOffCampusChannel,
                 preferLegacyWfw = settings.preferLegacyWfw
             )
         )
     }
-    var manualChannelSelected by remember { mutableStateOf(false) }
     var activePortalMode by rememberSaveable { mutableIntStateOf(requestedMode.coerceIn(0, 1)) }
     var appliedModeRequestNonce by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(modeRequestNonce) {
