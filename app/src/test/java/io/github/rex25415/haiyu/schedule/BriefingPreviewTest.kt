@@ -561,13 +561,13 @@ class BriefingPreviewTest {
         assertTrue("必须读取频道 importance（getNotificationChannel）", screen.contains("getNotificationChannel"))
         assertTrue(screen.contains("ClassReminderScheduler.CHANNEL_ID"))
         assertTrue(screen.contains("DAILY_BRIEFING_CHANNEL_ID"))
-        // R13 K-23：合并为单源 readSettingsSystemState(appContext) 在 Dispatchers.IO 异步刷新（避免组合期同步 IPC）。
+        // R13 K-23：合并为单源 readSettingsSystemState(context) 在 Dispatchers.IO 异步刷新（避免组合期同步 IPC）。
         assertTrue(
             "应通过 readSettingsSystemState 统一读取两频道并在 RESUMED 时 IO 异步刷新",
             screen.contains("readSettingsSystemState(") &&
                 screen.contains("Dispatchers.IO") &&
-                screen.contains("readNotificationChannelImportance(appContext, ClassReminderScheduler.CHANNEL_ID)") &&
-                screen.contains("readNotificationChannelImportance(appContext, DAILY_BRIEFING_CHANNEL_ID)")
+                screen.contains("readNotificationChannelImportance(context, ClassReminderScheduler.CHANNEL_ID)") &&
+                screen.contains("readNotificationChannelImportance(context, DAILY_BRIEFING_CHANNEL_ID)")
         )
         assertTrue(screen.contains("classReminderChannelImportance = classReminderChannelImportance"))
         assertTrue(screen.contains("dailyBriefingChannelImportance = dailyBriefingChannelImportance"))
