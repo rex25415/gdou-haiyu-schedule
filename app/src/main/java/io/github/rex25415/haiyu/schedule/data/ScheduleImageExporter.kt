@@ -1,9 +1,11 @@
 package io.github.rex25415.haiyu.schedule.data
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -23,6 +25,7 @@ import androidx.core.content.FileProvider
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.time.format.DateTimeFormatter
 import kotlin.math.floor
 
@@ -166,7 +169,12 @@ object ScheduleImageExporter {
         val width = 1080
         val height = 1920
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
+        val fileName = "海屿空间_第${weekNumber}周_${System.currentTimeMillis()}.png"
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val imgFile = File(exportDir, fileName)
+        var savedToGallery = false
+        try {
+            val canvas = Canvas(bitmap)
 
         val settings = snapshot.settings
         val maxSec = (snapshot.courses.maxOfOrNull { it.endSection } ?: 10).coerceIn(10, 12)
@@ -508,17 +516,14 @@ object ScheduleImageExporter {
         }
         canvas.drawText("由「海屿空间」生成 · 免费纯开源 · rex25415.github.io/gdou-haiyu-schedule", width / 2f, height - 34f, footPaint)
 
-        val fileName = "海屿空间_第${weekNumber}周_${System.currentTimeMillis()}.png"
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val imgFile = File(exportDir, fileName)
         FileOutputStream(imgFile).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 96, out)
         }
 
         // Save directly to System Gallery (Pictures/海屿空间) on Android 10+ with zero extra permissions
         // Copy the already-encoded PNG bytes instead of encoding a second 1080x1920 PNG (2x faster!)
-        var savedToGallery = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var mediaUri: Uri? = null
             try {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -527,10 +532,12 @@ object ScheduleImageExporter {
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
-                val mediaUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                mediaUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 if (mediaUri != null) {
-                    resolver.openOutputStream(mediaUri)?.use { out ->
-                        imgFile.inputStream().use { inp -> inp.copyTo(out) }
+                    val out = resolver.openOutputStream(mediaUri)
+                        ?: throw IOException("无法打开相册输出流")
+                    out.use { target ->
+                        imgFile.inputStream().use { inp -> inp.copyTo(target) }
                     }
                     values.clear()
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
@@ -538,11 +545,16 @@ object ScheduleImageExporter {
                     savedToGallery = true
                 }
             } catch (_: Exception) {
+                if (mediaUri != null) {
+                    runCatching { context.contentResolver.delete(mediaUri, null, null) }
+                }
             }
         }
-        bitmap.recycle()
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
 
-        // Launch Android ShareSheet with ClipData + URI grant so Android 15 renders a live thumbnail preview
+        // Launch Android ShareSheet directly (API 30–36 package visibility filters queryIntentActivities without <queries>; K-01).
         var shared = false
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imgFile)
@@ -553,16 +565,16 @@ object ScheduleImageExporter {
                 clipData = ClipData.newRawUri("海屿空间", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val receivers = context.packageManager.queryIntentActivities(sendIntent, 0)
-            if (receivers.isNotEmpty()) {
-                val chooser = Intent.createChooser(sendIntent, "分享高清课表图（已同时保存至相册）").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(chooser)
-                shared = true
+            val chooser = Intent.createChooser(sendIntent, "分享高清课表图（已同时保存至相册）").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            context.startActivity(chooser)
+            shared = true
+        } catch (_: ActivityNotFoundException) {
+            shared = false
         } catch (_: Exception) {
+            shared = false
         }
         return ImageExportResult(ok = true, savedToGallery = savedToGallery, sharedViaSheet = shared)
     }
