@@ -104,8 +104,9 @@ fun FreeSlotMatcherBottomSheet(
     val jointFreeSlots = remember(matrix) {
         matrix.filter { it.state == JointFreeState.BOTH_FREE }
     }
-    // P-01：切周或更换对端课表时重置选中的共同空课时段。
+    // P-01 / CB-07：切周或更换对端课表时重置选中的共同空课时段与展开态。
     var selectedSlotKey by remember(activeWeek, parsedBundle) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var showAllFreeSlots by remember(activeWeek, parsedBundle) { mutableStateOf(false) }
     val selectedFreeSlot = remember(jointFreeSlots, selectedSlotKey) {
         selectedSlotKey?.let { (d, b) -> jointFreeSlots.firstOrNull { it.dayOfWeek == d && it.blockIndex == b } }
     }
@@ -373,11 +374,20 @@ fun FreeSlotMatcherBottomSheet(
                     }
                 }
 
-                // P-01（Top 2）：选一个共同空课时段，一键预填并查询空教室。
+                // P-01（Top 2）/ CB-07：选一个共同空课时段，一键预填并查询空教室；超出 12 个时可展开全部。
                 if (onOpenEmptyRoom != null && jointFreeSlots.isNotEmpty()) {
+                    val visibleCount = visibleJointFreeSlotCount(jointFreeSlots.size, showAllFreeSlots)
+                    val visibleFreeSlots = remember(jointFreeSlots, visibleCount) {
+                        jointFreeSlots.take(visibleCount)
+                    }
+                    val hasMoreSlots = shouldShowExpandFreeSlotsButton(jointFreeSlots.size)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "一键查此时段空教室（按你的校区查询）",
+                            text = if (hasMoreSlots && !showAllFreeSlots) {
+                                "一键查此时段空教室（按你的校区 · 显示前 $visibleCount / 共 ${jointFreeSlots.size} 个）"
+                            } else {
+                                "一键查此时段空教室（按你的校区 · 共 ${jointFreeSlots.size} 个）"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -389,7 +399,7 @@ fun FreeSlotMatcherBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            jointFreeSlots.take(12).forEach { slot ->
+                            visibleFreeSlots.forEach { slot ->
                                 val key = slot.dayOfWeek to slot.blockIndex
                                 val selected = selectedSlotKey == key
                                 Surface(
@@ -441,6 +451,24 @@ fun FreeSlotMatcherBottomSheet(
                                         )
                                     }
                                 }
+                            }
+                        }
+                        if (hasMoreSlots) {
+                            TextButton(
+                                onClick = { showAllFreeSlots = !showAllFreeSlots },
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = if (showAllFreeSlots) {
+                                        "收起（仅显示前 $FREE_SLOT_CHIP_COLLAPSED_LIMIT 个）"
+                                    } else {
+                                        "展开全部（剩余 ${jointFreeSlots.size - FREE_SLOT_CHIP_COLLAPSED_LIMIT} 个）"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                         Button(
@@ -515,3 +543,20 @@ private fun LegendDot(color: Color, borderColor: Color, label: String) {
         )
     }
 }
+
+internal const val FREE_SLOT_CHIP_COLLAPSED_LIMIT = 12
+
+internal fun visibleJointFreeSlotCount(
+    total: Int,
+    expanded: Boolean,
+    collapsedLimit: Int = FREE_SLOT_CHIP_COLLAPSED_LIMIT
+): Int = when {
+    total <= 0 -> 0
+    expanded -> total
+    else -> total.coerceAtMost(collapsedLimit.coerceAtLeast(1))
+}
+
+internal fun shouldShowExpandFreeSlotsButton(
+    total: Int,
+    collapsedLimit: Int = FREE_SLOT_CHIP_COLLAPSED_LIMIT
+): Boolean = total > collapsedLimit.coerceAtLeast(1)
