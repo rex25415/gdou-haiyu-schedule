@@ -1,8 +1,11 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,6 +94,8 @@ import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
+import io.github.rex25415.haiyu.schedule.ui.theme.pressScale
 import java.time.LocalDate
 
 @Composable
@@ -454,12 +459,23 @@ fun AttendanceCounterPill(
                         shape = CircleShape,
                         modifier = Modifier.size(40.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                        alpha = if (count > 0) 0.45f else 0.78f
+                                    ),
+                                    shape = CircleShape
+                                )
+                        ) {
                             Text(
                                 text = "−",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                 modifier = Modifier.clearAndSetSemantics { }
                             )
                         }
@@ -511,6 +527,40 @@ internal fun shouldShowTodayTomorrowPreview(
     tomorrowCourseCount: Int
 ): Boolean = isViewingToday && tomorrowCourseCount > 0
 
+internal fun computeDayOccurrenceState(
+    isViewingToday: Boolean,
+    nowMinuteOfDay: Int,
+    startTime: String,
+    endTime: String
+): OccurrenceState? {
+    if (!isViewingToday || nowMinuteOfDay < 0) return null
+    val startMin = GdouTimeRules.parseLocalTime(startTime).let { it.hour * 60 + it.minute }
+    val endMin = GdouTimeRules.parseLocalTime(endTime).let { it.hour * 60 + it.minute }
+    return when {
+        nowMinuteOfDay in startMin..endMin -> OccurrenceState.ONGOING
+        nowMinuteOfDay > endMin -> OccurrenceState.FINISHED
+        else -> OccurrenceState.UPCOMING
+    }
+}
+
+private val STRICT_HH_MM_REGEX = Regex("""^(\d{1,2}):(\d{2})$""")
+
+internal fun formatExamDurationLabel(
+    startTime: String,
+    endTime: String,
+    fallback: String = "考试"
+): String {
+    val startMatch = STRICT_HH_MM_REGEX.matchEntire(startTime.trim()) ?: return fallback
+    val endMatch = STRICT_HH_MM_REGEX.matchEntire(endTime.trim()) ?: return fallback
+    val sh = startMatch.groupValues[1].toIntOrNull() ?: return fallback
+    val sm = startMatch.groupValues[2].toIntOrNull() ?: return fallback
+    val eh = endMatch.groupValues[1].toIntOrNull() ?: return fallback
+    val em = endMatch.groupValues[2].toIntOrNull() ?: return fallback
+    if (sh !in 0..23 || sm !in 0..59 || eh !in 0..23 || em !in 0..59) return fallback
+    val minutes = (eh * 60 + em) - (sh * 60 + sm)
+    return if (minutes > 0) "${minutes}分钟" else fallback
+}
+
 /** 日视图“给周X加一节临时课”文字按钮的最小命中高度对齐全应用 48dp。 */
 internal const val DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP = 48
 
@@ -530,8 +580,11 @@ fun DayTimelineScheduleView(
     onCourseClick: (CourseItem) -> Unit,
     onExamClick: (ResolvedExamGridBlock) -> Unit,
     onJumpToTomorrow: (() -> Unit)? = null,
-    onQuickAddCourse: ((Int) -> Unit)? = null
+    onQuickAddCourse: ((Int) -> Unit)? = null,
+    onOpenAgenda: (() -> Unit)? = null,
+    onOpenEmptyClassroom: (() -> Unit)? = null
 ) {
+    val semantic = haiyuSemanticColors(isDark)
     val weekDates = remember(startDateStr, selectedWeek) {
         GdouTimeRules.getWeekDates(startDateStr, selectedWeek)
     }
@@ -580,7 +633,7 @@ fun DayTimelineScheduleView(
             verticalAlignment = Alignment.Bottom
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                EditorialOverline(text = "日课 · DAILY", color = primary)
+                EditorialOverline(text = "第 $selectedWeek 周 · 本日行程", color = primary)
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日 · ${GdouTimeRules.dayOfWeekLabel(selectedDay)}",
@@ -660,8 +713,7 @@ fun DayTimelineScheduleView(
                         else -> onSurface
                     }
                     val dotColor = when {
-                        hasExam && isSelected -> selectedDayFg
-                        hasExam -> MaterialTheme.colorScheme.tertiary
+                        hasExam -> semantic.examAccent
                         count == 0 -> Color.Transparent
                         isSelected -> selectedDayFg
                         else -> primary
@@ -716,12 +768,35 @@ fun DayTimelineScheduleView(
                                 softWrap = false
                             )
                             Spacer(modifier = Modifier.height(3.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
+                            if (hasExam && isSelected) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (count > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.5.dp)
+                                                .clip(CircleShape)
+                                                .background(selectedDayFg)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .border(0.8.dp, selectedDayFg.copy(alpha = 0.85f), CircleShape)
+                                            .background(semantic.examAccent)
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                            }
                         }
                     }
                 }
@@ -792,27 +867,38 @@ fun DayTimelineScheduleView(
                         }
                     }
                 ) { index, (_, entry) ->
+                    val isFirst = index == 0
+                    val isLast = index == timelineEntries.lastIndex
                     when (entry) {
-                        is ResolvedExamGridBlock -> DayViewExamEntry(
-                            examBlock = entry,
-                            isFirst = index == 0,
-                            onClick = { onExamClick(entry) }
-                        )
+                        is ResolvedExamGridBlock -> {
+                            val examPhase = remember(entry.startTime, entry.endTime, isViewingToday, nowMinuteOfDay) {
+                                computeDayOccurrenceState(
+                                    isViewingToday = isViewingToday,
+                                    nowMinuteOfDay = nowMinuteOfDay,
+                                    startTime = entry.startTime,
+                                    endTime = entry.endTime
+                                )
+                            }
+                            DayViewExamEntry(
+                                examBlock = entry,
+                                livePhase = examPhase,
+                                isDark = isDark,
+                                isFirst = isFirst,
+                                isLast = isLast,
+                                onClick = { onExamClick(entry) }
+                            )
+                        }
                         is Pair<*, *> -> {
                             val course = entry.first as CourseItem
                             val resolved = entry.second as ResolvedCourseTime
                             val accent = coursePaletteFor(course.colorIndex, isDark).accent
-                            val startMin = remember(resolved.startTime) {
-                                GdouTimeRules.parseLocalTime(resolved.startTime).let { it.hour * 60 + it.minute }
-                            }
-                            val endMin = remember(resolved.endTime) {
-                                GdouTimeRules.parseLocalTime(resolved.endTime).let { it.hour * 60 + it.minute }
-                            }
-                            val livePhase = when {
-                                !isViewingToday -> null
-                                nowMinuteOfDay in startMin..endMin -> OccurrenceState.ONGOING
-                                nowMinuteOfDay > endMin -> OccurrenceState.FINISHED
-                                else -> OccurrenceState.UPCOMING
+                            val livePhase = remember(resolved.startTime, resolved.endTime, isViewingToday, nowMinuteOfDay) {
+                                computeDayOccurrenceState(
+                                    isViewingToday = isViewingToday,
+                                    nowMinuteOfDay = nowMinuteOfDay,
+                                    startTime = resolved.startTime,
+                                    endTime = resolved.endTime
+                                )
                             }
                             val isNextUpcoming = livePhase == OccurrenceState.UPCOMING && course.id == firstUpcomingCourseId
                             DayViewCourseEntry(
@@ -822,7 +908,8 @@ fun DayTimelineScheduleView(
                                 livePhase = livePhase,
                                 isNextUpcoming = isNextUpcoming,
                                 isConflicting = course.id in conflictingIds,
-                                isFirst = index == 0,
+                                isFirst = isFirst,
+                                isLast = isLast,
                                 onClick = { onCourseClick(course) }
                             )
                         }
@@ -838,9 +925,58 @@ fun DayTimelineScheduleView(
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
+                } else {
+                    item(key = "day_closing_summary") {
+                        val allFinishedToday = isViewingToday &&
+                            timelineEntries.all { (_, entry) ->
+                                val phase = when (entry) {
+                                    is ResolvedExamGridBlock -> computeDayOccurrenceState(true, nowMinuteOfDay, entry.startTime, entry.endTime)
+                                    is Pair<*, *> -> {
+                                        val r = entry.second as ResolvedCourseTime
+                                        computeDayOccurrenceState(true, nowMinuteOfDay, r.startTime, r.endTime)
+                                    }
+                                    else -> null
+                                }
+                                phase == OccurrenceState.FINISHED
+                            }
+                        val nextLaterHint = remember(courses, weekExams, selectedWeek, selectedDay, campus) {
+                            var found: String? = null
+                            for (d in (selectedDay + 1)..7) {
+                                val nextExam = weekExams
+                                    .filter { it.dayOfWeek == d }
+                                    .minByOrNull { it.startTime }
+                                val nextCourse = courses
+                                    .filter { it.dayOfWeek == d && selectedWeek in it.weeks }
+                                    .map { it to GdouTimeRules.resolveCourseTime(it, campus) }
+                                    .minByOrNull { it.second.startTime }
+                                when {
+                                    nextExam != null && (nextCourse == null || nextExam.startTime <= nextCourse.second.startTime) -> {
+                                        found = "本周下一项：${GdouTimeRules.dayOfWeekLabel(d)} ${nextExam.startTime} 考试"
+                                        break
+                                    }
+                                    nextCourse != null -> {
+                                        found = "本周下一节课：${GdouTimeRules.dayOfWeekLabel(d)} ${nextCourse.second.startTime}"
+                                        break
+                                    }
+                                }
+                            }
+                            found
+                        }
+                        DayViewClosingSummaryCard(
+                            allFinishedToday = allFinishedToday,
+                            itemCount = timelineEntries.size,
+                            selectedWeek = selectedWeek,
+                            selectedDay = selectedDay,
+                            nextHint = nextLaterHint,
+                            onOpenAgenda = onOpenAgenda,
+                            onOpenEmptyClassroom = onOpenEmptyClassroom,
+                            onQuickAddCourse = onQuickAddCourse,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+                        )
+                    }
                 }
 
-                if (onQuickAddCourse != null) {
+                if (showTomorrowPreview && onQuickAddCourse != null) {
                     item(key = "day_quick_add_btn") {
                         Box(
                             modifier = Modifier
@@ -890,6 +1026,7 @@ private fun DayViewCourseEntry(
     isNextUpcoming: Boolean,
     isConflicting: Boolean,
     isFirst: Boolean,
+    isLast: Boolean,
     onClick: () -> Unit
 ) {
     val isOngoing = livePhase == OccurrenceState.ONGOING
@@ -897,52 +1034,74 @@ private fun DayViewCourseEntry(
     val showBadges = isOngoing || isFinished || isNextUpcoming || isConflicting || resolved.isSpecialStaggered
     val railColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
     val cardShape = RoundedCornerShape(14.dp)
+    val interactionSource = remember(course.id) { MutableInteractionSource() }
+    val cardBg = if (isFinished) {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (isFinished) 0.62f else 1f)
             .height(IntrinsicSize.Min)
             .drawBehind {
                 val railX = (DayTimeGutterWidth + 6.dp).toPx()
                 val dotY = 10.dp.toPx()
-                drawLine(
-                    color = railColor,
-                    start = Offset(railX, if (isFirst) dotY else 0f),
-                    end = Offset(railX, size.height),
-                    strokeWidth = 1.dp.toPx()
+                if (!(isFirst && isLast)) {
+                    drawLine(
+                        color = railColor,
+                        start = Offset(railX, if (isFirst) dotY else 0f),
+                        end = Offset(railX, if (isLast) dotY else size.height),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+                drawCircle(
+                    color = if (isFinished) accent.copy(alpha = 0.55f) else accent,
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(railX, dotY)
                 )
-                drawCircle(color = accent, radius = 3.5.dp.toPx(), center = Offset(railX, dotY))
             }
-            .padding(bottom = 12.dp)
+            .padding(bottom = if (isLast) 4.dp else 12.dp)
     ) {
         DayTimeColumn(
             startTime = resolved.startTime,
             endTime = resolved.endTime,
             periodLabel = "${course.startSection}-${course.endSection}节",
-            startColor = MaterialTheme.colorScheme.onSurface
+            startColor = if (isFinished) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.width(12.dp))
-        // 课程色书签线放在纸卡外侧，避免被圆角裁成残线，也避免整块糖果色铺底。
+        // 课程色书签线贴合卡片左侧（2.5dp 统一宽度，3dp 紧隙）。
         Box(
             modifier = Modifier
-                .width(3.dp)
+                .width(2.5.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(999.dp))
-                .background(accent)
+                .background(if (isFinished) accent.copy(alpha = 0.45f) else accent)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(3.dp))
         Surface(
             shape = cardShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            color = cardBg,
             border = BorderStroke(
                 if (isOngoing) 1.5.dp else HaiyuEditorial.Hairline,
-                if (isOngoing) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                when {
+                    isOngoing -> accent
+                    isFinished -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+                }
             ),
             tonalElevation = 0.dp,
             modifier = Modifier
                 .weight(1f)
+                .pressScale(interactionSource)
                 .clip(cardShape)
-                .clickable(role = Role.Button, onClickLabel = "查看课程详情", onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClickLabel = "查看课程详情",
+                    onClick = onClick
+                )
         ) {
             Column(
                 modifier = Modifier
@@ -1022,17 +1181,41 @@ private fun DayViewCourseEntry(
     }
 }
 
-/** 日课页里的一场考试：与课程同构的纸面行，但左侧书签线、时间线圆点与「考试」小标用 tertiary 语义色。 */
+/** 日课页里的一场考试：接入实时状态（考试中/已结束/未开考）并使用语义赭陶色与暖染纸面。 */
 @Composable
 private fun DayViewExamEntry(
     examBlock: ResolvedExamGridBlock,
+    livePhase: OccurrenceState?,
+    isDark: Boolean,
     isFirst: Boolean,
+    isLast: Boolean,
     onClick: () -> Unit
 ) {
     val ex = examBlock.exam
-    val tertiary = MaterialTheme.colorScheme.tertiary
+    val semantic = haiyuSemanticColors(isDark)
+    val isOngoing = livePhase == OccurrenceState.ONGOING
+    val isFinished = livePhase == OccurrenceState.FINISHED
+    val examAccent = semantic.examAccent
     val railColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
     val cardShape = RoundedCornerShape(14.dp)
+    val interactionSource = remember(ex.id, examBlock.startTime) { MutableInteractionSource() }
+    val durationLabel = remember(examBlock.startTime, examBlock.endTime, ex.examType) {
+        formatExamDurationLabel(
+            startTime = examBlock.startTime,
+            endTime = examBlock.endTime,
+            fallback = ex.examType.ifBlank { "考试" }.take(4)
+        )
+    }
+    val cardBg = when {
+        isOngoing -> semantic.examContainer.copy(alpha = if (isDark) 0.55f else 0.48f)
+        isFinished -> MaterialTheme.colorScheme.surfaceContainerLow
+        else -> semantic.examContainer.copy(alpha = if (isDark) 0.34f else 0.28f)
+    }
+    val cardBorder = when {
+        isOngoing -> BorderStroke(1.5.dp, examAccent)
+        isFinished -> BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        else -> BorderStroke(HaiyuEditorial.Hairline, examAccent.copy(alpha = 0.52f))
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1040,52 +1223,91 @@ private fun DayViewExamEntry(
             .drawBehind {
                 val railX = (DayTimeGutterWidth + 6.dp).toPx()
                 val dotY = 10.dp.toPx()
-                drawLine(
-                    color = railColor,
-                    start = Offset(railX, if (isFirst) dotY else 0f),
-                    end = Offset(railX, size.height),
-                    strokeWidth = 1.dp.toPx()
+                if (!(isFirst && isLast)) {
+                    drawLine(
+                        color = railColor,
+                        start = Offset(railX, if (isFirst) dotY else 0f),
+                        end = Offset(railX, if (isLast) dotY else size.height),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+                drawCircle(
+                    color = if (isFinished) examAccent.copy(alpha = 0.5f) else examAccent,
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(railX, dotY)
                 )
-                drawCircle(color = tertiary, radius = 3.5.dp.toPx(), center = Offset(railX, dotY))
             }
-            .padding(bottom = 12.dp)
+            .padding(bottom = if (isLast) 4.dp else 12.dp)
     ) {
         DayTimeColumn(
             startTime = examBlock.startTime,
             endTime = examBlock.endTime,
-            periodLabel = "",
-            startColor = tertiary
+            periodLabel = durationLabel,
+            startColor = if (isFinished) MaterialTheme.colorScheme.onSurfaceVariant else examAccent
         )
         Spacer(modifier = Modifier.width(12.dp))
         Box(
             modifier = Modifier
-                .width(3.dp)
+                .width(2.5.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(999.dp))
-                .background(tertiary)
+                .background(if (isFinished) examAccent.copy(alpha = 0.42f) else examAccent)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(3.dp))
         Surface(
             shape = cardShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(HaiyuEditorial.Hairline, tertiary.copy(alpha = 0.55f)),
+            color = cardBg,
+            border = cardBorder,
             tonalElevation = 0.dp,
             modifier = Modifier
                 .weight(1f)
+                .pressScale(interactionSource)
                 .clip(cardShape)
-                .clickable(role = Role.Button, onClickLabel = "查看考试详情", onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClickLabel = "查看考试详情",
+                    onClick = onClick
+                )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 12.dp)
             ) {
-                DayStatusTag(
-                    text = "考试",
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when {
+                        isOngoing -> DayStatusTag(
+                            text = "考试中",
+                            containerColor = examAccent,
+                            contentColor = semantic.examOnAccent,
+                            borderColor = examAccent
+                        )
+                        isFinished -> {
+                            DayStatusTag(
+                                text = "考试",
+                                containerColor = semantic.examContainer.copy(alpha = 0.65f),
+                                contentColor = semantic.examOnContainer,
+                                borderColor = examAccent.copy(alpha = 0.25f)
+                            )
+                            DayStatusTag(
+                                text = "已结束",
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        else -> DayStatusTag(
+                            text = "考试",
+                            containerColor = semantic.examContainer,
+                            contentColor = semantic.examOnContainer,
+                            borderColor = examAccent.copy(alpha = 0.40f)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = ex.courseName,
@@ -1093,7 +1315,11 @@ private fun DayViewExamEntry(
                     fontSize = 16.5.sp,
                     lineHeight = 23.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (isFinished) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1108,6 +1334,105 @@ private fun DayViewExamEntry(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+/** 日课底部杂志收尾摘要卡：把空旷余白变成克制的“今日完结 / 快捷入口”刊尾。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DayViewClosingSummaryCard(
+    allFinishedToday: Boolean,
+    itemCount: Int,
+    selectedWeek: Int,
+    selectedDay: Int,
+    nextHint: String?,
+    onOpenAgenda: (() -> Unit)?,
+    onOpenEmptyClassroom: (() -> Unit)?,
+    onQuickAddCourse: ((Int) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            HaiyuEditorial.Hairline,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        tonalElevation = 0.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HaiyuTideMark(
+                    modifier = Modifier.width(28.dp).height(10.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    alpha = 0.45f,
+                    strokeWidth = 1.2.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (allFinishedToday) "今日安排已全部结束" else "第 $selectedWeek 周 · 当日共 $itemCount 项安排",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = nextHint ?: "本周后续暂无其他排课，留点时间复盘或自习吧",
+                style = HaiyuEditorial.Meta,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (onOpenAgenda != null || onOpenEmptyClassroom != null || onQuickAddCourse != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (onOpenAgenda != null) {
+                        TextButton(
+                            onClick = onOpenAgenda,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP.dp)
+                        ) {
+                            Text("本周议程", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (onOpenEmptyClassroom != null) {
+                        TextButton(
+                            onClick = onOpenEmptyClassroom,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP.dp)
+                        ) {
+                            Text("查空教室", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (onQuickAddCourse != null) {
+                        TextButton(
+                            onClick = { onQuickAddCourse(selectedDay) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = DAY_VIEW_QUICK_ADD_MIN_TOUCH_DP.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "给${GdouTimeRules.dayOfWeekLabel(selectedDay)}加临时课",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
             }
         }
     }

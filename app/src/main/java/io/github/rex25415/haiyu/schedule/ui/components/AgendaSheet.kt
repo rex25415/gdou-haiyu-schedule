@@ -2,10 +2,12 @@ package io.github.rex25415.haiyu.schedule.ui.components
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
@@ -39,16 +42,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +66,48 @@ import io.github.rex25415.haiyu.schedule.data.AgendaDay
 import io.github.rex25415.haiyu.schedule.data.AgendaItem
 import io.github.rex25415.haiyu.schedule.data.AgendaKind
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialInsetPill
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import java.time.LocalDate
+
+private val VERBOSE_EXAM_BATCH_REGEX = Regex(
+    """^(?:[\[(（]?\d{4}-\d{4}(?:-\d|学年第[一二]学期)[\])）]?\s*)?(.*?)安排考试(?:[（(][^）)]*[）)])?$"""
+)
+private val VERBOSE_EXAM_TERM_PREFIX_REGEX = Regex(
+    """^[\[(（]?\d{4}-\d{4}(?:-\d|学年第[一二]学期)[\])）]?\s*"""
+)
+private val VERBOSE_EXAM_CAMPUS_SUFFIX_REGEX = Regex(
+    """[（(](?:多校区|单校区|湖光校区|海滨校区|阳江校区)[）)]\s*$"""
+)
+
+/**
+ * 清洗议程中的考试冗长教务批次串（如 `[2026-2027-1]学院安排考试（多校区）` → `学院安排`），
+ * 突出考场 / 闭卷 / 座位等核心信息。
+ */
+internal fun cleanExamAgendaSubtitle(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    return trimmed.split("·").mapNotNull { part ->
+        val p = part.trim()
+        if (p.isEmpty()) return@mapNotNull null
+        val match = VERBOSE_EXAM_BATCH_REGEX.matchEntire(p)
+        if (match != null) {
+            val owner = match.groupValues[1].trim()
+            if (owner.isNotEmpty()) "${owner}安排" else "教务安排"
+        } else {
+            p.replace(VERBOSE_EXAM_TERM_PREFIX_REGEX, "")
+                .replace(VERBOSE_EXAM_CAMPUS_SUFFIX_REGEX, "")
+                .trim()
+                .takeIf { it.isNotEmpty() }
+        }
+    }.joinToString(" · ")
+}
 
 /**
  * 「今日与本周议程」底部弹层：按天合并展示未来 7 天的课程、考试与未完成 DDL。
@@ -98,7 +146,10 @@ fun AgendaSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -107,72 +158,43 @@ fun AgendaSheet(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.EventNote,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+            EditorialSheetHeader(
+                overline = "海屿日程 · ${AgendaBuilder.WINDOW_DAYS}日",
+                title = "今日与本周议程",
+                trailing = if (totalCount > 0) {
+                    {
+                        AgendaCopyPill(
+                            label = "今日",
+                            contentDesc = "复制今日议程",
+                            enabled = todayCount > 0,
+                            onClick = { copyAgenda(true) }
+                        )
+                        AgendaCopyPill(
+                            label = "7天",
+                            contentDesc = "复制未来 7 天议程",
+                            enabled = true,
+                            onClick = { copyAgenda(false) }
                         )
                     }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "今日与本周议程",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "今天 $todayCount 项 · 明天 $tomorrowCount 项 · 课程 · 考试 · DDL 按时间排好",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+                } else null
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "今天 $todayCount 项 · 明天 $tomorrowCount 项 · 课程 / 考试 / DDL",
+                style = HaiyuEditorial.Meta,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            EditorialHairline()
+            Spacer(modifier = Modifier.height(10.dp))
             if (totalCount == 0) {
-                Spacer(modifier = Modifier.height(12.dp))
                 AgendaEmptyState()
             } else {
-                // P-09：一键复制今日 / 7 天议程纯文本（课程 + 考试 + 未完成 DDL）。
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = { copyAgenda(true) },
-                        enabled = todayCount > 0,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("复制今日", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                    }
-                    TextButton(
-                        onClick = { copyAgenda(false) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("复制 7 天", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                    }
-                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 560.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(
                         items = days,
@@ -203,11 +225,70 @@ fun AgendaSheet(
 }
 
 @Composable
+private fun AgendaCopyPill(
+    label: String,
+    contentDesc: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = contentDesc,
+                onClick = onClick
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = contentDesc
+            }
+    ) {
+        EditorialInsetPill(
+            shape = shape,
+            containerColor = if (enabled) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
+            },
+            contentColor = if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AgendaDaySection(
     day: AgendaDay,
     onToggleTaskDone: (String) -> Unit,
     onOpenDate: (LocalDate) -> Unit
 ) {
+    val railColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier
@@ -230,30 +311,60 @@ private fun AgendaDaySection(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "${day.date.monthValue}月${day.date.dayOfMonth}日",
-                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Text(
                 text = if (day.items.isEmpty()) "无安排" else "${day.items.size} 项",
-                style = MaterialTheme.typography.labelSmall,
+                style = HaiyuEditorial.Meta.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         if (day.items.isEmpty()) {
-            Text(
-                text = "这天没有课程、考试或待办。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-            )
-        } else {
-            day.items.forEach { item ->
-                AgendaItemCard(
-                    item = item,
-                    onToggleTaskDone = onToggleTaskDone,
-                    onOpenDate = onOpenDate
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "无课程、考试或待办",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+            }
+        } else {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .drawBehind {
+                        val x = 6.dp.toPx()
+                        drawLine(
+                            color = railColor,
+                            start = Offset(x, 8.dp.toPx()),
+                            end = Offset(x, size.height - 8.dp.toPx()),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+                    .padding(start = 14.dp)
+            ) {
+                day.items.forEach { item ->
+                    AgendaItemCard(
+                        item = item,
+                        onToggleTaskDone = onToggleTaskDone,
+                        onOpenDate = onOpenDate
+                    )
+                }
             }
         }
     }
@@ -266,22 +377,26 @@ private data class AgendaBadgeStyle(
 )
 
 @Composable
-private fun agendaBadgeStyle(kind: AgendaKind): AgendaBadgeStyle = when (kind) {
-    AgendaKind.COURSE -> AgendaBadgeStyle(
-        container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-        content = MaterialTheme.colorScheme.onPrimaryContainer,
-        icon = Icons.Rounded.School
-    )
-    AgendaKind.EXAM -> AgendaBadgeStyle(
-        container = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
-        content = MaterialTheme.colorScheme.onTertiaryContainer,
-        icon = Icons.AutoMirrored.Rounded.EventNote
-    )
-    AgendaKind.TASK -> AgendaBadgeStyle(
-        container = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-        content = MaterialTheme.colorScheme.onSecondaryContainer,
-        icon = Icons.AutoMirrored.Rounded.Assignment
-    )
+private fun agendaBadgeStyle(kind: AgendaKind): AgendaBadgeStyle {
+    val isDark = MaterialTheme.colorScheme.isDarkSurfaceScheme()
+    val semantic = haiyuSemanticColors(isDark)
+    return when (kind) {
+        AgendaKind.COURSE -> AgendaBadgeStyle(
+            container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+            content = MaterialTheme.colorScheme.onPrimaryContainer,
+            icon = Icons.Rounded.School
+        )
+        AgendaKind.EXAM -> AgendaBadgeStyle(
+            container = semantic.examContainer,
+            content = semantic.examOnContainer,
+            icon = Icons.AutoMirrored.Rounded.EventNote
+        )
+        AgendaKind.TASK -> AgendaBadgeStyle(
+            container = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+            content = MaterialTheme.colorScheme.onSecondaryContainer,
+            icon = Icons.AutoMirrored.Rounded.Assignment
+        )
+    }
 }
 
 @Composable
@@ -292,13 +407,17 @@ private fun AgendaItemCard(
 ) {
     val style = agendaBadgeStyle(item.kind)
     val isTask = item.kind == AgendaKind.TASK
+    val cleanedSubtitle = remember(item.kind, item.subtitle) {
+        if (item.kind == AgendaKind.EXAM) cleanExamAgendaSubtitle(item.subtitle)
+        else item.subtitle.trim()
+    }
     val detail = buildList {
         if (item.location.isNotBlank()) {
             add(item.location.trim())
         } else if (!isTask) {
             add("地点待定")
         }
-        if (item.subtitle.isNotBlank()) add(item.subtitle.trim())
+        if (cleanedSubtitle.isNotBlank()) add(cleanedSubtitle)
     }.joinToString(" · ")
     val rowModifier = Modifier
         .fillMaxWidth()
@@ -327,15 +446,16 @@ private fun AgendaItemCard(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isTask) {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
+        color = when {
+            item.isPast -> MaterialTheme.colorScheme.surfaceContainerLow
+            isTask -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> MaterialTheme.colorScheme.surfaceContainerLowest
         },
-        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (item.isPast) 0.55f else 1f)
+        border = BorderStroke(
+            HaiyuEditorial.Hairline,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (item.isPast) 0.40f else 0.55f)
+        ),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = rowModifier,
@@ -391,11 +511,18 @@ private fun AgendaItemCard(
                     )
                     if (item.isPast) {
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "已结束",
-                            fontSize = 9.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = "已结束",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                     if (item.isOverdue) {
                         Spacer(modifier = Modifier.width(5.dp))
@@ -412,6 +539,11 @@ private fun AgendaItemCard(
                     text = item.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = if (item.isPast) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )

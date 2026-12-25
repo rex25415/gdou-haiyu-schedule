@@ -1,23 +1,27 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,9 +46,11 @@ import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.TermWeekInfo
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
 
 /**
  * 快速切换教学周：Coastal Editorial 的「教学周索引」弹窗。
@@ -85,19 +91,20 @@ internal fun ScheduleWeekPickerDialog(
         daysUntilStart = termWeekInfo.daysUntilStart
     )
     val colorScheme = MaterialTheme.colorScheme
+    val semantic = haiyuSemanticColors(isDark)
     val primary = colorScheme.primary
     val onPrimary = colorScheme.onPrimary
     val onPaper = colorScheme.onSurface
     val subdued = colorScheme.onSurfaceVariant
     val paperColor = colorScheme.surfaceContainerLowest
     val hairlineColor = colorScheme.outlineVariant
-    val examColor = colorScheme.secondary
+    val examColor = semantic.examAccent
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colorScheme.surface,
         tonalElevation = 0.dp,
-        shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+        shape = EditorialDialogShape,
         title = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Editorial masthead：极细潮汐线 + 字距拉开的索引 overline。
@@ -131,16 +138,21 @@ internal fun ScheduleWeekPickerDialog(
                         color = primary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    // 细进度线：3dp 轨道 + primary 进度，像刊物目录上的阅读进度刻度。
-                    LinearProgressIndicator(
-                        progress = { progressFraction },
+                    // 3dp 平滑无断缝进度尺（去除 M3 默认 stop-indicator 圆点与断缝）。
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = primary,
-                        trackColor = hairlineColor.copy(alpha = 0.55f)
-                    )
+                            .clip(CircleShape)
+                            .background(hairlineColor.copy(alpha = 0.50f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(primary, CircleShape)
+                        )
+                    }
                 }
                 val examCountByWeek = remember(snapshot.exams, settings.semesterStartDate, totalWeeks, settings.campus, settings.showExamsOnTimetable, maxGridSection) {
                     if (!settings.showExamsOnTimetable || snapshot.exams.isEmpty()) emptyMap()
@@ -158,7 +170,7 @@ internal fun ScheduleWeekPickerDialog(
                     columns = GridCells.Fixed(weekPickerColumnCount(fontScale)),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.height(weekPickerGridHeightDp(fontScale).dp)
+                    modifier = Modifier.heightIn(max = weekPickerGridHeightDp(fontScale).dp)
                 ) {
                     items(
                         count = totalWeeks,
@@ -173,11 +185,12 @@ internal fun ScheduleWeekPickerDialog(
                         }
                         val weekExamCount = examCountByWeek[w] ?: 0
                         val hasExam = weekExamCount > 0
-                        val subLabel = weekCellSubLabel(
-                            isNow = isNow,
-                            weekExamCount = weekExamCount,
-                            weekCourseCount = weekCourseCount
-                        )
+                        val subLabel = when {
+                            isNow -> "本周"
+                            weekCourseCount > 0 -> "${weekCourseCount}门"
+                            hasExam -> "${weekExamCount}场考"
+                            else -> "无课"
+                        }
                         val isEmptyWeek = weekCourseCount == 0 && !hasExam && !isNow && !isSelected
                         val numberColor = when {
                             isSelected -> onPrimary
@@ -199,14 +212,14 @@ internal fun ScheduleWeekPickerDialog(
                             border = when {
                                 isSelected -> null
                                 isNow -> BorderStroke(1.2.dp, primary)
-                                hasExam -> BorderStroke(1.dp, examColor.copy(alpha = 0.62f))
+                                hasExam -> BorderStroke(1.dp, examColor.copy(alpha = 0.52f))
                                 weekCourseCount > 0 -> BorderStroke(
                                     1.dp,
-                                    hairlineColor.copy(alpha = if (isDark) 0.85f else 0.78f)
+                                    hairlineColor.copy(alpha = if (isDark) 0.72f else 0.65f)
                                 )
                                 else -> BorderStroke(
                                     1.dp,
-                                    hairlineColor.copy(alpha = if (isDark) 0.45f else 0.42f)
+                                    hairlineColor.copy(alpha = if (isDark) 0.40f else 0.36f)
                                 )
                             },
                             modifier = Modifier
@@ -227,34 +240,88 @@ internal fun ScheduleWeekPickerDialog(
                                     )
                                 }
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 3.dp, vertical = 5.dp)
                             ) {
-                                Text(
-                                    text = "$w",
-                                    fontFamily = FontFamily.Serif,
-                                    color = numberColor,
-                                    fontWeight = if (isSelected || isNow || hasExam) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 17.sp,
-                                    lineHeight = 20.sp,
-                                    maxLines = 1
-                                )
-                                Spacer(modifier = Modifier.height(1.dp))
-                                Text(
-                                    text = subLabel,
-                                    fontSize = 9.2.sp,
-                                    lineHeight = 11.5.sp,
-                                    fontWeight = if (hasExam && !isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 2,
-                                    softWrap = true,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    color = subLabelColor
-                                )
+                                if (hasExam) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 2.dp, end = 2.dp)
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) onPrimary else examColor)
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "$w",
+                                        fontFamily = FontFamily.Serif,
+                                        color = numberColor,
+                                        fontWeight = if (isSelected || isNow || hasExam) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontSize = 17.sp,
+                                        lineHeight = 20.sp,
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = subLabel,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 11.5.sp,
+                                        fontWeight = if ((hasExam || isNow) && !isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        color = subLabelColor
+                                    )
+                                }
                             }
                         }
+                    }
+                }
+                // 极轻图例行，与右下角关闭/返回操作形成视觉平衡。
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(examColor)
+                        )
+                        Text(
+                            text = "考试周",
+                            style = HaiyuEditorial.Meta.copy(fontSize = 10.5.sp),
+                            color = subdued
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .border(1.2.dp, primary, RoundedCornerShape(2.dp))
+                        )
+                        Text(
+                            text = "当前周",
+                            style = HaiyuEditorial.Meta.copy(fontSize = 10.5.sp),
+                            color = subdued
+                        )
                     }
                 }
             }

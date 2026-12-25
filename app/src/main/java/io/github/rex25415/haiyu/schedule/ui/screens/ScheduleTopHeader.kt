@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialAnimatedNumber
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
@@ -145,14 +146,35 @@ internal fun ScheduleTopHeader(
                             )
                             .padding(top = 4.dp, bottom = 4.dp, end = 2.dp)
                     ) {
-                        Text(
-                            text = "第 $selectedWeek 周",
-                            style = weekTitleStyle,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "第 $selectedWeek 周"
+                                }
+                        ) {
+                            Text(
+                                text = "第 ",
+                                style = weekTitleStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            EditorialAnimatedNumber(
+                                text = "$selectedWeek",
+                                style = weekTitleStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = " 周",
+                                style = weekTitleStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
@@ -160,7 +182,7 @@ internal fun ScheduleTopHeader(
                             modifier = Modifier.size(21.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     val campusChipShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                     // 外层 48dp 命中盒（点按打开作息时间），内层保持原 32dp 视觉胶囊居中。
                     Box(
@@ -177,7 +199,7 @@ internal fun ScheduleTopHeader(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             shape = campusChipShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.heightIn(min = 32.dp)
                         ) {
                             Row(
@@ -260,12 +282,12 @@ internal fun ScheduleTopHeader(
                 }
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -311,8 +333,8 @@ private fun HeaderToolDivider() {
     Box(
         modifier = Modifier
             .width(1.dp)
-            .height(18.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f))
+            .height(16.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
     )
 }
 
@@ -346,6 +368,14 @@ private fun HeaderActionButton(
                 }
             }
     ) {
+        if (active && enabled) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+            )
+        }
         if (loading) {
             CircularProgressIndicator(
                 modifier = Modifier
@@ -372,7 +402,7 @@ private fun HeaderActionButton(
                     .padding(bottom = 8.dp)
                     .size(3.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
             )
         }
     }

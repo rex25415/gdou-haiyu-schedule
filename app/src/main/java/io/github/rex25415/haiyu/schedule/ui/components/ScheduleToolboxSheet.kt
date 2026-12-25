@@ -2,9 +2,11 @@ package io.github.rex25415.haiyu.schedule.ui.components
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,11 +66,14 @@ import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.data.CsvExporter
 import io.github.rex25415.haiyu.schedule.data.NoticeSeen
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
+import io.github.rex25415.haiyu.schedule.ui.theme.pressScale
 
 private val ToolboxCardShape = RoundedCornerShape(16.dp)
 private val ToolboxTileShape = RoundedCornerShape(14.dp)
@@ -224,10 +230,19 @@ fun ScheduleToolboxBottomSheet(
         null
     }
 
+    // 全局连续刊物卷号（消除 5 处重复「01」），同时自动兼容实践课/分享入口是否展示。
+    val queryStartIdx = 3
+    val officialIdx = queryStartIdx + queryRow.size
+    val organizeStartIdx = officialIdx + 1
+    val exportStartIdx = organizeStartIdx + organizeRow.size
+    fun folio(number: Int): String = number.toString().padStart(2, '0')
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -243,43 +258,46 @@ fun ScheduleToolboxBottomSheet(
             // 深松绿渐变封面卡：唯一使用重色的入口，serif 标题 + 潮汐线 + 箭形按钮。
             ToolboxAgendaLeadCard(onClick = { onDismiss(); onOpenAgenda() })
 
-            // 状态感知入口：发丝线分隔的纸面索引列表，序号用 serif 数字。
-            ToolboxIndexGroup {
-                ToolboxIndexRow(
-                    index = "01",
-                    title = "调课动态",
-                    subtitle = if (recentChangeCount > 0) {
-                        "查看调课、换教室与考试变更明细"
-                    } else {
-                        "同步后自动记录调课、换教室与考试安排变化"
-                    },
-                    badge = recentChangeCount.takeIf { it > 0 }?.let { "$it 项" },
-                    onClick = { onDismiss(); onOpenSyncChangeCenter() }
-                )
-                EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
-                ToolboxIndexRow(
-                    index = "02",
-                    title = "历史学期课表",
-                    subtitle = if (archivedTimetableCount > 0) {
-                        "已留存 $archivedTimetableCount 个学期"
-                    } else {
-                        "暂无历史学期 · 切换学期时自动留存"
-                    },
-                    badge = archivedTimetableCount.takeIf { it > 0 }?.let { "$it 个" },
-                    onClick = { onDismiss(); onOpenTimetableArchive() }
-                )
-            }
-
+            // 状态感知入口：发丝线分隔的纸面索引列表，全局连续 serif 卷号。
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("校园常用查询")
-                ToolboxTileRow(queryRow)
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("官方服务与公告")
+                ToolboxSectionTitle("01 动态与存档")
                 ToolboxIndexGroup {
                     ToolboxIndexRow(
-                        index = "01",
+                        index = folio(1),
+                        title = "调课动态",
+                        subtitle = if (recentChangeCount > 0) {
+                            "查看调课、换教室与考试变更明细"
+                        } else {
+                            "同步后自动记录调课、换教室与考试安排变化"
+                        },
+                        badge = recentChangeCount.takeIf { it > 0 }?.let { "$it 项" },
+                        onClick = { onDismiss(); onOpenSyncChangeCenter() }
+                    )
+                    EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
+                    ToolboxIndexRow(
+                        index = folio(2),
+                        title = "历史学期课表",
+                        subtitle = if (archivedTimetableCount > 0) {
+                            "已留存 $archivedTimetableCount 个学期"
+                        } else {
+                            "暂无历史学期 · 切换学期时自动留存"
+                        },
+                        badge = archivedTimetableCount.takeIf { it > 0 }?.let { "$it 个" },
+                        onClick = { onDismiss(); onOpenTimetableArchive() }
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolboxSectionTitle("02 校园常用查询")
+                ToolboxTileRow(queryRow, startIndex = queryStartIdx)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolboxSectionTitle("03 官方服务与公告")
+                ToolboxIndexGroup {
+                    ToolboxIndexRow(
+                        index = folio(officialIdx),
                         title = "广海官方服务与教务公告",
                         subtitle = "教务考核/选课公告 · 官方校历 · 一网通办 · 后勤",
                         trailing = noticeTrailing,
@@ -289,30 +307,30 @@ fun ScheduleToolboxBottomSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("课表打理与互传")
-                ToolboxTileRow(organizeRow)
+                ToolboxSectionTitle("04 课表打理与互传")
+                ToolboxTileRow(organizeRow, startIndex = organizeStartIdx)
             }
 
             // 导出与复制入口收拢到同一分区，三枚出口使用同一种发丝线索引行语法。
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("导出与分享")
+                ToolboxSectionTitle("05 导出与分享")
                 ToolboxIndexGroup {
                     ToolboxIndexRow(
-                        index = "01",
+                        index = folio(exportStartIdx),
                         title = "导出长图",
                         subtitle = "含期末考场图",
                         onClick = { onDismiss(); onExportWeekImage() }
                     )
                     EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
                     ToolboxIndexRow(
-                        index = "02",
+                        index = folio(exportStartIdx + 1),
                         title = "复制本周课表文本",
                         subtitle = "纯文本，一键复制后可直接粘贴",
                         onClick = { onDismiss(); onCopyWeekText() }
                     )
                     EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
                     ToolboxIndexRow(
-                        index = "03",
+                        index = folio(exportStartIdx + 2),
                         title = "导出课表 CSV",
                         subtitle = if (isExportingCsv) "正在生成 CSV…" else "含周次、教师与备注 · Excel / WPS 可直接打开",
                         onClick = { exportTimetableCsv() }
@@ -320,7 +338,7 @@ fun ScheduleToolboxBottomSheet(
                     if (onShareApp != null) {
                         EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
                         ToolboxIndexRow(
-                            index = "04",
+                            index = folio(exportStartIdx + 3),
                             title = "分享海屿空间给同学",
                             subtitle = "扫码直达下载页，或直接传安装包 (.apk)",
                             onClick = { onDismiss(); onShareApp() }
@@ -417,12 +435,16 @@ private fun ToolboxAgendaLeadCard(onClick: () -> Unit) {
     }
     val fgColor = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
     val shape = RoundedCornerShape(HaiyuEditorial.CardRadius)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(interactionSource)
             .clip(shape)
             .background(Brush.horizontalGradient(listOf(startBg, endBg)))
             .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 role = Role.Button,
                 onClickLabel = "打开今日与本周议程",
                 onClick = onClick
@@ -589,7 +611,10 @@ private fun ToolboxIndexRow(
  * 小号说明；行内等高（IntrinsicSize.Min + fillMaxHeight），真实计数才带小标签。
  */
 @Composable
-private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
+private fun ToolboxTileRow(
+    items: List<ToolboxTileSpec>,
+    startIndex: Int = 1
+) {
     val fontScale = LocalDensity.current.fontScale
     val columns = toolboxColumnCount(fontScale)
     val rows = remember(items, fontScale) {
@@ -597,39 +622,45 @@ private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
     }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         rows.forEach { rowItems ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 rowItems.forEach { (flatIndex, item) ->
+                    val tileInteraction = remember(item.title, flatIndex) { MutableInteractionSource() }
                     Surface(
                         onClick = item.onClick,
+                        interactionSource = tileInteraction,
                         shape = ToolboxTileShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         border = BorderStroke(
                             HaiyuEditorial.Hairline,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .pressScale(tileInteraction)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .padding(horizontal = 9.dp, vertical = 10.dp)
                         ) {
+                            // 统一顶部行最小高 20dp，确保带计数徽标（如「5 门」）的卡片标题与同行绝对齐平。
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 20.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = (flatIndex + 1).toString().padStart(2, '0'),
+                                    text = (startIndex + flatIndex).toString().padStart(2, '0'),
                                     fontFamily = FontFamily.Serif,
                                     fontSize = 11.sp,
                                     lineHeight = 13.sp,
@@ -642,7 +673,7 @@ private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
                                 )
                                 Spacer(modifier = Modifier.weight(1f))
                                 if (item.badge != null) {
-                                    ToolboxCountTag(item.badge)
+                                    ToolboxCountTag(item.badge, compact = true)
                                 } else {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -656,8 +687,8 @@ private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
                             Text(
                                 text = item.title,
                                 fontFamily = FontFamily.Serif,
-                                fontSize = 16.sp,
-                                lineHeight = 21.sp,
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
@@ -666,8 +697,8 @@ private fun ToolboxTileRow(items: List<ToolboxTileSpec>) {
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = item.subtitle,
-                                fontSize = 11.sp,
-                                lineHeight = 14.5.sp,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -699,7 +730,10 @@ internal fun <T> toolboxGridRows(items: List<T>, fontScale: Float): List<List<T>
  * 不再用图标角上的实心圆徽章；没有真实计数时调用方不绘制任何标签。
  */
 @Composable
-private fun ToolboxCountTag(text: String) {
+private fun ToolboxCountTag(
+    text: String,
+    compact: Boolean = false
+) {
     Surface(
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
         contentColor = MaterialTheme.colorScheme.primary,
@@ -708,12 +742,15 @@ private fun ToolboxCountTag(text: String) {
     ) {
         Text(
             text = text,
-            fontSize = 10.5.sp,
-            lineHeight = 13.sp,
+            fontSize = if (compact) 10.sp else 10.5.sp,
+            lineHeight = if (compact) 12.sp else 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(
+                horizontal = if (compact) 5.dp else 6.dp,
+                vertical = if (compact) 1.dp else 2.dp
+            )
         )
     }
 }

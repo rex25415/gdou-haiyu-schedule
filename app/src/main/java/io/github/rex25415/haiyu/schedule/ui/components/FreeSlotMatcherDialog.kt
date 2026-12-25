@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -65,6 +64,11 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.JointFreeState
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
 
 /**
  * 纯离线双人 / 室友「空课交集」对比面板
@@ -83,10 +87,12 @@ fun FreeSlotMatcherBottomSheet(
     onSavePartnerProfile: (name: String, code: String) -> Unit,
     onShowMessage: (String) -> Unit,
     onOpenEmptyRoom: ((week: Int, day: Int, blockIndex: Int) -> Unit)? = null,
+    onGetShareCode: (() -> String?)? = null,
+    onCopyShareCode: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    var partnerName by remember(savedPartnerName) { mutableStateOf(savedPartnerName.ifBlank { "室友/搭子" }) }
+    var partnerName by remember(savedPartnerName) { mutableStateOf(savedPartnerName) }
     var codeInput by remember(savedPartnerCode) { mutableStateOf(savedPartnerCode) }
     var parsedBundle by remember(savedPartnerCode) {
         mutableStateOf(
@@ -113,7 +119,10 @@ fun FreeSlotMatcherBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -123,30 +132,15 @@ fun FreeSlotMatcherBottomSheet(
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Group,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "双人空课交集对比",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (parsedBundle != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            EditorialSheetHeader(
+                overline = "纯离线 · 零上传",
+                title = "双人空课交集对比",
+                trailing = if (parsedBundle != null) {
+                    {
                         TextButton(
                             onClick = { showEditInput = !showEditInput },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text(if (showEditInput) "收起输入" else "更换分享码", fontSize = 12.sp)
                         }
@@ -169,8 +163,8 @@ fun FreeSlotMatcherBottomSheet(
                             )
                         }
                     }
-                }
-            }
+                } else null
+            )
 
             if (showEditInput || parsedBundle == null) {
                 Text(
@@ -181,8 +175,11 @@ fun FreeSlotMatcherBottomSheet(
                 OutlinedTextField(
                     value = partnerName,
                     onValueChange = { partnerName = it },
-                    label = { Text("对方备注（如：室友 / 小组搭子）") },
+                    label = { Text("对方备注") },
+                    placeholder = { Text("默认：室友/搭子") },
                     singleLine = true,
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                    colors = quickTaskFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -191,9 +188,12 @@ fun FreeSlotMatcherBottomSheet(
                         codeInput = it
                         parseError = null
                     },
+                    label = { Text("对方分享码") },
                     placeholder = { Text("粘贴对方的海屿分享码...") },
                     minLines = 2,
                     maxLines = 4,
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                    colors = quickTaskFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (parseError != null) {
@@ -213,7 +213,7 @@ fun FreeSlotMatcherBottomSheet(
                                 parseError = "剪贴板为空，请先让对方复制分享码发你"
                             }
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -232,10 +232,33 @@ fun FreeSlotMatcherBottomSheet(
                             }
                         },
                         enabled = codeInput.isNotBlank(),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("开始对比空课", fontSize = 12.5.sp)
+                    }
+                }
+                if (onGetShareCode != null && onCopyShareCode != null) {
+                    TextButton(
+                        onClick = {
+                            val myCode = onGetShareCode()
+                            if (myCode.isNullOrBlank()) {
+                                onShowMessage("当前课表为空，暂时无法生成分享码")
+                            } else {
+                                onCopyShareCode(myCode)
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "先把我的分享码发给 TA →",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -284,9 +307,10 @@ fun FreeSlotMatcherBottomSheet(
                     }
                 }
 
-                // Compact Legend Row
-                val freeBg = if (isDark) Color(0xFF14453B) else Color(0xFFD5F5EC)
-                val freeFg = if (isDark) Color(0xFF8EF5DC) else Color(0xFF0A5C51)
+                // Compact Legend Row（统一语义色，全主题/暗色零撞色）
+                val semantic = haiyuSemanticColors(isDark)
+                val freeBg = semantic.freeSlotContainer
+                val freeFg = semantic.freeSlotOnContainer
                 val busyBg = MaterialTheme.colorScheme.surfaceContainerHigh
                 val busyFg = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
 

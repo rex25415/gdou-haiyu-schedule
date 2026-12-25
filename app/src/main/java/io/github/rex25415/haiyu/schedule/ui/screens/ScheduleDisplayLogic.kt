@@ -236,8 +236,12 @@ internal fun buildScheduleHeroState(
     todayStatuses: List<CourseOccurrenceStatus>,
     tomorrowCourses: List<ResolvedScheduledCourse>,
     todayDayOfWeek: Int,
-    tomorrowDayOfWeek: Int
+    tomorrowDayOfWeek: Int,
+    todayExamCount: Int = 0,
+    tomorrowExamCount: Int = 0
 ): ScheduleHeroState {
+    val safeTodayExams = todayExamCount.coerceAtLeast(0)
+    val safeTomorrowExams = tomorrowExamCount.coerceAtLeast(0)
     val ongoingList = todayStatuses.filter { it.state == OccurrenceState.ONGOING }
     val activeGroup = if (ongoingList.isNotEmpty()) {
         ongoingList
@@ -300,7 +304,12 @@ internal fun buildScheduleHeroState(
     if (tomorrowFirst != null) {
         val hasConflict = tomorrowFirstGroup.size > 1
         // 徽章只说今天的状态，右侧时间统一写「明日 周X HH:mm」，避免「明日」说两遍。
-        val badge = if (todayStatuses.isEmpty()) "今日无课" else "今日已结课"
+        val badge = when {
+            todayStatuses.isEmpty() && safeTodayExams > 0 -> "今日 ${safeTodayExams}场考"
+            todayStatuses.isEmpty() -> "今日无课"
+            safeTodayExams > 0 -> "今日已结束"
+            else -> "今日已结课"
+        }
         val dayLabel = GdouTimeRules.dayOfWeekLabel(tomorrowDayOfWeek)
         val timeText = "明日 $dayLabel ${tomorrowFirst.time.startTime}"
         val title = if (hasConflict) {
@@ -337,10 +346,26 @@ internal fun buildScheduleHeroState(
     val idleText = when (termWeekInfo.phase) {
         TermWeekPhase.BEFORE_TERM -> "距离开学还有 ${termWeekInfo.daysUntilStart} 天，提前熟悉新学期课表吧"
         TermWeekPhase.AFTER_TERM -> "本学期已结束 · 假期愉快，好好休息充电~"
-        TermWeekPhase.IN_TERM -> if (todayStatuses.isEmpty()) {
-            "今天与明天都没有课，好好享受校园时光"
-        } else {
-            "今日 ${todayStatuses.size} 节课已全部上完，明天也没有课"
+        TermWeekPhase.IN_TERM -> {
+            val todayClassCount = todayStatuses.size
+            when {
+                todayClassCount == 0 && safeTodayExams == 0 && safeTomorrowExams == 0 ->
+                    "今天与明天都没有课，好好享受校园时光"
+                todayClassCount == 0 && safeTodayExams == 0 && safeTomorrowExams > 0 ->
+                    "今天无课，明天有 $safeTomorrowExams 场考试，记得提前准备"
+                todayClassCount > 0 && safeTodayExams == 0 && safeTomorrowExams == 0 ->
+                    "今日 $todayClassCount 节课已全部上完，明天也没有课"
+                todayClassCount > 0 && safeTodayExams == 0 && safeTomorrowExams > 0 ->
+                    "今日 $todayClassCount 节课已全部上完，明天有 $safeTomorrowExams 场考试"
+                todayClassCount == 0 && safeTodayExams > 0 && safeTomorrowExams == 0 ->
+                    "今日 $safeTodayExams 场考试已全部结束，明天没有课"
+                todayClassCount == 0 && safeTodayExams > 0 && safeTomorrowExams > 0 ->
+                    "今日 $safeTodayExams 场考试已结束，明天还有 $safeTomorrowExams 场考试"
+                todayClassCount > 0 && safeTodayExams > 0 && safeTomorrowExams == 0 ->
+                    "今日 $todayClassCount 节课与 $safeTodayExams 场考试已全部结束，明天没有课"
+                else ->
+                    "今日 $todayClassCount 节课与 $safeTodayExams 场考试已结束，明天还有 $safeTomorrowExams 场考试"
+            }
         }
     }
     return ScheduleHeroState(
