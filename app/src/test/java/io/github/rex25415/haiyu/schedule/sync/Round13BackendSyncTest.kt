@@ -707,4 +707,93 @@ class Round13BackendSyncTest {
             // expected
         }
     }
+
+    // ---------------- CA-02 / CA-03 / CA-08 Wave 3 Critic 返修 ----------------
+
+    @Test
+    fun clearAllCookiesAndCacheAndAwaitBumpsEpochOnceAndCallsSingleAwaitClear() = runBlocking {
+        val clearAllCalls = AtomicInteger(0)
+        val clearAwaitCalls = AtomicInteger(0)
+        val delegate = InMemoryGdouCookieStore()
+        delegate.saveResponseCookies("https://jw.gdou.edu.cn/", listOf("JSESSIONID=OLD; Path=/"))
+        val trackingStore = object : GdouCookieStore by delegate {
+            override fun clearAll() {
+                clearAllCalls.incrementAndGet()
+                delegate.clearAll()
+            }
+
+            override suspend fun clearAllAndAwait(timeoutMs: Long) {
+                clearAwaitCalls.incrementAndGet()
+                delay(15)
+                delegate.clearAll()
+            }
+        }
+        val engine = GdouNativeSyncEngine(
+            cookieStore = trackingStore,
+            allowLoopbackForTest = true
+        )
+        val beforeEpoch = engine.currentSessionEpoch()
+        engine.clearAllCookiesAndCacheAndAwait(timeoutMs = 500L)
+
+        assertEquals("epoch must bump strictly once", beforeEpoch + 1L, engine.currentSessionEpoch())
+        assertEquals("must not call sync clearAll() separately", 0, clearAllCalls.get())
+        assertEquals("must call clearAllAndAwait() strictly once", 1, clearAwaitCalls.get())
+        assertEquals(null, delegate.getCookieHeader("https://jw.gdou.edu.cn/"))
+    }
+
+    @Test
+    fun mintCasServiceTicketDistinguishesTransientFailuresFromNeedsLogin() = runBlocking {
+        val currentResp = AtomicReference(Resp(503, "unavailable"))
+        LocalServer { currentResp.get() }.use { server ->
+            val transport = SyncHttpTransport(
+                cookieStore = InMemoryGdouCookieStore(),
+                sessionGuard = SyncSessionGuard(),
+                requestCounter = AtomicInteger(0),
+                customBaseUrlOverride = server.baseUrl,
+                casLoginBaseOverride = "${server.baseUrl}/authserver/login",
+                allowLoopbackForTest = true
+            )
+            val svc = "https://webvpn.gdou.edu.cn/login?cas_login=true"
+
+            for (resp in listOf(
+                Resp(429, "rate limited"),
+                Resp(502, "bad gateway"),
+                Resp(503, "service unavailable"),
+                Resp(504, "gateway timeout"),
+                Resp(302, headers = emptyList()),
+                Resp(302, headers = listOf("Location" to "${server.baseUrl}/error")),
+                Resp(200, "<html><body>系统维护中</body></html>")
+            )) {
+                currentResp.set(resp)
+                val out = transport.mintCasServiceTicket(svc)
+                assertTrue("status=${resp.status} must be NetworkError, got $out", out is CasTicketMintResult.NetworkError)
+            }
+
+            for (resp in listOf(
+                Resp(401, "unauthorized"),
+                Resp(302, headers = listOf("Location" to "${server.baseUrl}/authserver/login?service=x")),
+                Resp(302, headers = listOf("Location" to "${server.baseUrl}/cas/login?service=x")),
+                Resp(200, "<html><form id=\"loginFromId\"></form></html>"),
+                Resp(200, "<html><title>统一身份认证</title><body><p>请先登录</p></body></html>")
+            )) {
+                currentResp.set(resp)
+                val out = transport.mintCasServiceTicket(svc)
+                assertTrue("status=${resp.status} must be NeedsLogin, got $out", out is CasTicketMintResult.NeedsLogin)
+            }
+        }
+    }
+
+    @Test
+    fun githubUserContentHostRejectsEmptyOrInvalidDnsLabels() {
+        assertTrue(AppUpdateManager.isAllowedGitHubUserContentHost("objects.githubusercontent.com"))
+        assertTrue(AppUpdateManager.isAllowedGitHubUserContentHost("release-assets.githubusercontent.com"))
+        assertTrue(AppUpdateManager.isAllowedGitHubUserContentHost("raw.githubusercontent.com"))
+        assertTrue(AppUpdateManager.isAllowedGitHubUserContentHost("a.b.githubusercontent.com"))
+        assertFalse(AppUpdateManager.isAllowedGitHubUserContentHost("..githubusercontent.com"))
+        assertFalse(AppUpdateManager.isAllowedGitHubUserContentHost(".githubusercontent.com"))
+        assertFalse(AppUpdateManager.isAllowedGitHubUserContentHost(".raw.githubusercontent.com"))
+        assertFalse(AppUpdateManager.isAllowedGitHubUserContentHost("a..b.githubusercontent.com"))
+        assertFalse(AppUpdateManager.isAllowedGitHubUserContentHost("-bad.githubusercontent.com"))
+        assertFalse(AppUpdateManager.isAllowedGitHubUserContentHost("bad-.githubusercontent.com"))
+    }
 }
