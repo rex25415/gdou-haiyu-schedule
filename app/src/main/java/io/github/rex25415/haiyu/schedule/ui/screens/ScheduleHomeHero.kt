@@ -67,6 +67,9 @@ import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
 
+internal fun formatHeroDisplayTime(timeText: String): String =
+    timeText.replace('-', '–')
+
 /**
  * 独立托管 30 秒倒计时刷新作用域的今日/下一节课横幅容器：
  * 将分钟级倒计时状态完全隔离在横幅自身内部，避免每 30 秒触发整个 7 天周课表网格与 HorizontalPager 重组。
@@ -293,13 +296,13 @@ private fun ScheduleNextClassHero(
         if (!isCompactPresentation) {
             HaiyuTideMark(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 68.dp)
-                    .width(92.dp)
-                    .height(26.dp),
+                    .align(Alignment.BottomStart)
+                    .padding(start = 8.dp, bottom = 2.dp)
+                    .width(56.dp)
+                    .height(16.dp),
                 color = fgColor,
-                alpha = 0.14f,
-                strokeWidth = 1.5.dp
+                alpha = 0.08f,
+                strokeWidth = 1.2.dp
             )
         }
         if (compactDensity != null) {
@@ -537,7 +540,7 @@ private fun HeroCompactRow(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = state.timeText,
+            text = formatHeroDisplayTime(state.timeText),
             color = fgColor.copy(alpha = 0.94f),
             fontFamily = FontFamily.Serif,
             fontSize = 12.5.sp,
@@ -614,7 +617,7 @@ private fun HeroAdaptiveColumn(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = state.timeText,
+                text = formatHeroDisplayTime(state.timeText),
                 color = fgColor,
                 fontFamily = FontFamily.Serif,
                 fontSize = 13.sp,
@@ -661,7 +664,7 @@ private fun HeroExpandedRow(
                     HeroStaggeredPill()
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = state.title,
                 color = fgColor,
@@ -678,7 +681,7 @@ private fun HeroExpandedRow(
             modifier = Modifier.widthIn(max = 118.dp)
         ) {
             Text(
-                text = state.timeText,
+                text = formatHeroDisplayTime(state.timeText),
                 color = fgColor,
                 fontFamily = FontFamily.Serif,
                 fontSize = 15.sp,
