@@ -15,7 +15,6 @@
                 android:name="shortcut_destination"
                 android:value="ddl" />
         </intent>
-        <categories android:name="android.shortcut.conversation" />
     </shortcut>
 
     <!-- 桌面长按图标：查空教室 -->
@@ -33,7 +32,6 @@
                 android:name="shortcut_destination"
                 android:value="empty_classroom" />
         </intent>
-        <categories android:name="android.shortcut.conversation" />
     </shortcut>
 
     <!-- 桌面长按图标：快速刷新课表 -->
@@ -51,6 +49,22 @@
                 android:name="shortcut_destination"
                 android:value="refresh_schedule" />
         </intent>
-        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <!-- 桌面长按图标：考试倒计时 -->
+    <shortcut
+        android:shortcutId="exams"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_ddl"
+        android:shortcutShortLabel="@string/shortcut_exams_short"
+        android:shortcutLongLabel="@string/shortcut_exams_long">
+        <intent
+            android:action="io.github.rex25415.haiyu.schedule.action.APP_SHORTCUT"
+            android:targetPackage="io.github.rex25415.haiyu.schedule"
+            android:targetClass="io.github.rex25415.haiyu.schedule.MainActivity">
+            <extra
+                android:name="shortcut_destination"
+                android:value="exams" />
+        </intent>
     </shortcut>
 </shortcuts>

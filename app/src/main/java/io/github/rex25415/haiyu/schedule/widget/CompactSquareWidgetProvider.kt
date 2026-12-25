@@ -13,6 +13,7 @@ import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
+import io.github.rex25415.haiyu.schedule.ui.AppShortcut
 
 /**
  * 桌面小组件 4：「海屿极简方卡（2×2）」— 不占桌面宽幅，一眼看清状态、课名、教室与上下课时间
@@ -61,6 +62,7 @@ class CompactSquareWidgetProvider : AppWidgetProvider() {
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AppShortcut.EXTRA_KEY, AppShortcut.OPEN_TODAY_SCHEDULE.intentKey)
             }
             val launchPi = PendingIntent.getActivity(
                 context,
