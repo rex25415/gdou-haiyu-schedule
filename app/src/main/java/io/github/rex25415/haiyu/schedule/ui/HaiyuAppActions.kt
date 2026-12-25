@@ -26,7 +26,6 @@ import io.github.rex25415.haiyu.schedule.NotificationPermissionAction
 import io.github.rex25415.haiyu.schedule.NotificationPermissionOutcome
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.resolveNotificationPermissionDispatch
-import io.github.rex25415.haiyu.schedule.sync.AndroidWebViewCookieStore
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
@@ -609,12 +608,11 @@ internal class HaiyuAppActions(
     }
 
     /**
-     * 清除教务会话并异步等待 Chromium CookieStore 落盘清空（K-06 / N5）。
-     * 注：因 sync/ 不在本波白名单，先调引擎同步 clearAllCookiesAndCache() 推进 epoch 与清空缓存，
-     * 再通过共享底层 CookieManager 的 AndroidWebViewCookieStore().clearAllAndAwait() 等待清理完成。
+     * 清除教务会话并异步等待注入 CookieStore 落盘清空（K-06 / N5 / CA-02）。
+     * 单次通过 nativeEngine.clearAllCookiesAndCacheAndAwait() 推进 epoch、清缓存并等待同一次 removeAllCookies，
+     * 避免另起 CookieStore 二次清理误杀退出后立刻重登的新会话。
      */
     fun clearJwBrowserSessionAsync(onCleared: () -> Unit = {}) {
-        nativeEngine.clearAllCookiesAndCache()
         try {
             WebStorage.getInstance().deleteAllData()
         } catch (_: Throwable) {
@@ -622,7 +620,7 @@ internal class HaiyuAppActions(
         repo.updateSettings { it.copy(preferLegacyWfw = false) }
         scope.launch {
             withContext(Dispatchers.IO) {
-                AndroidWebViewCookieStore().clearAllAndAwait()
+                nativeEngine.clearAllCookiesAndCacheAndAwait()
             }
             onCleared()
         }
