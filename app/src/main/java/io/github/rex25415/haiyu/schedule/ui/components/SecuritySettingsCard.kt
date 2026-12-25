@@ -171,7 +171,7 @@ fun SecuritySettingsCard(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "应用锁使用系统锁屏/生物识别验证，不保存独立密码；验证前隐藏内容。",
+            text = "使用系统锁屏或生物识别验证，不保存独立密码；验证前隐藏内容。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -180,9 +180,9 @@ fun SecuritySettingsCard(
         SettingSwitchRow(
             title = "应用锁",
             subtitle = when {
-                !settings.appLockEnabled -> "开启后，冷启动或切回超过宽限期需验证系统锁屏"
+                !settings.appLockEnabled -> "开启后冷启动或超宽限期切回需验证锁屏"
                 !deviceSecure -> "系统锁屏已移除，应用锁暂时停用"
-                else -> "冷启动或切回超过宽限期时验证系统锁屏"
+                else -> "冷启动或超宽限期切回时验证锁屏"
             },
             checked = settings.appLockEnabled,
             onCheckedChange = { enabled -> updateAppLock(enabled) }

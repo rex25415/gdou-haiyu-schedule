@@ -330,7 +330,11 @@ class ArchitectureGuardTest {
                 main.contains("is AppBootState.Failed ->") && main.contains("is AppBootState.Ready ->") &&
                 main.contains("HaiyuBootShell(") && main.contains("HaiyuBootErrorShell(")
         )
-        assertTrue("onStop 只在 Ready 后 flush", main.contains("AppStartup.readyOrNull()?.flushBlocking(2000L)"))
+        // R13 K-10：onStop 仍只在 Ready 后 flush，但 waitForRetry=false + 200ms 上限避免主线程干等退避序列。
+        assertTrue(
+            "onStop 只在 Ready 后 flush（且不阻塞主线程等待退避重试）",
+            main.contains("AppStartup.readyOrNull()?.flushBlocking(200L, waitForRetry = false)")
+        )
         assertTrue("onStart 只在 Ready 后 retryPersistNow", main.contains("AppStartup.readyOrNull()?.retryPersistNow()"))
         val permStart = main.indexOf("private val notificationPermissionLauncher")
         val permEnd = main.indexOf("override fun onCreate", permStart)

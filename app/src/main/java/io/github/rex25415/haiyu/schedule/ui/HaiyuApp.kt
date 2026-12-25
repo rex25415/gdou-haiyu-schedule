@@ -63,7 +63,9 @@ import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.sync.SharedPreferencesSyncWarmEndpointStore
 import io.github.rex25415.haiyu.schedule.ui.components.AppUpdateDialog
 import io.github.rex25415.haiyu.schedule.ui.components.AutoBackupSheet
+import io.github.rex25415.haiyu.schedule.ui.components.EmptyRoomLaunchRequest
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
+import io.github.rex25415.haiyu.schedule.ui.components.jointFreeSlotToEmptyRoomRequest
 import io.github.rex25415.haiyu.schedule.ui.screens.AcademicScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.ExternalAuthTrigger
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleScreen
@@ -158,6 +160,8 @@ fun HaiyuApp(
     var scheduleOpenAgendaNonce by rememberSaveable { mutableIntStateOf(0) }
     var syncRequestedMode by rememberSaveable { mutableIntStateOf(0) }
     var syncModeNonce by rememberSaveable { mutableIntStateOf(0) }
+    var pendingEmptyRoomRequest by remember { mutableStateOf<EmptyRoomLaunchRequest?>(null) }
+    var emptyRoomRequestSeq by rememberSaveable { mutableIntStateOf(0) }
     var pendingAutoSyncOnEnter by rememberSaveable { mutableStateOf(false) }
     var activeWebSheetSession by remember { mutableStateOf<ActiveWebSheetSession?>(null) }
     // 网页层是否已明确落在 WebVPN 拒绝页；关闭弹窗时随事件交给父页，避免「关掉就失忆」。
@@ -850,6 +854,12 @@ fun HaiyuApp(
                                         academicRequestedSubTab = subTab
                                         academicSubTabNonce++
                                         currentTab = 2
+                                    },
+                                    emptyRoomLaunchRequest = pendingEmptyRoomRequest,
+                                    onConsumeEmptyRoomLaunchRequest = { consumedId ->
+                                        if (pendingEmptyRoomRequest?.requestId == consumedId) {
+                                            pendingEmptyRoomRequest = null
+                                        }
                                     }
                                 )
 
@@ -909,6 +919,30 @@ fun HaiyuApp(
                                         syncModeNonce++
                                         currentTab = 1
                                     },
+                                    onOpenEmptyRoom = { week, day, blockIndex ->
+                                        val nextId = emptyRoomRequestSeq + 1
+                                        emptyRoomRequestSeq = nextId
+                                        val req = jointFreeSlotToEmptyRoomRequest(
+                                            campus = snapshot.settings.campus,
+                                            weekNumber = week,
+                                            dayOfWeek = day,
+                                            blockIndex = blockIndex,
+                                            totalWeeks = snapshot.settings.totalWeeks,
+                                            requestId = nextId
+                                        )
+                                        if (req != null) {
+                                            pendingEmptyRoomRequest = req
+                                            syncRequestedMode = 1
+                                            syncModeNonce++
+                                            currentTab = 1
+                                        } else {
+                                            showToast("未能识别该空课时段，已为你打开空教室查询")
+                                            syncRequestedMode = 1
+                                            syncModeNonce++
+                                            currentTab = 1
+                                        }
+                                    },
+                                    openAgendaNonce = scheduleOpenAgendaNonce,
                                     onToggleCompactBanner = { ui.toggleCompactBanner() },
                                     onCopyCourseInfo = { summary -> ui.copyCourseInfo(summary) },
                                     onDismissScheduleTips = { ui.dismissScheduleTips() },
