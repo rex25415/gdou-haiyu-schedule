@@ -501,14 +501,106 @@ internal fun utf8ByteLength(text: CharSequence): Long {
  *   上限复核；
  * - 不关闭 [input]（调用方用 `use` 管理生命周期）。
  */
+private val ENCRYPTED_HEADER_ASCII_BYTES = ENCRYPTED_BACKUP_HEADER.toByteArray(Charsets.US_ASCII)
+
+private enum class BackupHeaderProbeState {
+    UNDECIDED,
+    ENCRYPTED,
+    PLAIN
+}
+
+/**
+ * 增量探测字节流首行是否为可选 UTF-8 BOM + 空白 + [ENCRYPTED_BACKUP_HEADER]：
+ * 只需看开头少量字节即可把明文 JSON 归为 [BackupHeaderProbeState.PLAIN]，避免超 8 MiB 明文文件
+ * 读到加密信封上限（~10.7 MiB）才被拒绝。遇到非 ASCII 空白前缀时保守保持 [UNDECIDED]，由 EOF 复核。
+ */
+private class BackupHeaderProber {
+    var state: BackupHeaderProbeState = BackupHeaderProbeState.UNDECIDED
+        private set
+    private var bomChecked = false
+    private var bomIndex = 0
+    private var skippedLeadingWhitespace = false
+    private var headerIndex = 0
+    private var headerMatched = false
+
+    fun feed(data: ByteArray, offset: Int, length: Int) {
+        if (state != BackupHeaderProbeState.UNDECIDED) return
+        var i = offset
+        val end = offset + length
+        while (i < end && state == BackupHeaderProbeState.UNDECIDED) {
+            val b = data[i].toInt() and 0xFF
+            if (!bomChecked) {
+                val expected = when (bomIndex) {
+                    0 -> 0xEF
+                    1 -> 0xBB
+                    else -> 0xBF
+                }
+                if (b == expected) {
+                    bomIndex += 1
+                    i += 1
+                    if (bomIndex == 3) bomChecked = true
+                    continue
+                } else if (bomIndex == 0) {
+                    bomChecked = true
+                } else {
+                    // 非完整 BOM 开头：不可能匹配 ASCII 加密头（EOF 仍由 isEncryptedBackup 兜底）
+                    state = BackupHeaderProbeState.PLAIN
+                    return
+                }
+            }
+            if (!skippedLeadingWhitespace) {
+                if (b == ' '.code || b == '\t'.code || b == '\r'.code || b == '\n'.code || b == 0x0B || b == 0x0C) {
+                    i += 1
+                    continue
+                }
+                if (b >= 0x80) {
+                    // 可能是多字节 Unicode 空白，保留 UNDECIDED 等待 EOF 兜底
+                    return
+                }
+                skippedLeadingWhitespace = true
+            }
+            if (!headerMatched) {
+                if (b != (ENCRYPTED_HEADER_ASCII_BYTES[headerIndex].toInt() and 0xFF)) {
+                    state = BackupHeaderProbeState.PLAIN
+                    return
+                }
+                headerIndex += 1
+                i += 1
+                if (headerIndex == ENCRYPTED_HEADER_ASCII_BYTES.size) {
+                    headerMatched = true
+                }
+                continue
+            }
+            // 已完整匹配 ENCRYPTED_BACKUP_HEADER：行尾允许 ASCII 空格/制表符，遇到 \r 或 \n 确认加密头
+            when (b) {
+                '\r'.code, '\n'.code -> {
+                    state = BackupHeaderProbeState.ENCRYPTED
+                    return
+                }
+                ' '.code, '\t'.code -> i += 1
+                else -> {
+                    if (b >= 0x80) return
+                    state = BackupHeaderProbeState.PLAIN
+                    return
+                }
+            }
+        }
+    }
+}
+
+private class ExposedByteArrayOutputStream : ByteArrayOutputStream() {
+    fun toUtf8String(): String = String(buf, 0, count, Charsets.UTF_8)
+}
+
 internal fun readBackupText(
     input: InputStream,
     plainBytesLimit: Long = IMPORT_MAX_BACKUP_JSON_BYTES
 ): Result<String> {
     val readLimit = backupImportReadLimitBytes(plainBytesLimit)
     val tooLarge = IllegalArgumentException(backupImportTooLargeMessage(plainBytesLimit))
-    val out = ByteArrayOutputStream()
+    val out = ExposedByteArrayOutputStream()
     val buffer = ByteArray(8192)
+    val prober = BackupHeaderProber()
     var total = 0L
     try {
         while (true) {
@@ -517,12 +609,20 @@ internal fun readBackupText(
             if (read == 0) continue
             total += read
             if (total > readLimit) return Result.failure(tooLarge)
+            prober.feed(buffer, 0, read)
+            if (prober.state == BackupHeaderProbeState.PLAIN && total > plainBytesLimit) {
+                return Result.failure(tooLarge)
+            }
             out.write(buffer, 0, read)
         }
     } catch (e: Exception) {
         return Result.failure(IllegalArgumentException("读取备份失败：${e.message ?: "未知错误"}"))
     }
-    val raw = out.toByteArray().toString(Charsets.UTF_8)
+    if (prober.state == BackupHeaderProbeState.PLAIN && total > plainBytesLimit) {
+        return Result.failure(tooLarge)
+    }
+    // 复用内部缓冲区直接构造字符串，避免 out.toByteArray() 额外拷贝一份整文件字节（B-03）。
+    val raw = out.toUtf8String()
     // 明文按实际读入字节数与校验层同口径截断；加密信封的密文大小已受 readLimit 约束，解密后的明文由校验层复核。
     if (!isEncryptedBackup(raw) && total > plainBytesLimit) return Result.failure(tooLarge)
     return Result.success(raw)

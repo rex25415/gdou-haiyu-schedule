@@ -6,10 +6,10 @@ import io.github.rex25415.haiyu.schedule.model.SyncHistoryChange
 import io.github.rex25415.haiyu.schedule.model.backupContentSummary
 import io.github.rex25415.haiyu.schedule.model.hasRecoverableBackupContent
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -111,11 +111,35 @@ internal fun selectAutoBackupIdsToKeep(
     return distinct.filter { it in kept }
 }
 
-/** 对 snapshot 的规范化 JSON 做 SHA-256，用于「与最新快照内容相同则去重」。 */
-internal fun autoBackupContentHash(snapshot: AppDataSnapshot, json: Json): String {
-    val raw = json.encodeToString(AppDataSnapshot.serializer(), snapshot)
-    val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-    return digest.joinToString("") { byte -> "%02x".format(byte) }
+/** 对 snapshot 的规范化 JSON 做 SHA-256（复用查表十六进制工具），用于「与最新快照内容相同则去重」。 */
+internal fun autoBackupContentHash(snapshot: AppDataSnapshot, json: Json): String =
+    sha256Hex(json.encodeToString(AppDataSnapshot.serializer(), snapshot))
+
+/**
+ * 将已编码好的 [encodedSnapshot] 直接嵌入 [AutoBackupEnvelope] JSON，避免对同一份 snapshot
+ * 再次执行整份序列化（B-12）；非默认格式化（prettyPrint 或省略默认值）回退标准序列化器。
+ */
+internal fun encodeAutoBackupEnvelopeJson(
+    envelope: AutoBackupEnvelope,
+    encodedSnapshot: String,
+    json: Json
+): String {
+    val config = json.configuration
+    if (config.prettyPrint || !config.encodeDefaults) {
+        return json.encodeToString(AutoBackupEnvelope.serializer(), envelope)
+    }
+    val idJson = json.encodeToString(String.serializer(), envelope.id)
+    val reasonJson = json.encodeToString(String.serializer(), envelope.reason)
+    val hashJson = json.encodeToString(String.serializer(), envelope.contentHash)
+    return buildString(encodedSnapshot.length + idJson.length + reasonJson.length + hashJson.length + 128) {
+        append("{\"id\":").append(idJson)
+        append(",\"savedAtMs\":").append(envelope.savedAtMs)
+        append(",\"reason\":").append(reasonJson)
+        append(",\"schemaVersion\":").append(envelope.schemaVersion)
+        append(",\"contentHash\":").append(hashJson)
+        append(",\"snapshot\":").append(encodedSnapshot)
+        append('}')
+    }
 }
 
 /**
@@ -147,8 +171,13 @@ internal class AutoBackupStore(
         private set
 
     private fun computeContentHash(snapshot: AppDataSnapshot): String {
+        return encodeSnapshotAndHash(snapshot).second
+    }
+
+    private fun encodeSnapshotAndHash(snapshot: AppDataSnapshot): Pair<String, String> {
         contentHashComputeCount += 1
-        return autoBackupContentHash(snapshot, json)
+        val raw = json.encodeToString(AppDataSnapshot.serializer(), snapshot)
+        return raw to sha256Hex(raw)
     }
 
     /** 旧版本信封没有 contentHash：只为真正被消费的条目（最新项/按 ID 目标）补算。 */
@@ -268,7 +297,11 @@ internal class AutoBackupStore(
         if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
         var tmp: File? = null
         return try {
-            val hash = contentHash ?: computeContentHash(snapshot)
+            val (preEncodedSnapshot, hash) = if (contentHash != null) {
+                null to contentHash
+            } else {
+                encodeSnapshotAndHash(snapshot)
+            }
             if (dedupeSameContent) {
                 // scan.entries 已按 savedAtMs 倒序（同时间按 id 倒序），首项即最新一份。
                 val latest = scan.entries.firstOrNull()
@@ -292,7 +325,8 @@ internal class AutoBackupStore(
             val target = File(directory, "$id.json")
             val tmpFile = File(directory, "$id.json.tmp")
             tmp = tmpFile
-            val encoded = json.encodeToString(AutoBackupEnvelope.serializer(), envelope)
+            val encodedSnapshot = preEncodedSnapshot ?: json.encodeToString(AppDataSnapshot.serializer(), snapshot)
+            val encoded = encodeAutoBackupEnvelopeJson(envelope, encodedSnapshot, json)
             tmpFile.writeText(encoded, Charsets.UTF_8)
             if (!tmpFile.renameTo(target)) {
                 tmpFile.copyTo(target, overwrite = true)

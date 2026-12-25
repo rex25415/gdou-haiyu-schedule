@@ -69,6 +69,16 @@ internal class RepositoryBackupCoordinator(
     /** 仅在 [stateLock] 内读写：每次发布新列表就 +1，使更早开始的初始加载结果失效。 */
     private var autoBackupRevision: Long = 0L
 
+    /** 仅在 [autoStoreLock] 内递增：为每次锁外自动快照目录操作建立严格全序，防止晚到发布覆盖新状态。 */
+    private var autoStoreMutationSeq: Long = 0L
+
+    /** 仅在 [stateLock] 内读写：最近一次已发布列表对应的 [autoStoreMutationSeq]。 */
+    private var publishedAutoStoreSeq: Long = 0L
+
+    /** 仅在 [stateLock] 内读写：单槽撤销快照的进程内修订号与最新令牌，替代锁内二次读盘解码（B-01/R3）。 */
+    private var safetySnapshotRevision: Long = 0L
+    private var lastKnownSafetyVersionToken: String? = null
+
     /**
      * 初始懒加载扫描结果（单次复用）：仅当发布后 [autoBackupRevision] 未变且尚未被消费时，供启动后的首次
      * 「每日自动备份」判断复用，避免刚解码完 12 份又立刻全量再解码一遍。由 [stateLock] 保护。
@@ -101,6 +111,14 @@ internal class RepositoryBackupCoordinator(
         // 列表已变化：初始懒加载那次的 scan 缓存不再可信，及时释放（直到下次进入每日判断时重新扫描）。
         cachedInitialScan = null
         cachedInitialScanRevision = -1L
+    }
+
+    /** 仅在 [stateLock] 内调用：按 [autoStoreMutationSeq] 拒绝乱序旧结果覆盖。 */
+    private fun publishAutoBackupsIfLatestLocked(seq: Long, infos: List<AutoBackupInfo>) {
+        if (seq > publishedAutoStoreSeq) {
+            publishedAutoStoreSeq = seq
+            publishAutoBackupsLocked(infos)
+        }
     }
 
     private fun scheduleInitialAutoBackupLoad() {
@@ -168,19 +186,24 @@ internal class RepositoryBackupCoordinator(
                 val current = currentState()
                 val nowMs = System.currentTimeMillis()
                 if (writeUndoSlot) {
-                    safetySnapshotStore.save(current, reason, nowMs)?.let { _safetySnapshotInfo.value = it }
+                    safetySnapshotStore.save(current, reason, nowMs)?.let { info ->
+                        _safetySnapshotInfo.value = info
+                        lastKnownSafetyVersionToken = safetySnapshotStore.lastSavedVersionToken
+                        safetySnapshotRevision += 1L
+                    }
                 }
-                val result = withAutoStore {
-                    autoBackupStore.saveWithList(
+                val savedPair = withAutoStore {
+                    val res = autoBackupStore.saveWithList(
                         current,
                         reason,
                         nowMs,
                         dedupeSameContent = !forceAutoBackup,
                         protectedIds = protectedIds
                     )
+                    res?.let { (++autoStoreMutationSeq) to it }
                 }
-                if (result != null) {
-                    publishAutoBackupsLocked(result.all)
+                if (savedPair != null) {
+                    publishAutoBackupsIfLatestLocked(savedPair.first, savedPair.second.all)
                 }
             } catch (e: Exception) {
                 log.warn("写入操作前自动快照失败", e)
@@ -198,6 +221,8 @@ internal class RepositoryBackupCoordinator(
      */
     fun restoreSafetySnapshot(): Result<String> {
         return try {
+            // 读盘前采样单进程修订号；锁内仅做 O(1) 修订号与令牌复核，避免第二次读盘和整份 JSON 解码（B-01/R3）。
+            val startRevision = synchronized(stateLock) { safetySnapshotRevision }
             // 文件读取/解码/迁移在锁外完成，避免大文件阻塞其它状态的读改写
             val envelope = safetySnapshotStore.readEnvelope()
                 ?: return Result.failure(
@@ -207,8 +232,8 @@ internal class RepositoryBackupCoordinator(
             val migrated = migrateAppSnapshot(envelope.snapshot)
             onAfterSafetySnapshotRead?.invoke()
             val outcome: Result<String> = synchronized(stateLock) {
-                val latest = safetySnapshotStore.readEnvelope()
-                if (latest == null || latest.versionToken() != expectedVersion) {
+                val knownToken = lastKnownSafetyVersionToken
+                if (safetySnapshotRevision != startRevision || (knownToken != null && knownToken != expectedVersion)) {
                     return@synchronized Result.failure(
                         IllegalArgumentException("撤销快照已更新，请重新确认后再撤销")
                     )
@@ -217,6 +242,8 @@ internal class RepositoryBackupCoordinator(
                 val restored = RestorePolicy.plan(current, migrated)
                 persist(restored)
                 safetySnapshotStore.clear()
+                lastKnownSafetyVersionToken = null
+                safetySnapshotRevision += 1L
                 _safetySnapshotInfo.value = null
                 resetTermSwitchSuppression()
                 Result.success(
@@ -286,29 +313,35 @@ internal class RepositoryBackupCoordinator(
         }
     }
 
-    /** 删除一份自动快照（文件删除；不触碰当前状态，也不影响旧单槽撤销）；一次扫描完成删除与列表刷新。 */
+    /** 删除一份自动快照（文件删除；不触碰当前状态，也不影响旧单槽撤销）；扫描/删盘在 [stateLock] 外执行（B-06）。 */
     fun deleteAutoBackup(id: String): Boolean {
         return try {
-            synchronized(stateLock) {
-                val result = withAutoStore { autoBackupStore.deleteWithList(id) }
-                publishAutoBackupsLocked(result.all)
-                result.deleted
+            val (seq, result) = withAutoStore {
+                val res = autoBackupStore.deleteWithList(id)
+                (++autoStoreMutationSeq) to res
             }
+            synchronized(stateLock) {
+                publishAutoBackupsIfLatestLocked(seq, result.all)
+            }
+            result.deleted
         } catch (e: Exception) {
             log.warn("删除自动快照失败", e)
             false
         }
     }
 
-    /** 重新从目录读取自动快照列表（例如外部修改目录后）；正常保存/删除/恢复已自动刷新。 */
+    /** 重新从目录读取自动快照列表（例如外部修改目录后）；扫描在 [stateLock] 外执行（B-06）。 */
     fun refreshAutoBackups() {
-        synchronized(stateLock) {
-            try {
-                val infos = withAutoStore { autoBackupStore.listInfo() }
-                publishAutoBackupsLocked(infos)
-            } catch (e: Exception) {
-                log.warn("刷新自动快照列表失败", e)
+        try {
+            val (seq, infos) = withAutoStore {
+                val list = autoBackupStore.listInfo()
+                (++autoStoreMutationSeq) to list
             }
+            synchronized(stateLock) {
+                publishAutoBackupsIfLatestLocked(seq, infos)
+            }
+        } catch (e: Exception) {
+            log.warn("刷新自动快照列表失败", e)
         }
     }
 
@@ -316,34 +349,36 @@ internal class RepositoryBackupCoordinator(
      * 数据时光机「立即备份」：把当前状态保存为一份手动自动快照；空/无学业数据时返回明确失败。
      * D3：示例态（[AppSettings.demoDataActive]）不是真实学业数据——拒绝写入并返回明确原因，
      * 避免示例快照挤占 12 份配额、把真实历史快照挤掉。
+     * B-06：仅在 [stateLock] 内读取快照与发布列表，目录扫描/JSON 编码/写盘在锁外由 [autoStoreLock] 串行。
      */
     fun createManualAutoBackup(): Result<AutoBackupInfo> {
         return try {
-            var rejectedReason: String? = null
-            val saved = synchronized(stateLock) {
-                val current = currentState()
-                if (current.settings.demoDataActive) {
-                    rejectedReason = DEMO_MODE_BACKUP_REJECTED_REASON
-                    return@synchronized null
-                }
-                if (!current.hasRecoverableBackupContent()) return@synchronized null
-                val result = withAutoStore {
-                    // D5：「立即备份」语义是用户主动要一份新快照——即使内容与最新一份相同也强制新建
-                    // （dedupeSameContent = false），不再静默复用旧快照却提示“已保存一份自动快照”；
-                    // 每日自动备份的去重逻辑保持不变。
-                    autoBackupStore.saveWithList(
-                        current,
-                        AUTO_BACKUP_REASON_MANUAL,
-                        System.currentTimeMillis(),
-                        dedupeSameContent = false
-                    )
-                }
-                result?.also { publishAutoBackupsLocked(it.all) }?.saved
+            val current = synchronized(stateLock) { currentState() }
+            if (current.settings.demoDataActive) {
+                return Result.failure(IllegalArgumentException(DEMO_MODE_BACKUP_REJECTED_REASON))
             }
-            when {
-                saved != null -> Result.success(saved)
-                rejectedReason != null -> Result.failure(IllegalArgumentException(rejectedReason!!))
-                else -> Result.failure(IllegalArgumentException("当前没有可备份的课表/成绩等数据"))
+            if (!current.hasRecoverableBackupContent()) {
+                return Result.failure(IllegalArgumentException("当前没有可备份的课表/成绩等数据"))
+            }
+            val savedPair = withAutoStore {
+                // D5：「立即备份」语义是用户主动要一份新快照——即使内容与最新一份相同也强制新建
+                // （dedupeSameContent = false），不再静默复用旧快照却提示“已保存一份自动快照”；
+                // 每日自动备份的去重逻辑保持不变。
+                val res = autoBackupStore.saveWithList(
+                    current,
+                    AUTO_BACKUP_REASON_MANUAL,
+                    System.currentTimeMillis(),
+                    dedupeSameContent = false
+                )
+                res?.let { (++autoStoreMutationSeq) to it }
+            }
+            if (savedPair != null) {
+                synchronized(stateLock) {
+                    publishAutoBackupsIfLatestLocked(savedPair.first, savedPair.second.all)
+                }
+                Result.success(savedPair.second.saved)
+            } else {
+                Result.failure(IllegalArgumentException("当前没有可备份的课表/成绩等数据"))
             }
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("立即备份失败：${e.message ?: "未知错误"}"))
@@ -402,15 +437,17 @@ internal class RepositoryBackupCoordinator(
                         raced = true
                         null
                     } else {
-                        withAutoStore {
-                            autoBackupStore.saveOnScan(
+                        val savedPair = withAutoStore {
+                            val res = autoBackupStore.saveOnScan(
                                 scan = scan,
                                 snapshot = current,
                                 reason = AUTO_BACKUP_REASON_DAILY,
                                 nowMs = nowMs,
                                 contentHash = currentHash
                             )
-                        }?.also { publishAutoBackupsLocked(it.all) }?.saved
+                            res?.let { (++autoStoreMutationSeq) to it }
+                        }
+                        savedPair?.also { publishAutoBackupsIfLatestLocked(it.first, it.second.all) }?.second?.saved
                     }
                 }
                 if (!raced) return saved

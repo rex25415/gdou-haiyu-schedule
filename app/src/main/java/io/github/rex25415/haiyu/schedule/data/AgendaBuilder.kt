@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule.data
 
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import io.github.rex25415.haiyu.schedule.reminder.isCountdownOnlyExam
 import java.time.LocalDate
@@ -172,7 +173,13 @@ object AgendaBuilder {
             val window = GdouTimeRules.parseExamTimeWindow(exam.examTimeRaw) ?: continue
             if (window.first != date) continue
             val startMinute = window.second.hour * 60 + window.second.minute
-            val endMinute = window.third.hour * 60 + window.third.minute
+            val rawEndMinute = window.third.hour * 60 + window.third.minute
+            // 跨零点考试结束时刻折算到当日 1440+ 分钟，避免误判已结束；展示文本仍保持 HH:mm-HH:mm。
+            val endMinute = if (GdouTimeRules.examEndDate(window.first, window.second, window.third).isAfter(window.first)) {
+                rawEndMinute + 24 * 60
+            } else {
+                rawEndMinute
+            }
             val extra = buildList {
                 if (exam.seatNumber.isNotBlank()) add("${exam.seatNumber.trim()}号座")
                 val type = exam.examType.trim()
@@ -188,7 +195,7 @@ object AgendaBuilder {
                 subtitle = extra,
                 startMinute = startMinute,
                 endMinute = endMinute,
-                timeText = formatMinuteRange(startMinute, endMinute),
+                timeText = formatMinuteRange(startMinute, rawEndMinute),
                 isPast = isPastToday(date, today, nowMinutes, endMinute)
             )
         }
@@ -201,11 +208,7 @@ object AgendaBuilder {
     ) {
         for (task in snapshot.tasks) {
             if (task.isDone) continue
-            val dueDate = try {
-                LocalDate.parse(task.dueDate.trim())
-            } catch (_: Exception) {
-                null
-            } ?: continue
+            val dueDate = parseTaskDueDate(task.dueDate) ?: continue
             // 当前只构建「今天及未来」视图；逾期未完成 DDL 不混入，首页已有逾期提醒。
             if (dueDate != date) continue
             val extra = buildList {
@@ -254,6 +257,52 @@ object AgendaBuilder {
             endMinute / 60,
             endMinute % 60
         )
+
+    /**
+     * P-09：将议程格式化为适合分享/复制的纯文本（课程 + 考试 + 未完成 DDL）。
+     * - [todayOnly] 为 true 时仅输出「今天」（若列表中无今天标签则回退首日）；
+     * - 无安排的日期自动跳过；目标范围内全空时返回空串。
+     */
+    fun formatAgendaAsText(
+        days: List<AgendaDay>,
+        todayOnly: Boolean = false
+    ): String {
+        if (days.isEmpty()) return ""
+        val targetDays = if (todayOnly) {
+            listOfNotNull(days.firstOrNull { it.label == "今天" } ?: days.firstOrNull())
+        } else {
+            days
+        }
+        val nonEmptyDays = targetDays.filter { it.hasItems }
+        if (nonEmptyDays.isEmpty()) return ""
+
+        val header = if (todayOnly) "【海屿空间】今日议程" else "【海屿空间】近期议程"
+        return buildString {
+            appendLine(header)
+            nonEmptyDays.forEach { day ->
+                val datePart = "${day.date.monthValue}月${day.date.dayOfMonth}日"
+                val dayTitle = if (day.label.isNotBlank()) "${day.label}（$datePart）" else datePart
+                appendLine(dayTitle)
+                day.items.forEach { item ->
+                    val timePart = item.timeText.ifBlank { if (item.isAllDay) "全天" else "" }
+                    append("  • [").append(item.kind.label).append("] ")
+                    if (timePart.isNotEmpty()) {
+                        append(timePart).append(' ')
+                    }
+                    append(item.title)
+                    val location = item.location.trim()
+                    if (location.isNotEmpty()) {
+                        append(" @ ").append(location)
+                    }
+                    val subtitle = item.subtitle.trim()
+                    if (subtitle.isNotEmpty()) {
+                        append("（").append(subtitle).append('）')
+                    }
+                    appendLine()
+                }
+            }
+        }.trim()
+    }
 
     /** 与任务列表/DDL 提醒/每日简报共用 [parseTaskDueTime] 唯一口径（`H:mm` 与 `HH:mm` 等价）。 */
     private fun parseDueTimeMinutes(raw: String): Int? =

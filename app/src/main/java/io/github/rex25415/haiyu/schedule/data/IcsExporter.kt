@@ -296,8 +296,8 @@ object IcsExporter {
             val date = parsed.first
             val startTime = parsed.second
             val endTime = parsed.third
-            // 跨零点结束：时间解析器返回“次日小钟点”的 LocalTime，日期由这里补齐。
-            val endDate = if (endTime.isAfter(startTime)) date else date.plusDays(1)
+            // 跨零点结束：复用 GdouTimeRules.examEndDate 单一真值源（保持输出逐字节兼容）。
+            val endDate = GdouTimeRules.examEndDate(date, startTime, endTime)
             val startUtc = LocalDateTime.of(date, startTime)
                 .atZone(SHANGHAI_ZONE)
                 .withZoneSameInstant(ZoneOffset.UTC)

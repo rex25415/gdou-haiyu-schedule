@@ -105,6 +105,9 @@ internal fun partitionCourseWeekMovesForTerm(
 internal fun CourseItem.courseWeekMoveKey(): String =
     "${name.trim()}|$dayOfWeek|$startSection|$endSection"
 
+internal fun CourseWeekMove.matchKey(): String =
+    "${sourceName.trim()}|$sourceDayOfWeek|$sourceStartSection|$sourceEndSection"
+
 internal fun CourseWeekMove.matchesSource(course: CourseItem): Boolean =
     course.name.trim() == sourceName.trim() &&
         course.dayOfWeek == sourceDayOfWeek &&
@@ -139,23 +142,33 @@ internal fun applyCourseWeekMoves(
         return CourseWeekMoveApplication(syncedCourses, emptyList(), emptyList(), dedupedMoves)
     }
     // 极端情况下同一源周次若被写了多条记录，以最新一条为准，保证绝不会生成两份副本。
-    val usableMoves = dedupedMoves.filter { move ->
-        syncedCourses.any { move.matchesSource(it) && move.sourceWeek in it.weeks }
+    // B-13：按 courseWeekMoveKey 建索引，将原本 O(M×C) 的嵌套扫描降为 O(C+M)。
+    val coursesByKey = HashMap<String, MutableList<Pair<Int, CourseItem>>>(syncedCourses.size * 2)
+    syncedCourses.forEachIndexed { idx, course ->
+        coursesByKey.getOrPut(course.courseWeekMoveKey()) { ArrayList(2) }.add(idx to course)
     }
-    val usableIds = usableMoves.map { it.id }.toSet()
-    val inactiveMoves = dedupedMoves.filterNot { it.id in usableIds }
+
+    val usableMoves = ArrayList<CourseWeekMove>(dedupedMoves.size)
+    val unmatchedMoves = ArrayList<CourseWeekMove>()
+    val removalsByIndex = HashMap<Int, MutableSet<Int>>()
+    for (move in dedupedMoves) {
+        val candidates = coursesByKey[move.matchKey()]
+        var matchedAny = false
+        if (candidates != null) {
+            for ((idx, course) in candidates) {
+                if (move.sourceWeek in course.weeks) {
+                    matchedAny = true
+                    removalsByIndex.getOrPut(idx) { mutableSetOf() }.add(move.sourceWeek)
+                }
+            }
+        }
+        if (matchedAny) usableMoves.add(move) else unmatchedMoves.add(move)
+    }
+    val usableIds = usableMoves.mapTo(HashSet(usableMoves.size)) { it.id }
+    val inactiveMoves = unmatchedMoves.filterNot { it.id in usableIds }
 
     if (usableMoves.isEmpty()) {
         return CourseWeekMoveApplication(syncedCourses, emptyList(), emptyList(), inactiveMoves)
-    }
-
-    val removalsByIndex = HashMap<Int, MutableSet<Int>>()
-    for ((idx, course) in syncedCourses.withIndex()) {
-        for (move in usableMoves) {
-            if (move.matchesSource(course) && move.sourceWeek in course.weeks) {
-                removalsByIndex.getOrPut(idx) { mutableSetOf() }.add(move.sourceWeek)
-            }
-        }
     }
 
     val remaining = syncedCourses.mapIndexedNotNull { idx, course ->
@@ -169,7 +182,7 @@ internal fun applyCourseWeekMoves(
     }
 
     val generated = usableMoves.mapNotNull { move ->
-        val source = syncedCourses.firstOrNull { move.matchesSource(it) } ?: return@mapNotNull null
+        val source = coursesByKey[move.matchKey()]?.firstOrNull()?.second ?: return@mapNotNull null
         val suffix = move.noteSuffix.trim()
         val mergedNote = when {
             suffix.isEmpty() -> source.note

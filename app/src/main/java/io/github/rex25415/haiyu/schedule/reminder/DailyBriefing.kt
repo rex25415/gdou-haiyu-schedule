@@ -7,9 +7,9 @@ import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -29,6 +29,7 @@ internal const val DAILY_BRIEFING_MAX_DDLS = 3
 private const val STALE_DAYS_DISPLAY_CAP = 999L
 
 private val BRIEFING_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val BRIEFING_WHITESPACE_REGEX = Regex("\\s+")
 
 data class DailyBriefing(
     val title: String,
@@ -154,12 +155,7 @@ internal fun buildDailyBriefing(
 
     val todayDueTasks = snapshot.tasks.filter { task ->
         if (task.isDone) return@filter false
-        val due = try {
-            LocalDate.parse(task.dueDate.trim())
-        } catch (_: Exception) {
-            null
-        }
-        due == today
+        parseTaskDueDate(task.dueDate) == today
     }.sortedWith(compareBy({ it.title }, { it.courseName }))
     if (todayDueTasks.isNotEmpty()) {
         val names = todayDueTasks.take(DAILY_BRIEFING_MAX_DDLS).joinToString("、") { task ->
@@ -212,7 +208,7 @@ internal fun nextDailyBriefingTriggerMs(
 }
 
 private fun inlineText(raw: String, maxChars: Int): String {
-    val compact = raw.replace(Regex("\\s+"), " ").trim()
+    val compact = raw.replace(BRIEFING_WHITESPACE_REGEX, " ").trim()
     if (compact.length <= maxChars) return compact
     return compact.take((maxChars - 1).coerceAtLeast(1)).trimEnd() + "…"
 }

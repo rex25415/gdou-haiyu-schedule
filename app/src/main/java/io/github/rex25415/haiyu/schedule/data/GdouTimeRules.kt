@@ -127,6 +127,12 @@ object GdouTimeRules {
     )
 
     private val HAIBIN_LAB_SHORT_REGEX = Regex("^实\\d")
+    private val EXAM_DATE_REGEX = Regex("(\\d{4})[-/.年](\\d{1,2})[-/.月](\\d{1,2})")
+    private val EXAM_TIME_REGEX = Regex("(\\d{1,2}):(\\d{2})")
+    private val ROOM_FLOOR_ZHONGHAI_REGEX = Regex("^(?:0([1-9])\\d{3})(?:\\D|$)")
+    private val ROOM_FLOOR_THREE_DIGIT_REGEX = Regex("^[A-Za-z]?([1-9])\\d{2}(?:\\D|$)")
+    private val ROOM_FLOOR_FOUR_DIGIT_REGEX = Regex("^([1-9]\\d)\\d{2}(?:\\D|$)")
+    private val ROOM_FLOOR_MINGDE_SUBBLOCK_REGEX = Regex("^[AB][12]([1-9])\\d{2}")
     private val HAIBIN_OUTDOOR_KEYWORDS = listOf("场", "东面", "南面", "西面", "北面")
     private val HUGUANG_SPECIAL_VENUES = listOf("广学楼", "明德楼")
     private val TIME_HH_MM_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -487,11 +493,18 @@ object GdouTimeRules {
     }
 
     /**
+     * 考试结束日期：结束时刻不晚于开考时刻时视为跨零点至次日（与 IcsExporter/AgendaBuilder 共用单一真值源）。
+     */
+    internal fun examEndDate(date: LocalDate, startTime: LocalTime, endTime: LocalTime): LocalDate =
+        if (endTime.isAfter(startTime)) date else date.plusDays(1)
+
+    /**
      * 解析考试结束时间；与 [parseExamStartDateTime] 配对用于区分「待考 / 进行中 / 已结束」。
+     * 跨零点考试自动加 1 天（B-05）。
      */
     fun parseExamEndDateTime(raw: String): LocalDateTime? {
-        val window = parseExamTimeWindow(raw) ?: return null
-        return LocalDateTime.of(window.first, window.third)
+        val (date, start, end) = parseExamTimeWindow(raw) ?: return null
+        return LocalDateTime.of(examEndDate(date, start, end), end)
     }
 
     /**
@@ -507,10 +520,11 @@ object GdouTimeRules {
     }
 
     /**
-     * 解析考试时间段，返回 (日期, 开始时间, 结束时间)；兼容 "2026-12-28(08:30-10:30)"、"2026-12-28 14:30-16:30" 等格式
+     * 解析考试时间段，返回 (日期, 开始时间, 结束时间)；兼容 "2026-12-28(08:30-10:30)"、"2026-12-28 14:30-16:30" 等格式。
+     * 含时间字段时严格校验小时 `0..23`、分钟 `0..59`（非法钟点返回 null，不静默夹逼；无时间字段时仍默认 09:00-11:00）。
      */
     fun parseExamTimeWindow(raw: String): Triple<LocalDate, LocalTime, LocalTime>? {
-        val dateMatch = Regex("(\\d{4})[-/.年](\\d{1,2})[-/.月](\\d{1,2})").find(raw) ?: return null
+        val dateMatch = EXAM_DATE_REGEX.find(raw) ?: return null
         val year = dateMatch.groupValues[1].toIntOrNull() ?: return null
         val month = dateMatch.groupValues[2].toIntOrNull() ?: return null
         val day = dateMatch.groupValues[3].toIntOrNull() ?: return null
@@ -520,17 +534,19 @@ object GdouTimeRules {
             return null
         }
 
-        val times = Regex("(\\d{1,2}):(\\d{2})").findAll(raw).toList()
+        val times = EXAM_TIME_REGEX.findAll(raw).toList()
         val start = if (times.isNotEmpty()) {
-            val h = times[0].groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: 9
-            val m = times[0].groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+            val h = times[0].groupValues[1].toIntOrNull() ?: return null
+            val m = times[0].groupValues[2].toIntOrNull() ?: return null
+            if (h !in 0..23 || m !in 0..59) return null
             LocalTime.of(h, m)
         } else {
             LocalTime.of(9, 0)
         }
         val end = if (times.size >= 2) {
-            val h = times[1].groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: start.hour
-            val m = times[1].groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: start.minute
+            val h = times[1].groupValues[1].toIntOrNull() ?: return null
+            val m = times[1].groupValues[2].toIntOrNull() ?: return null
+            if (h !in 0..23 || m !in 0..59) return null
             val parsedEnd = LocalTime.of(h, m)
             if (parsedEnd.isAfter(start)) parsedEnd else start.plusHours(2)
         } else {
@@ -1136,15 +1152,15 @@ object GdouTimeRules {
             rest = rest.removePrefix("实").trimStart('-', '—', ' ')
         }
         // Format like 01003 / 02005 in Zhonghai building: first 2 digits encode floor 01..09
-        Regex("^(?:0([1-9])\\d{3})(?:\\D|$)").find(rest)?.let { m ->
+        ROOM_FLOOR_ZHONGHAI_REGEX.find(rest)?.let { m ->
             return m.groupValues[1].toIntOrNull()
         }
         // Standard 3-digit room like 105, 505, A204, B501, 506-1
-        Regex("^[A-Za-z]?([1-9])\\d{2}(?:\\D|$)").find(rest)?.let { m ->
+        ROOM_FLOOR_THREE_DIGIT_REGEX.find(rest)?.let { m ->
             return m.groupValues[1].toIntOrNull()
         }
         // High-rise 4-digit room like 1001, 1404 (treated as 5+ unless Mingde B12xx sub-block)
-        Regex("^([1-9]\\d)\\d{2}(?:\\D|$)").find(rest)?.let { m ->
+        ROOM_FLOOR_FOUR_DIGIT_REGEX.find(rest)?.let { m ->
             val rawFloor = m.groupValues[1].toIntOrNull() ?: return null
             if (b.contains("明德") && rest.startsWith("B", ignoreCase = true) && rest.length >= 4) {
                 return rest[2].digitToIntOrNull()
@@ -1152,7 +1168,7 @@ object GdouTimeRules {
             return rawFloor
         }
         // 明德楼B1202 / B2302 style
-        Regex("^[AB][12]([1-9])\\d{2}").find(rest)?.let { m ->
+        ROOM_FLOOR_MINGDE_SUBBLOCK_REGEX.find(rest)?.let { m ->
             return m.groupValues[1].toIntOrNull()
         }
         return null
@@ -1169,7 +1185,7 @@ object GdouTimeRules {
             )
             GdouCampus.HAIBIN -> listOf("教学楼", "实验楼", "电教楼", "济海楼")
             GdouCampus.YANGJIANG -> listOf(
-                "慎思楼", "厚为楼", "博学楼", "明辨楼", "海纳楼",
+                "铭德楼", "慎思楼", "厚为楼", "博学楼", "明辨楼", "海纳楼",
                 "海科楼一", "海行楼", "济航楼", "海驰楼", "海润楼", "厚德楼"
             )
         }

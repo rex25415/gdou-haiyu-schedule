@@ -176,6 +176,10 @@ object CampusOfficialService {
     private val HTML_TAG_RE = Regex("""<[^>]+>""")
     private val WHITESPACE_RE = Regex("""[\s\u200B\uFEFF]+""")
     private val IMG_SRC_RE = Regex("""<img[^>]+src=["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
+    private val NOTICE_CAT_EXAM_RE = Regex("考核|考试|考场|巡查|重考|补考|四、?六级|等级考|监考")
+    private val NOTICE_CAT_COURSE_RE = Regex("选课|预选|任选|公选|辅修|重修|退选|改选")
+    private val NOTICE_CAT_GRADE_RE = Regex("成绩|绩点|学籍|转专业|毕业|学位|核对")
+    private val NOTICE_CAT_CALENDAR_RE = Regex("校历|放假|调休|停课")
 
     fun loadCachedFeed(context: Context): CampusOfficialFeed? {
         memoryFeed?.let { return it }
@@ -471,10 +475,10 @@ object CampusOfficialService {
     internal fun classifyNoticeCategory(title: String): String {
         val t = title.trim()
         return when {
-            Regex("考核|考试|考场|巡查|重考|补考|四、?六级|等级考|监考").containsMatchIn(t) -> "考试/考核"
-            Regex("选课|预选|任选|公选|辅修|重修|退选|改选").containsMatchIn(t) -> "选课/重修"
-            Regex("成绩|绩点|学籍|转专业|毕业|学位|核对").containsMatchIn(t) -> "成绩/学籍"
-            Regex("校历|放假|调休|停课").containsMatchIn(t) -> "校历/调休"
+            NOTICE_CAT_EXAM_RE.containsMatchIn(t) -> "考试/考核"
+            NOTICE_CAT_COURSE_RE.containsMatchIn(t) -> "选课/重修"
+            NOTICE_CAT_GRADE_RE.containsMatchIn(t) -> "成绩/学籍"
+            NOTICE_CAT_CALENDAR_RE.containsMatchIn(t) -> "校历/调休"
             else -> "教学通知"
         }
     }

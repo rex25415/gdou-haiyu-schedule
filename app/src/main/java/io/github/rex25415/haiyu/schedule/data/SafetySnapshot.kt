@@ -50,13 +50,28 @@ internal fun SafetySnapshotEnvelope.toInfo(): SafetySnapshotInfo =
  * - 文件损坏/不存在时返回 null，不影响正常启动；
  * - 读-改-删都在单例仓库内同步调用（批量操作本来频率极低）。
  */
+internal data class SafetySnapshotSaveResult(
+    val info: SafetySnapshotInfo,
+    val versionToken: String
+)
+
 internal class SafetySnapshotStore(
     private val file: File,
     private val json: Json
 ) {
+    /** 仅测试/诊断：读取并尝试解码单槽快照的次数。 */
+    internal var envelopeReadCount: Int = 0
+        private set
+
+    /** 最近一次 [saveWithVersionToken] / [save] 成功写入的版本令牌（供协调器免二次读盘校验）。 */
+    @Volatile
+    internal var lastSavedVersionToken: String? = null
+        private set
+
     private fun tmpFile(): File = File(file.parentFile, "${file.name}.tmp")
 
     fun readEnvelope(): SafetySnapshotEnvelope? {
+        envelopeReadCount += 1
         return try {
             if (!file.exists() || file.length() <= 0L) return null
             val decoded = json.decodeFromString(SafetySnapshotEnvelope.serializer(), file.readText(Charsets.UTF_8))
@@ -72,7 +87,14 @@ internal class SafetySnapshotStore(
 
     fun readInfo(): SafetySnapshotInfo? = readEnvelope()?.toInfo()
 
-    fun save(snapshot: AppDataSnapshot, reason: String, nowMs: Long = System.currentTimeMillis()): SafetySnapshotInfo? {
+    fun save(snapshot: AppDataSnapshot, reason: String, nowMs: Long = System.currentTimeMillis()): SafetySnapshotInfo? =
+        saveWithVersionToken(snapshot, reason, nowMs)?.info
+
+    fun saveWithVersionToken(
+        snapshot: AppDataSnapshot,
+        reason: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): SafetySnapshotSaveResult? {
         if (nowMs <= 0L || !snapshot.hasRecoverableBackupContent()) return null
         val envelope = SafetySnapshotEnvelope(
             savedAtMs = nowMs,
@@ -87,7 +109,12 @@ internal class SafetySnapshotStore(
                 tmp.copyTo(file, overwrite = true)
                 tmp.delete()
             }
-            envelope.toInfo()
+            val token = envelope.versionToken()
+            lastSavedVersionToken = token
+            SafetySnapshotSaveResult(
+                info = envelope.toInfo(),
+                versionToken = token
+            )
         } catch (_: Throwable) {
             runCatching { tmp.delete() }
             null
