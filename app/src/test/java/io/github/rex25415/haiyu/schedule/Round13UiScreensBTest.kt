@@ -2,9 +2,13 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.data.semesterSortRank
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.ui.components.EmptyRoomLaunchAction
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyRoomLaunchRequest
 import io.github.rex25415.haiyu.schedule.ui.components.jointFreeSlotToEmptyRoomRequest
+import io.github.rex25415.haiyu.schedule.ui.components.planEmptyRoomLaunchAction
 import io.github.rex25415.haiyu.schedule.ui.components.shouldApplyEmptyRoomLaunchRequest
+import io.github.rex25415.haiyu.schedule.ui.components.shouldShowExpandFreeSlotsButton
+import io.github.rex25415.haiyu.schedule.ui.components.visibleJointFreeSlotCount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -162,7 +166,7 @@ class Round13UiScreensBTest {
         assertTrue("U-07 prev week semantic", pane.contains("contentDescription = \"上一周\""))
         assertTrue("U-07 next week semantic", pane.contains("contentDescription = \"下一周\""))
         assertTrue("P-01 consumes launchRequest before auto-query", pane.indexOf("LaunchedEffect(launchRequest?.requestId") < pane.indexOf("LaunchedEffect(isLoggedIntoJw, retryNonce, isQuerying)"))
-        assertTrue("P-01 keeps auto-query eligible after login when launched logged-out", pane.contains("hasAutoQueriedOnEntry = isLoggedIntoJw"))
+        assertTrue("CB-03 uses planEmptyRoomLaunchAction to defer consume until logged in", pane.contains("planEmptyRoomLaunchAction("))
     }
 
     // ---- Tripwire：WebSheet（P-05、K-07、K-16、K-09） ----
@@ -213,5 +217,61 @@ class Round13UiScreensBTest {
         assertTrue("V-34 removes duplicate 分享 in adjacent toolbox headers", toolbox.contains("ToolboxSectionTitle(\"课表打理与互传\")"))
         assertTrue("P-09 AgendaSheet calls AgendaBuilder.formatAgendaAsText", agenda.contains("AgendaBuilder.formatAgendaAsText("))
         assertTrue("P-09 AgendaSheet provides copy today & 7 days", agenda.contains("\"复制今日\"") && agenda.contains("\"复制 7 天\""))
+    }
+
+    // ---- Wave 3 Critic 返修回归（CB-01 ~ CB-07 / CB-12） ----
+
+    @Test
+    fun planEmptyRoomLaunchAction_defersConsumeUntilLoggedIn() {
+        val req = EmptyRoomLaunchRequest(GdouCampus.HUGUANG, 5, 3, 5, 6, "", requestId = 9)
+        assertEquals(EmptyRoomLaunchAction.NONE, planEmptyRoomLaunchAction(null, 0, 0, true))
+        assertEquals(EmptyRoomLaunchAction.NONE, planEmptyRoomLaunchAction(req.copy(requestId = 0), 0, 0, true))
+        // Logged out: prefill only, never consume.
+        assertEquals(EmptyRoomLaunchAction.PREFILL_ONLY, planEmptyRoomLaunchAction(req, 0, 0, false))
+        assertEquals(EmptyRoomLaunchAction.NONE, planEmptyRoomLaunchAction(req, 9, 0, false))
+        // Login in-place after prefill: query & consume without overwriting prefill.
+        assertEquals(EmptyRoomLaunchAction.QUERY_AND_CONSUME_ONLY, planEmptyRoomLaunchAction(req, 9, 0, true))
+        // Rebuild after login (pane recreated with unconsumed request): prefill, query, and consume.
+        assertEquals(EmptyRoomLaunchAction.PREFILL_AND_QUERY_CONSUME, planEmptyRoomLaunchAction(req, 0, 0, true))
+        // Already consumed: never re-run.
+        assertEquals(EmptyRoomLaunchAction.NONE, planEmptyRoomLaunchAction(req, 9, 9, true))
+    }
+
+    @Test
+    fun freeSlotExpandHelpers_handleLimitsCorrectly() {
+        assertEquals(0, visibleJointFreeSlotCount(0, false))
+        assertEquals(12, visibleJointFreeSlotCount(12, false))
+        assertEquals(12, visibleJointFreeSlotCount(20, false))
+        assertEquals(20, visibleJointFreeSlotCount(20, true))
+        assertFalse(shouldShowExpandFreeSlotsButton(12))
+        assertTrue(shouldShowExpandFreeSlotsButton(13))
+    }
+
+    @Test
+    fun wave3CriticFixes_wiringAndSafety_tripwire() {
+        val schedule = readSrc("ui/screens/ScheduleScreen.kt")
+        val academic = readSrc("ui/screens/AcademicScreen.kt")
+        val toolbox = readSrc("ui/components/ScheduleToolboxSheet.kt")
+        val agenda = readSrc("ui/components/AgendaSheet.kt")
+        val settings = readSrc("ui/screens/SettingsScreen.kt")
+        val workbenches = readSrc("ui/components/SettingsWorkbenches.kt")
+        val web = readSrc("ui/components/EphemeralGdouWebSheet.kt")
+
+        // CB-01
+        assertTrue(schedule.contains("onExportTimetableCsv: (() -> Unit)? = null"))
+        assertTrue(academic.contains("onExportGradesCsv: (() -> Unit)? = null"))
+        assertFalse("CB-01 must not dismiss sheet before local CSV coroutine finishes", toolbox.contains("onClick = { onDismiss(); exportTimetableCsv() }"))
+        // CB-02
+        assertTrue(schedule.contains("onConsumeOpenAgendaNonce: () -> Unit = {}"))
+        assertTrue(schedule.contains("onConsumeOpenAgendaNonce()"))
+        // CB-04
+        assertTrue("CB-04 copy feedback uses Toast so sheet never hides it", agenda.contains("Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()"))
+        // CB-05 & CB-12
+        assertTrue(workbenches.contains("signatureInfo: SignatureVerificationResult?"))
+        assertTrue(workbenches.contains("正在校验签名…"))
+        assertTrue(settings.contains("cachedSettingsSystemState"))
+        assertFalse(settings.contains("val resolvedSig = signatureInfo"))
+        // CB-06: top bar + WebView Box + bottom bar all clear horizontal displayCutout
+        assertTrue(Regex("""WindowInsets\.displayCutout\.only\(WindowInsetsSides\.Horizontal\)""").findAll(web).count() >= 3)
     }
 }
