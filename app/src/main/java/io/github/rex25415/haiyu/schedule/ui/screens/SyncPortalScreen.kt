@@ -1620,7 +1620,6 @@ fun SyncPortalScreen(
                                                 }
                                             },
                                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                             icon = {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Public,
@@ -1629,7 +1628,10 @@ fun SyncPortalScreen(
                                                 )
                                             }
                                         ) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.padding(vertical = 3.dp)
+                                            ) {
                                                 Text(
                                                     text = "校外 WebVPN",
                                                     fontSize = 12.5.sp,
@@ -1655,7 +1657,6 @@ fun SyncPortalScreen(
                                                 }
                                             },
                                             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                             icon = {
                                                 Icon(
                                                     imageVector = Icons.Rounded.School,
@@ -1664,7 +1665,10 @@ fun SyncPortalScreen(
                                                 )
                                             }
                                         ) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.padding(vertical = 3.dp)
+                                            ) {
                                                 Text(
                                                     text = "校园网直连",
                                                     fontSize = 12.5.sp,
