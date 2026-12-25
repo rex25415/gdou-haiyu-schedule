@@ -2,13 +2,17 @@ package io.github.rex25415.haiyu.schedule.ui
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CloudSync
@@ -24,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -37,11 +42,15 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.rex25415.haiyu.schedule.BuildConfig
+import io.github.rex25415.haiyu.schedule.NotificationPermissionAction
+import io.github.rex25415.haiyu.schedule.NotificationPermissionOutcome
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.AutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.data.ExportRetention
+import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
+import io.github.rex25415.haiyu.schedule.data.PreparedFullBackup
 import io.github.rex25415.haiyu.schedule.data.autoBackupLocalDayKey
 import io.github.rex25415.haiyu.schedule.data.decryptBackup
 import io.github.rex25415.haiyu.schedule.data.isEncryptedBackup
@@ -61,7 +70,6 @@ import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.SettingsScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.SyncPortalScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.UiRequestGate
-import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTheme
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
@@ -79,13 +87,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** 纯计算壁纸解码降采样率（2 的幂次），避免大图 OOM（K-11）。 */
+internal fun computeWallpaperSampleSize(width: Int, height: Int, maxDim: Int = 1440): Int {
+    if (width <= 0 || height <= 0 || maxDim <= 0) return 1
+    var sampleSize = 1
+    while ((width / sampleSize) > maxDim || (height / sampleSize) > maxDim) {
+        sampleSize *= 2
+    }
+    return sampleSize
+}
+
 @Composable
 fun HaiyuApp(
-    onRequestNotificationPermission: ((Boolean) -> Unit) -> Unit,
+    onRequestNotificationPermission: (NotificationPermissionAction) -> Unit,
     onSystemBarThemeChanged: (Boolean) -> Unit = {},
+    isDark: Boolean = isSystemInDarkTheme(),
     isAppLocked: Boolean = false,
     shortcutRequest: AppShortcut? = null,
-    onShortcutConsumed: () -> Unit = {}
+    onShortcutConsumed: () -> Unit = {},
+    notificationPermissionOutcome: NotificationPermissionOutcome? = null,
+    onNotificationPermissionOutcomeConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -133,6 +154,8 @@ fun HaiyuApp(
     var academicOpenAddTaskNonce by rememberSaveable { mutableIntStateOf(0) }
     var scheduleRequestedWeek by rememberSaveable { mutableIntStateOf(-1) }
     var scheduleWeekNonce by rememberSaveable { mutableIntStateOf(0) }
+    // P-08：每日简报通知深链打开「今日议程」弹层；待 Coordinator 合并后透传至 ScheduleScreen 消费。
+    var scheduleOpenAgendaNonce by rememberSaveable { mutableIntStateOf(0) }
     var syncRequestedMode by rememberSaveable { mutableIntStateOf(0) }
     var syncModeNonce by rememberSaveable { mutableIntStateOf(0) }
     var pendingAutoSyncOnEnter by rememberSaveable { mutableStateOf(false) }
@@ -170,6 +193,7 @@ fun HaiyuApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     var legacyInstall by remember { mutableStateOf<io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo?>(null) }
     var showLegacyDialog by remember { mutableStateOf(false) }
+    var lastLegacyCheckElapsedMs by remember { mutableStateOf(0L) }
     // 数据时光机每日自动备份的本地日节流（D4）：初始即「今天」，冷启由首次 LaunchedEffect 负责；
     // 常驻后台再回前台时，只有跨过本地午夜后的第一次 ON_RESUME 才会补触发一次。
     var dailyBackupCheckedDay by remember { mutableStateOf(autoBackupLocalDayKey()) }
@@ -185,6 +209,7 @@ fun HaiyuApp(
         }
     }
     LaunchedEffect(Unit) {
+        lastLegacyCheckElapsedMs = SystemClock.elapsedRealtime()
         val detected = withContext(Dispatchers.IO) { LegacyPackageDetector.detectLegacyInstall(context) }
         legacyInstall = detected
         if (detected != null && !snapshot.settings.legacyCleanupDismissed) {
@@ -194,10 +219,14 @@ fun HaiyuApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch {
-                    val detected = withContext(Dispatchers.IO) { LegacyPackageDetector.detectLegacyInstall(context) }
-                    legacyInstall = detected
-                    if (detected == null) showLegacyDialog = false
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed - lastLegacyCheckElapsedMs >= 60_000L) {
+                    lastLegacyCheckElapsedMs = nowElapsed
+                    scope.launch {
+                        val detected = withContext(Dispatchers.IO) { LegacyPackageDetector.detectLegacyInstall(context) }
+                        legacyInstall = detected
+                        if (detected == null) showLegacyDialog = false
+                    }
                 }
                 // D4：App 常驻后台再切回前台时不会重建根组合，LaunchedEffect(Unit) 不会重跑；
                 // 按本地日节流补一次每日自动备份检查（跨午夜后的首次 resume 触发，同日多次不重复扫描）。
@@ -221,12 +250,15 @@ fun HaiyuApp(
         )
     }
 
-    fun showToast(msg: String) {
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(msg)
+    val showToastRemembered: (String) -> Unit = remember(scope, snackbarHostState) {
+        { msg: String ->
+            scope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(msg)
+            }
         }
     }
+    fun showToast(msg: String) = showToastRemembered(msg)
 
     // 本地落盘失败时不再完全静默：存储空间不足等情况下及时告知用户“刚才的修改可能未保存”。
     LaunchedEffect(repo) {
@@ -312,30 +344,41 @@ fun HaiyuApp(
         runDailyAutoBackupCheck()
     }
 
+    val syncWidgetsAndRemindersRemembered: () -> Unit = remember(effectsSignal) {
+        { effectsSignal.tryEmit(Unit) }
+    }
     fun syncWidgetsAndReminders() {
-        effectsSignal.tryEmit(Unit)
+        syncWidgetsAndRemindersRemembered()
     }
 
-    val syncController = HaiyuSyncController(
-        context = context,
-        repo = repo,
-        nativeEngine = nativeEngine,
-        scope = scope,
-        syncRequestGate = syncRequestGate,
-        snapshotProvider = { snapshot },
-        isSyncingProvider = { isJwSyncing },
-        onSyncingChange = { isJwSyncing = it },
-        activeJobProvider = { activeSyncJob },
-        onActiveJobChange = { activeSyncJob = it },
-        externalAuthTriggerProvider = { externalAuthTrigger },
-        onExternalAuthTriggerChange = { externalAuthTrigger = it },
-        onSyncRequestedModeChange = { syncRequestedMode = it },
-        onSyncModeNonceIncrement = { syncModeNonce++ },
-        onTabChange = { currentTab = it },
-        onLoginStateChange = { isJwLoggedIn = it },
-        onRefreshEffects = { syncWidgetsAndReminders() },
-        showToast = { showToast(it) }
-    )
+    val currentSnapshot by rememberUpdatedState(snapshot)
+    val currentIsJwSyncing by rememberUpdatedState(isJwSyncing)
+    val currentActiveSyncJob by rememberUpdatedState(activeSyncJob)
+    val currentExternalAuthTrigger by rememberUpdatedState(externalAuthTrigger)
+    val currentOnRequestNotificationPermission by rememberUpdatedState(onRequestNotificationPermission)
+
+    val syncController = remember(context, repo, nativeEngine, scope, syncRequestGate) {
+        HaiyuSyncController(
+            context = context,
+            repo = repo,
+            nativeEngine = nativeEngine,
+            scope = scope,
+            syncRequestGate = syncRequestGate,
+            snapshotProvider = { currentSnapshot },
+            isSyncingProvider = { currentIsJwSyncing },
+            onSyncingChange = { isJwSyncing = it },
+            activeJobProvider = { currentActiveSyncJob },
+            onActiveJobChange = { activeSyncJob = it },
+            externalAuthTriggerProvider = { currentExternalAuthTrigger },
+            onExternalAuthTriggerChange = { externalAuthTrigger = it },
+            onSyncRequestedModeChange = { syncRequestedMode = it },
+            onSyncModeNonceIncrement = { syncModeNonce++ },
+            onTabChange = { currentTab = it },
+            onLoginStateChange = { isJwLoggedIn = it },
+            onRefreshEffects = syncWidgetsAndRemindersRemembered,
+            showToast = showToastRemembered
+        )
+    }
 
     // Root-owned sync lease: survives tab switches, is single-flight and generation-safe.
     fun beginHostSync(): Int? = syncController.beginHostSync()
@@ -344,18 +387,27 @@ fun HaiyuApp(
     // Zero-WebView Native Background Quick Refresh 逻辑在 HaiyuSyncController 中，UI 无卡顿、不额外占内存。
     fun triggerQuickRefreshSchedule() = syncController.triggerQuickRefreshSchedule()
 
-    val ui = HaiyuAppActions(
-        context = context,
-        clipboard = clipboard,
-        repo = repo,
-        nativeEngine = nativeEngine,
-        scope = scope,
-        showToast = { showToast(it) },
-        refreshEffects = { syncWidgetsAndReminders() },
-        requestNotificationPermission = onRequestNotificationPermission,
-        cancelHostSync = { cancelHostSync() },
-        snapshotProvider = { snapshot }
-    )
+    val ui = remember(context, clipboard, repo, nativeEngine, scope, syncController) {
+        HaiyuAppActions(
+            context = context,
+            clipboard = clipboard,
+            repo = repo,
+            nativeEngine = nativeEngine,
+            scope = scope,
+            showToast = showToastRemembered,
+            refreshEffects = syncWidgetsAndRemindersRemembered,
+            requestNotificationPermission = { action -> currentOnRequestNotificationPermission(action) },
+            cancelHostSync = { syncController.cancelHostSync() },
+            snapshotProvider = { currentSnapshot }
+        )
+    }
+
+    // D12-3 / K-03：权限弹窗期间若重建/回收，Ready 后在此一次性消费恢复出来的动作结果。
+    LaunchedEffect(notificationPermissionOutcome) {
+        val outcome = notificationPermissionOutcome ?: return@LaunchedEffect
+        ui.dispatchNotificationPermissionOutcome(outcome)
+        onNotificationPermissionOutcomeConsumed()
+    }
 
     fun importShareCode(raw: String, jumpToSchedule: Boolean = false) {
         // 解析分享码 + 写安全快照 + 全量自动快照扫描原先都在点击回调（主线程）里做；
@@ -390,8 +442,12 @@ fun HaiyuApp(
                 val file = repo.getScheduleBackgroundFile(fileName)
                 if (file != null) {
                     try {
-                        BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                    } catch (_: Exception) {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(file.absolutePath, bounds)
+                        val sample = computeWallpaperSampleSize(bounds.outWidth, bounds.outHeight, maxDim = 1440)
+                        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        BitmapFactory.decodeFile(file.absolutePath, decodeOpts)?.asImageBitmap()
+                    } catch (_: Throwable) {
                         null
                     }
                 } else {
@@ -430,12 +486,12 @@ fun HaiyuApp(
 
     fun inspectBackupPayload(rawJson: String, displayName: String?) {
         scope.launch {
-            val inspection = withContext(Dispatchers.IO) { repo.inspectFullBackupJson(rawJson) }
-            inspection.onSuccess { summary ->
-                if (!summary.isRecoverable) {
+            val inspection = withContext(Dispatchers.IO) { repo.prepareFullBackupJson(rawJson) }
+            inspection.onSuccess { prepared ->
+                if (!prepared.summary.isRecoverable) {
                     showToast("备份文件中没有可恢复的数据")
                 } else {
-                    pendingBackupRestore = PendingBackupRestore(rawJson, displayName, summary)
+                    pendingBackupRestore = PendingBackupRestore(prepared, displayName)
                 }
             }.onFailure { err ->
                 showToast(err.message ?: "备份文件格式无效")
@@ -498,15 +554,15 @@ fun HaiyuApp(
         }
     }
 
-    fun applyFullBackupRestore(rawJson: String, allowSettingsOnlyOverwrite: Boolean = false) {
+    fun applyFullBackupRestore(prepared: PreparedFullBackup, allowSettingsOnlyOverwrite: Boolean = false) {
         // 全量备份恢复会整体替换课表/成绩/考试等本地数据：与其它批量操作共用单飞闸门（IR-01/D5）。
         // 进入 IO 前先占闸门并取消在途同步；占位期间 beginHostSync() 拒绝新同步；
         // 结束（含异常/取消）在 launchBulkAcademicOp 的 finally 释放，避免恢复 IO 窗口内新开的同步反手覆盖恢复结果。
         val started = launchBulkAcademicOp(scope = scope, cancelHostSync = { cancelHostSync() }) {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    repo.importFullBackupJson(
-                        rawJson,
+                    repo.importPreparedFullBackup(
+                        prepared,
                         allowSettingsOnlyOverwrite = allowSettingsOnlyOverwrite
                     )
                 } catch (e: Exception) {
@@ -659,26 +715,46 @@ fun HaiyuApp(
                 currentTab = 0
                 triggerQuickRefreshSchedule()
             }
+            AppShortcut.OPEN_AGENDA -> {
+                currentTab = 0
+                scheduleOpenAgendaNonce++
+            }
+            AppShortcut.OPEN_DDL_LIST -> {
+                academicRequestedSubTab = 0
+                academicSubTabNonce++
+                currentTab = 2
+            }
+            AppShortcut.OPEN_EXAMS -> {
+                academicRequestedSubTab = 2
+                academicSubTabNonce++
+                currentTab = 2
+            }
+            AppShortcut.OPEN_TODAY_SCHEDULE -> {
+                scheduleRequestedWeek = GdouTimeRules.calculateCurrentWeek(
+                    snapshot.settings.semesterStartDate,
+                    snapshot.settings.totalWeeks
+                )
+                scheduleWeekNonce++
+                currentTab = 0
+            }
         }
         onShortcutConsumed()
     }
 
-    HaiyuTheme(
-        palette = snapshot.settings.themePalette,
-        darkModeOption = snapshot.settings.darkMode
-    ) { isDark ->
-        LaunchedEffect(isDark) {
-            onSystemBarThemeChanged(isDark)
-        }
+    // 主题由 MainActivity.HaiyuReadyContent 单层包裹（K-12），此处直接消费传入的 isDark。
+    LaunchedEffect(isDark) {
+        onSystemBarThemeChanged(isDark)
+    }
 
-        // Smooth Predictive-Back friendly navigation: Back from Sync/Academic/Settings returns to Schedule
-        BackHandler(enabled = currentTab != 0 && activeWebSheetSession == null) {
-            currentTab = 0
-        }
+    // Smooth Predictive-Back friendly navigation: Back from Sync/Academic/Settings returns to Schedule
+    BackHandler(enabled = currentTab != 0 && activeWebSheetSession == null) {
+        currentTab = 0
+    }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            Scaffold(
-                snackbarHost = {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = {
                     if (activeWebSheetSession == null) {
                         HaiyuSnackbarHost(hostState = snackbarHostState, isDark = isDark)
                     }
@@ -1049,7 +1125,7 @@ fun HaiyuApp(
                 onConfirm = {
                     pendingBackupRestore = null
                     // 单飞闸门占用 + cancelHostSync 均在 applyFullBackupRestore 内原子完成（D5）。
-                    applyFullBackupRestore(pending.rawJson, allowSettingsOnlyOverwrite = pending.summary.isSettingsOnly)
+                    applyFullBackupRestore(pending.prepared, allowSettingsOnlyOverwrite = pending.summary.isSettingsOnly)
                 }
             )
         }
@@ -1130,7 +1206,7 @@ fun HaiyuApp(
                 onConfirm = {
                     showLogoutConfirm = false
                     cancelHostSync()
-                    ui.clearJwBrowserSession()
+                    ui.clearJwBrowserSessionAsync()
                     isJwLoggedIn = false
                     pendingSyncCompletion = null
                     showToast("已退出教务账号并清除登录缓存，本地课表与成绩不受影响")
@@ -1152,5 +1228,4 @@ fun HaiyuApp(
                 onOpenLegacyApp = { LegacyPackageDetector.launchLegacyApp(context) }
             )
         }
-    }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.rex25415.haiyu.schedule.data.AutoBackupDiff
 import io.github.rex25415.haiyu.schedule.data.AutoBackupInfo
+import io.github.rex25415.haiyu.schedule.data.PreparedFullBackup
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.BackupContentSummary
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
@@ -29,12 +30,13 @@ internal data class ActiveWebSheetSession(
     val onDismissed: (wasFullBrowser: Boolean, webVpnDenied: Boolean) -> Unit
 )
 
-/** 已解析、等待用户确认的全量备份恢复。 */
+/** 已解析规范化、等待用户确认的全量备份恢复（R6：仅持有 PreparedFullBackup，不再保留 rawJson 原文）。 */
 internal data class PendingBackupRestore(
-    val rawJson: String,
-    val displayName: String?,
-    val summary: BackupContentSummary
-)
+    val prepared: PreparedFullBackup,
+    val displayName: String?
+) {
+    val summary: BackupContentSummary get() = prepared.summary
+}
 
 /** 已读取差异、等待用户确认的「数据时光机」自动快照恢复。 */
 internal data class PendingAutoBackupRestore(

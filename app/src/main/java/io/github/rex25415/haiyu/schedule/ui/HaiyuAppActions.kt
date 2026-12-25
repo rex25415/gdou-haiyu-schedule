@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import io.github.rex25415.haiyu.schedule.BuildConfig
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.CsvExporter
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.IcsExporter
 import io.github.rex25415.haiyu.schedule.data.ScheduleImageExporter
@@ -21,7 +22,11 @@ import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
+import io.github.rex25415.haiyu.schedule.NotificationPermissionAction
+import io.github.rex25415.haiyu.schedule.NotificationPermissionOutcome
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
+import io.github.rex25415.haiyu.schedule.resolveNotificationPermissionDispatch
+import io.github.rex25415.haiyu.schedule.sync.AndroidWebViewCookieStore
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
@@ -82,7 +87,8 @@ internal fun launchBulkAcademicOp(
  * [snapshotProvider]）或由 root 传进来的闭包完成，因此与原先内联 lambda 的
  * 实时读取语义、toast 文案与执行顺序保持一致。
  *
- * 本类不 remember，每个 composition 重建一次；所有协程仍运行在 root 的 [scope] 上。
+ * 本类由 root 使用 remember 缓存，所有易变状态与回调均经由最新求值 lambda 读取，
+ * 避免逐帧重分配同时保持最新闭包语义；所有协程仍运行在 root 的 [scope] 上。
  */
 internal class HaiyuAppActions(
     private val context: Context,
@@ -92,7 +98,7 @@ internal class HaiyuAppActions(
     private val scope: CoroutineScope,
     private val showToast: (String) -> Unit,
     private val refreshEffects: () -> Unit,
-    private val requestNotificationPermission: ((Boolean) -> Unit) -> Unit,
+    private val requestNotificationPermission: (NotificationPermissionAction) -> Unit,
     private val cancelHostSync: () -> Unit,
     private val snapshotProvider: () -> AppDataSnapshot
 ) {
@@ -440,6 +446,42 @@ internal class HaiyuAppActions(
         }
     }
 
+    /** 异步导出课表 CSV（K-02：避免在主线程同步写盘与调起 FileProvider）。 */
+    fun exportTimetableCsvAsync() {
+        val snap = snapshotProvider()
+        val appCtx = context.applicationContext
+        scope.launch {
+            try {
+                val ok = withContext(Dispatchers.IO) {
+                    CsvExporter.exportTimetableCsvAndShare(appCtx, snap)
+                }
+                showToast(
+                    if (ok) "已生成课表 CSV，请选择保存或发送" else "导出课表 CSV 失败，请稍后重试"
+                )
+            } catch (e: Exception) {
+                showToast("导出课表 CSV 失败：${e.message}")
+            }
+        }
+    }
+
+    /** 异步导出成绩 CSV（K-02：避免在主线程同步写盘与调起 FileProvider）。 */
+    fun exportGradesCsvAsync() {
+        val snap = snapshotProvider()
+        val appCtx = context.applicationContext
+        scope.launch {
+            try {
+                val ok = withContext(Dispatchers.IO) {
+                    CsvExporter.exportGradesCsvAndShare(appCtx, snap)
+                }
+                showToast(
+                    if (ok) "已生成成绩 CSV，请选择保存或发送（含我的备注）" else "导出成绩 CSV 失败，请稍后重试"
+                )
+            } catch (e: Exception) {
+                showToast("导出成绩 CSV 失败：${e.message}")
+            }
+        }
+    }
+
     fun exportFullBackupAsync() {
         scope.launch {
             try {
@@ -488,21 +530,33 @@ internal class HaiyuAppActions(
 
     // ---------- 设置页：提醒 / 通知 / 更新 / 旧版 / 会话 ----------
 
+    fun dispatchNotificationPermissionOutcome(outcome: NotificationPermissionOutcome) {
+        val decision = resolveNotificationPermissionDispatch(outcome.action, outcome.granted)
+        decision.updateReminderEnabled?.let { enabled ->
+            repo.updateSettings { it.copy(reminderEnabled = enabled) }
+        }
+        decision.updateDailyBriefingEnabled?.let { enabled ->
+            repo.updateSettings { it.copy(dailyBriefingEnabled = enabled) }
+        }
+        if (decision.rescheduleReminders) {
+            ClassReminderScheduler.rescheduleNextReminder(context)
+        }
+        if (decision.refreshEffects) {
+            refreshEffects()
+        }
+        if (decision.sendTestNotification) {
+            ClassReminderScheduler.sendTestNotification(context)
+        }
+        showToast(decision.toastMessage)
+    }
+
     fun setReminderEnabled(enabled: Boolean) {
         if (!enabled) {
             repo.updateSettings { it.copy(reminderEnabled = false) }
             ClassReminderScheduler.rescheduleNextReminder(context)
             showToast("已关闭提醒")
         } else {
-            requestNotificationPermission { granted ->
-                repo.updateSettings { it.copy(reminderEnabled = granted) }
-                ClassReminderScheduler.rescheduleNextReminder(context)
-                if (granted) {
-                    showToast("已开启课前与考前精准提醒")
-                } else {
-                    showToast("未授予通知权限，无法开启提醒；请在系统设置中允许「海屿空间」发送通知后重试")
-                }
-            }
+            requestNotificationPermission(NotificationPermissionAction.ENABLE_REMINDER)
         }
     }
 
@@ -512,28 +566,13 @@ internal class HaiyuAppActions(
             refreshEffects()
             showToast("已关闭每日课程简报")
         } else {
-            requestNotificationPermission { granted ->
-                repo.updateSettings { it.copy(dailyBriefingEnabled = granted) }
-                refreshEffects()
-                if (granted) {
-                    showToast("已开启每日课程简报，将按设置的时间推送今日安排")
-                } else {
-                    showToast("未授予通知权限，无法开启每日课程简报")
-                }
-            }
+            requestNotificationPermission(NotificationPermissionAction.ENABLE_DAILY_BRIEFING)
         }
     }
 
     fun sendTestNotification() {
-        // Android 13+ 先在系统弹窗拿到通知权限，再真正发通知；不能先发后授权导致静默丢失
-        requestNotificationPermission { granted ->
-            if (granted) {
-                ClassReminderScheduler.sendTestNotification(context)
-                showToast("已发送测试通知，请查看手机通知栏")
-            } else {
-                showToast("未授予通知权限，无法发送测试通知")
-            }
-        }
+        // Android 13+ 先在系统弹窗拿到通知权限，再由可恢复动作派发通知；不能先发后授权导致静默丢失
+        requestNotificationPermission(NotificationPermissionAction.SEND_TEST)
     }
 
     fun refreshWidgetsNow() {
@@ -566,12 +605,27 @@ internal class HaiyuAppActions(
     }
 
     fun clearJwBrowserSession() {
+        clearJwBrowserSessionAsync()
+    }
+
+    /**
+     * 清除教务会话并异步等待 Chromium CookieStore 落盘清空（K-06 / N5）。
+     * 注：因 sync/ 不在本波白名单，先调引擎同步 clearAllCookiesAndCache() 推进 epoch 与清空缓存，
+     * 再通过共享底层 CookieManager 的 AndroidWebViewCookieStore().clearAllAndAwait() 等待清理完成。
+     */
+    fun clearJwBrowserSessionAsync(onCleared: () -> Unit = {}) {
         nativeEngine.clearAllCookiesAndCache()
         try {
             WebStorage.getInstance().deleteAllData()
         } catch (_: Throwable) {
         }
         repo.updateSettings { it.copy(preferLegacyWfw = false) }
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                AndroidWebViewCookieStore().clearAllAndAwait()
+            }
+            onCleared()
+        }
     }
 
     /**
