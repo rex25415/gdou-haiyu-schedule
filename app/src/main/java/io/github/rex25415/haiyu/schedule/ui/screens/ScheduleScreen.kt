@@ -1,6 +1,15 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +83,8 @@ import io.github.rex25415.haiyu.schedule.ui.components.StaleSyncWarningBanner
 import io.github.rex25415.haiyu.schedule.ui.components.SyncChangeCenterDialog
 import io.github.rex25415.haiyu.schedule.ui.components.TimetableArchiveSheet
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -471,6 +482,35 @@ fun ScheduleScreen(
         )
     }
 
+    val tomorrowDate = remember(today) { today.plusDays(1) }
+    val todayExamCount = remember(snapshot.exams, settings.semesterStartDate, actualCurrentWeek, termWeekInfo.phase, settings.campus, settings.showExamsOnTimetable, maxGridSection, today) {
+        if (!settings.showExamsOnTimetable || termWeekInfo.phase != TermWeekPhase.IN_TERM) 0
+        else GdouTimeRules.resolveExamsForWeek(
+            exams = snapshot.exams,
+            startDateStr = settings.semesterStartDate,
+            weekNumber = actualCurrentWeek,
+            campus = settings.campus,
+            maxSection = maxGridSection
+        ).count { it.date == today }
+    }
+    val tomorrowExamCount = remember(snapshot.exams, settings.semesterStartDate, totalWeeks, termWeekInfo.phase, settings.campus, settings.showExamsOnTimetable, maxGridSection, tomorrowDate) {
+        if (!settings.showExamsOnTimetable || termWeekInfo.phase != TermWeekPhase.IN_TERM) 0
+        else {
+            val tomorrowWeek = GdouTimeRules.calculateTermWeekInfo(
+                settings.semesterStartDate,
+                totalWeeks,
+                tomorrowDate
+            ).clampedWeek
+            GdouTimeRules.resolveExamsForWeek(
+                exams = snapshot.exams,
+                startDateStr = settings.semesterStartDate,
+                weekNumber = tomorrowWeek,
+                campus = settings.campus,
+                maxSection = maxGridSection
+            ).count { it.date == tomorrowDate }
+        }
+    }
+
     val urgentTasks = remember(snapshot.tasks, today) {
         snapshot.tasks
             .filter { !it.isDone }
@@ -581,6 +621,8 @@ fun ScheduleScreen(
                     termWeekInfo = termWeekInfo,
                     tomorrowCourses = tomorrowCourses,
                     today = today,
+                    todayExamCount = todayExamCount,
+                    tomorrowExamCount = tomorrowExamCount,
                     isCompactHeight = isCompactBannerActive,
                     onToggleBannerCollapse = if (!isViewportShort) onToggleCompactBanner else null,
                     isDark = isDark,
@@ -654,93 +696,141 @@ fun ScheduleScreen(
                 )
             }
 
-            if (isDayViewMode) {
-                DayTimelineScheduleView(
-                    courses = snapshot.courses,
-                    weekExams = selectedWeekExams,
-                    today = today,
-                    nowMinuteOfDay = currentMinuteOfDay,
-                    tomorrowCourses = tomorrowCourses,
-                    selectedWeek = selectedWeek,
-                    selectedDay = selectedDayOfWeek,
-                    onSelectDay = { selectedDayOfWeek = it },
-                    startDateStr = settings.semesterStartDate,
-                    campus = settings.campus,
-                    isDark = isDark,
-                    onCourseClick = { detailCourse = it },
-                    onExamClick = { selectedExamDetail = it },
-                    onJumpToTomorrow = {
-                        val tomorrow = today.plusDays(1)
-                        val tomorrowDay = tomorrow.dayOfWeek.value
-                        val tomorrowWeekInfo = GdouTimeRules.calculateTermWeekInfo(
-                            settings.semesterStartDate,
-                            totalWeeks,
-                            tomorrow
-                        )
-                        selectedDayOfWeek = tomorrowDay
-                        jumpToWeek(tomorrowWeekInfo.clampedWeek)
-                    },
-                    onQuickAddCourse = { day ->
-                        addPrefillDay = day
-                        addPrefillSection = 1
-                        editingCourse = null
-                        showAddCourseSheet = true
-                    }
-                )
-            } else {
-                val coursesByDay = remember(snapshot.courses) {
-                    snapshot.courses.groupBy { it.dayOfWeek }
-                }
-                val hasAnyWeekendCourse = remember(snapshot.courses) {
-                    snapshot.courses.any { it.dayOfWeek >= 6 }
-                }
-                HorizontalPager(
-                    state = pagerState,
-                    // M-2：用 weight(1f) 吃掉上方块（头部/提示/Hero/胶囊）之后的全部剩余高度，确保 Pager 始终有视口。
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    beyondViewportPageCount = 1
-                ) { pageIdx ->
-                    val pageWeek = pageIdx + 1
-                    val isPageCurrentWeek = pageWeek == actualCurrentWeek && termWeekInfo.phase == TermWeekPhase.IN_TERM
-                    val pageExams = if (pageWeek == selectedWeek) {
-                        selectedWeekExams
+            val reducedMotion = LocalReducedMotion.current
+            val switchSlidePx = with(LocalDensity.current) { 10.dp.roundToPx() }
+            val coursesByDay = remember(snapshot.courses) {
+                snapshot.courses.groupBy { it.dayOfWeek }
+            }
+            val hasAnyWeekendCourse = remember(snapshot.courses) {
+                snapshot.courses.any { it.dayOfWeek >= 6 }
+            }
+            AnimatedContent(
+                targetState = isDayViewMode,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        remember(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, settings.showExamsOnTimetable, maxGridSection) {
-                            if (!settings.showExamsOnTimetable) emptyList()
-                            else GdouTimeRules.resolveExamsForWeek(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, maxGridSection)
-                        }
+                        val dir = if (targetState) 1 else -1
+                        (fadeIn(
+                            animationSpec = tween(
+                                durationMillis = HaiyuMotion.DurationStandard,
+                                easing = HaiyuMotion.TideEaseOut
+                            )
+                        ) + slideInHorizontally(
+                            animationSpec = tween(
+                                durationMillis = HaiyuMotion.DurationStandard,
+                                easing = HaiyuMotion.TideEaseOut
+                            )
+                        ) { dir * switchSlidePx }) togetherWith
+                            (fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 110,
+                                    easing = HaiyuMotion.TideExit
+                                )
+                            ) + slideOutHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 110,
+                                    easing = HaiyuMotion.TideExit
+                                )
+                            ) { -dir * switchSlidePx })
                     }
-                    io.github.rex25415.haiyu.schedule.ui.components.WeekGridScheduleView(
-                        coursesByDay = coursesByDay,
-                        hasAnyWeekendCourse = hasAnyWeekendCourse || pageExams.any { it.dayOfWeek >= 6 },
-                        maxGridSection = maxGridSection,
-                        weekExams = pageExams,
-                        resolvedTimeMap = resolvedTimeMap,
-                        pinnedKeys = pinnedKeys,
-                        selectedWeek = pageWeek,
+                },
+                label = "scheduleWeekDaySwitch"
+            ) { dayMode ->
+                if (dayMode) {
+                    DayTimelineScheduleView(
+                        courses = snapshot.courses,
+                        weekExams = selectedWeekExams,
                         today = today,
-                        activeSectionNumber = if (isPageCurrentWeek) currentInSessionSection else null,
-                        nowMinuteOfDay = if (isPageCurrentWeek) currentMinuteOfDay else -1,
+                        nowMinuteOfDay = currentMinuteOfDay,
+                        tomorrowCourses = tomorrowCourses,
+                        selectedWeek = selectedWeek,
+                        selectedDay = selectedDayOfWeek,
+                        onSelectDay = { selectedDayOfWeek = it },
                         startDateStr = settings.semesterStartDate,
                         campus = settings.campus,
-                        rowDensity = settings.gridRowDensity,
-                        showWeekend = settings.showWeekend,
-                        showNonCurrentWeek = settings.showNonCurrentWeekCourses,
                         isDark = isDark,
-                        backgroundBitmap = backgroundBitmap,
-                        cardAlpha = if (backgroundBitmap != null) settings.courseCardAlpha.coerceIn(0.6f, 1f) else 1f,
                         onCourseClick = { detailCourse = it },
                         onExamClick = { selectedExamDetail = it },
-                        onConflictClusterClick = { day, overlapped ->
-                            conflictSheetData = Triple(pageWeek, day, overlapped)
+                        onJumpToTomorrow = {
+                            val tomorrow = today.plusDays(1)
+                            val tomorrowDay = tomorrow.dayOfWeek.value
+                            val tomorrowWeekInfo = GdouTimeRules.calculateTermWeekInfo(
+                                settings.semesterStartDate,
+                                totalWeeks,
+                                tomorrow
+                            )
+                            selectedDayOfWeek = tomorrowDay
+                            jumpToWeek(tomorrowWeekInfo.clampedWeek)
                         },
-                        onEmptyCellClick = { day, section ->
+                        onQuickAddCourse = { day ->
                             addPrefillDay = day
-                            addPrefillSection = section
+                            addPrefillSection = 1
                             editingCourse = null
                             showAddCourseSheet = true
-                        }
+                        },
+                        onOpenAgenda = { showAgenda = true },
+                        onOpenEmptyClassroom = onOpenEmptyClassroom
                     )
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        // M-2：用 weight(1f)/fillMaxSize 吃掉上方块（头部/提示/Hero/胶囊）之后的全部剩余高度。
+                        modifier = Modifier.fillMaxSize(),
+                        beyondViewportPageCount = 1
+                    ) { pageIdx ->
+                        val pageWeek = pageIdx + 1
+                        val isPageCurrentWeek = pageWeek == actualCurrentWeek && termWeekInfo.phase == TermWeekPhase.IN_TERM
+                        val pageExams = if (pageWeek == selectedWeek) {
+                            selectedWeekExams
+                        } else {
+                            remember(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, settings.showExamsOnTimetable, maxGridSection) {
+                                if (!settings.showExamsOnTimetable) emptyList()
+                                else GdouTimeRules.resolveExamsForWeek(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, maxGridSection)
+                            }
+                        }
+                        io.github.rex25415.haiyu.schedule.ui.components.WeekGridScheduleView(
+                            coursesByDay = coursesByDay,
+                            hasAnyWeekendCourse = hasAnyWeekendCourse || pageExams.any { it.dayOfWeek >= 6 },
+                            maxGridSection = maxGridSection,
+                            weekExams = pageExams,
+                            resolvedTimeMap = resolvedTimeMap,
+                            pinnedKeys = pinnedKeys,
+                            selectedWeek = pageWeek,
+                            today = today,
+                            activeSectionNumber = if (isPageCurrentWeek) currentInSessionSection else null,
+                            nowMinuteOfDay = if (isPageCurrentWeek) currentMinuteOfDay else -1,
+                            startDateStr = settings.semesterStartDate,
+                            campus = settings.campus,
+                            rowDensity = settings.gridRowDensity,
+                            showWeekend = settings.showWeekend,
+                            showNonCurrentWeek = settings.showNonCurrentWeekCourses,
+                            isDark = isDark,
+                            backgroundBitmap = backgroundBitmap,
+                            cardAlpha = if (backgroundBitmap != null) settings.courseCardAlpha.coerceIn(0.6f, 1f) else 1f,
+                            onCourseClick = { detailCourse = it },
+                            onExamClick = { selectedExamDetail = it },
+                            onConflictClusterClick = { day, overlapped ->
+                                conflictSheetData = Triple(pageWeek, day, overlapped)
+                            },
+                            onEmptyCellClick = { day, section ->
+                                addPrefillDay = day
+                                addPrefillSection = section
+                                editingCourse = null
+                                showAddCourseSheet = true
+                            },
+                            onDayHeaderClick = { day ->
+                                selectedDayOfWeek = day
+                                if (pageWeek != selectedWeekState) {
+                                    selectedWeekState = pageWeek
+                                }
+                                isDayViewMode = true
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -1039,6 +1129,8 @@ fun ScheduleScreen(
                     handler(week, day, blockIndex)
                 }
             },
+            onGetShareCode = onGetShareCode,
+            onCopyShareCode = onCopyShareCode,
             onDismiss = { showFreeSlotMatcher = false }
         )
     }

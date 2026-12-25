@@ -17,11 +17,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.rounded.CalendarViewWeek
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -213,9 +213,9 @@ internal fun ScheduleScopeChip(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val border = if (showNonCurrentWeekCourses) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f))
     } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.95f))
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     }
     val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
     // 外层 48dp 命中盒承担 clickable / 语义，内层 Surface 保持原 32dp 视觉胶囊。
@@ -245,7 +245,7 @@ internal fun ScheduleScopeChip(
                 modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
             ) {
                 Icon(
-                    imageVector = if (showNonCurrentWeekCourses) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    imageVector = if (showNonCurrentWeekCourses) Icons.Rounded.CalendarViewWeek else Icons.Rounded.FilterList,
                     contentDescription = null,
                     tint = iconTint,
                     modifier = Modifier.size(14.dp)
@@ -284,6 +284,7 @@ private fun ScheduleStatusChip(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    val chipBorder = BorderStroke(HaiyuEditorial.Hairline, iconTint.copy(alpha = 0.28f))
     // 外层 48dp 命中盒承担 clickable / 语义；内层 Surface 保持原 32dp 视觉胶囊（文字 2 行时仍可自然长高）。
     Box(
         modifier = modifier
@@ -302,6 +303,7 @@ private fun ScheduleStatusChip(
         Surface(
             color = containerColor,
             shape = shape,
+            border = chipBorder,
             modifier = Modifier.heightIn(min = 32.dp)
         ) {
             Row(

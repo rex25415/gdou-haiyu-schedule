@@ -7,6 +7,9 @@ import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
 import io.github.rex25415.haiyu.schedule.data.TermWeekInfo
 import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.CourseItem
+import io.github.rex25415.haiyu.schedule.ui.components.cleanExamAgendaSubtitle
+import io.github.rex25415.haiyu.schedule.ui.components.computeDayOccurrenceState
+import io.github.rex25415.haiyu.schedule.ui.components.formatExamDurationLabel
 import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleHeroKind
 import io.github.rex25415.haiyu.schedule.ui.screens.alignedDayAfterDateChange
 import io.github.rex25415.haiyu.schedule.ui.screens.buildScheduleHeroState
@@ -570,6 +573,137 @@ class ScheduleDisplayLogicTest {
     fun alignedDay_sameDayIsUnchanged() {
         assertEquals(3, alignedDayAfterDateChange(selectedDay = 3, previousTodayDow = 3, newTodayDow = 3))
         assertEquals(6, alignedDayAfterDateChange(selectedDay = 6, previousTodayDow = 3, newTodayDow = 3))
+    }
+
+    // -----------------------------------------------------------------------
+    // R14 SC-01：Hero 文案计入今日/明日考试
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun sc01_pureExamDayAndMixedDayReportAccurateCounts() {
+        val pureExamNoTomorrow = buildScheduleHeroState(
+            termWeekInfo = term(),
+            todayStatuses = emptyList(),
+            tomorrowCourses = emptyList(),
+            todayDayOfWeek = 5,
+            tomorrowDayOfWeek = 6,
+            todayExamCount = 1,
+            tomorrowExamCount = 0
+        )
+        assertEquals(ScheduleHeroKind.IDLE, pureExamNoTomorrow.kind)
+        assertEquals("今日 1 场考试已全部结束，明天没有课", pureExamNoTomorrow.title)
+
+        val classAndExamNoTomorrow = buildScheduleHeroState(
+            termWeekInfo = term(),
+            todayStatuses = listOf(status(course("示例课程 A", 5, start = 1, end = 2, location = "教学楼 101"), OccurrenceState.FINISHED, delta = 90L)),
+            tomorrowCourses = emptyList(),
+            todayDayOfWeek = 5,
+            tomorrowDayOfWeek = 6,
+            todayExamCount = 1,
+            tomorrowExamCount = 0
+        )
+        assertEquals(ScheduleHeroKind.IDLE, classAndExamNoTomorrow.kind)
+        assertEquals("今日 1 节课与 1 场考试已全部结束，明天没有课", classAndExamNoTomorrow.title)
+
+        val tomorrowExamOnly = buildScheduleHeroState(
+            termWeekInfo = term(),
+            todayStatuses = emptyList(),
+            tomorrowCourses = emptyList(),
+            todayDayOfWeek = 5,
+            tomorrowDayOfWeek = 6,
+            todayExamCount = 0,
+            tomorrowExamCount = 2
+        )
+        assertEquals(ScheduleHeroKind.IDLE, tomorrowExamOnly.kind)
+        assertEquals("今天无课，明天有 2 场考试，记得提前准备", tomorrowExamOnly.title)
+
+        val classAndExamTomorrowExam = buildScheduleHeroState(
+            termWeekInfo = term(),
+            todayStatuses = listOf(status(course("示例课程 B", 5, start = 3, end = 4, location = "教学楼 102"), OccurrenceState.FINISHED, delta = 40L)),
+            tomorrowCourses = emptyList(),
+            todayDayOfWeek = 5,
+            tomorrowDayOfWeek = 6,
+            todayExamCount = 1,
+            tomorrowExamCount = 1
+        )
+        assertEquals("今日 1 节课与 1 场考试已结束，明天还有 1 场考试", classAndExamTomorrowExam.title)
+
+        val examDayWithTomorrowClass = buildScheduleHeroState(
+            termWeekInfo = term(),
+            todayStatuses = emptyList(),
+            tomorrowCourses = listOf(tomorrow(course("示例课程 C", 6, location = "教学楼 103"))),
+            todayDayOfWeek = 5,
+            tomorrowDayOfWeek = 6,
+            todayExamCount = 2,
+            tomorrowExamCount = 0
+        )
+        assertEquals(ScheduleHeroKind.TOMORROW_FIRST, examDayWithTomorrowClass.kind)
+        assertEquals("今日 2场考", examDayWithTomorrowClass.badge)
+    }
+
+    // -----------------------------------------------------------------------
+    // R14 SC-02：日课考试实时状态判定与时长文案
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun sc02_dayOccurrenceStateHandlesUpcomingOngoingFinishedAndNonToday() {
+        assertEquals(
+            OccurrenceState.UPCOMING,
+            computeDayOccurrenceState(isViewingToday = true, nowMinuteOfDay = 9 * 60 + 59, startTime = "10:00", endTime = "12:00")
+        )
+        assertEquals(
+            OccurrenceState.ONGOING,
+            computeDayOccurrenceState(isViewingToday = true, nowMinuteOfDay = 10 * 60, startTime = "10:00", endTime = "12:00")
+        )
+        assertEquals(
+            OccurrenceState.ONGOING,
+            computeDayOccurrenceState(isViewingToday = true, nowMinuteOfDay = 12 * 60, startTime = "10:00", endTime = "12:00")
+        )
+        assertEquals(
+            OccurrenceState.FINISHED,
+            computeDayOccurrenceState(isViewingToday = true, nowMinuteOfDay = 12 * 60 + 1, startTime = "10:00", endTime = "12:00")
+        )
+        assertEquals(
+            null,
+            computeDayOccurrenceState(isViewingToday = false, nowMinuteOfDay = 17 * 60, startTime = "10:00", endTime = "12:00")
+        )
+        assertEquals(
+            null,
+            computeDayOccurrenceState(isViewingToday = true, nowMinuteOfDay = -1, startTime = "10:00", endTime = "12:00")
+        )
+
+        assertEquals("120分钟", formatExamDurationLabel("10:10", "12:10"))
+        assertEquals("90分钟", formatExamDurationLabel("14:00", "15:30"))
+        assertEquals("闭卷", formatExamDurationLabel("bad", "15:30", fallback = "闭卷"))
+    }
+
+    // -----------------------------------------------------------------------
+    // R14 SC-11：议程考试批次冗长文案清洗
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun sc11_cleanExamAgendaSubtitleCollapsesVerboseBatchNames() {
+        assertEquals(
+            "学院安排",
+            cleanExamAgendaSubtitle("[2026-2027-1]学院安排考试（多校区）")
+        )
+        assertEquals(
+            "学院安排 · 闭卷 · 12号座",
+            cleanExamAgendaSubtitle("2026-2027学年第一学期学院安排考试（示范校区） · 闭卷 · 12号座")
+        )
+        assertEquals(
+            "学院安排",
+            cleanExamAgendaSubtitle("学院安排考试（多校区）")
+        )
+        assertEquals(
+            "教务安排",
+            cleanExamAgendaSubtitle("[2026-2027-1]安排考试（多校区）")
+        )
+        assertEquals(
+            "闭卷 · 15号座",
+            cleanExamAgendaSubtitle("闭卷 · 15号座")
+        )
+        assertEquals("", cleanExamAgendaSubtitle("   "))
     }
 
     // -----------------------------------------------------------------------

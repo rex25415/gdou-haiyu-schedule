@@ -63,6 +63,7 @@ import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -87,6 +88,8 @@ internal fun ScheduleLiveHeroHost(
     termWeekInfo: TermWeekInfo,
     tomorrowCourses: List<ResolvedScheduledCourse>,
     today: LocalDate,
+    todayExamCount: Int = 0,
+    tomorrowExamCount: Int = 0,
     isCompactHeight: Boolean,
     onToggleBannerCollapse: (() -> Unit)?,
     isDark: Boolean,
@@ -129,14 +132,18 @@ internal fun ScheduleLiveHeroHost(
         todayStatuses,
         tomorrowCourses,
         today,
-        pinnedKeys
+        pinnedKeys,
+        todayExamCount,
+        tomorrowExamCount
     ) {
         buildScheduleHeroState(
             termWeekInfo = termWeekInfo,
             todayStatuses = todayStatuses,
             tomorrowCourses = tomorrowCourses,
             todayDayOfWeek = today.dayOfWeek.value,
-            tomorrowDayOfWeek = today.plusDays(1).dayOfWeek.value
+            tomorrowDayOfWeek = today.plusDays(1).dayOfWeek.value,
+            todayExamCount = todayExamCount,
+            tomorrowExamCount = tomorrowExamCount
         )
     }
     ScheduleNextClassHero(
@@ -219,10 +226,28 @@ private fun ScheduleNextClassHero(
     }
 
     if (!presentation.usesActiveGradient()) {
-        // Coastal Editorial 安静预告条：暖纸面 + 1dp 发丝线，serif 课名；不用渐变，整体高度低于 ACTIVE 深松绿大卡。
-        val quietBg = MaterialTheme.colorScheme.surfaceContainerLowest
+        // Coastal Editorial 安静条：
+        // - IDLE（不可点击）采用无重描边 surfaceContainerLow 刊物注脚条，告别搜索框错觉；
+        // - TOMORROW_FIRST（可点击）保留暖纸 surfaceContainerLowest + 轻发丝线以区分可交互性。
+        val isIdle = state.kind == ScheduleHeroKind.IDLE
+        val quietBg = if (isIdle) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        }
         val quietFg = MaterialTheme.colorScheme.onSurface
-        val quietShape = RoundedCornerShape(if (isCompactHeight && !isLargeFont) 12.dp else 16.dp)
+        val quietShape = RoundedCornerShape(
+            when {
+                isIdle -> 12.dp
+                isCompactHeight && !isLargeFont -> 12.dp
+                else -> 14.dp
+            }
+        )
+        val quietBorderColor = if (isIdle) {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.40f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.65f else 0.55f)
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -230,16 +255,16 @@ private fun ScheduleNextClassHero(
                 .clip(quietShape)
                 .background(quietBg)
                 .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.9f else 0.82f),
+                    width = if (isIdle) 0.75.dp else 1.dp,
+                    color = quietBorderColor,
                     shape = quietShape
                 )
                 .then(clickModifier)
-                .padding(horizontal = 14.dp, vertical = if (isCompactHeight) 5.dp else 8.dp)
+                .padding(horizontal = 14.dp, vertical = if (isCompactHeight) 5.dp else if (isIdle) 7.dp else 8.dp)
         ) {
             val quietContent: @Composable () -> Unit = {
-                if (state.kind == ScheduleHeroKind.IDLE) {
-                    QuietIdleRow(state = state, fgColor = quietFg, isLargeFont = isLargeFont)
+                if (isIdle) {
+                    QuietIdleRow(state = state, fgColor = MaterialTheme.colorScheme.onSurfaceVariant, isLargeFont = isLargeFont)
                 } else if (presentation == ScheduleHeroPresentation.QUIET_STRIP_COMPACT) {
                     QuietTomorrowCompactRow(
                         state = state,
@@ -351,16 +376,16 @@ private fun QuietIdleRow(
         Icon(
             imageVector = Icons.Rounded.Schedule,
             contentDescription = null,
-            tint = fgColor.copy(alpha = 0.82f),
-            modifier = Modifier.size(15.dp)
+            tint = fgColor.copy(alpha = 0.85f),
+            modifier = Modifier.size(14.dp)
         )
         Spacer(modifier = Modifier.width(7.dp))
         Text(
             text = state.title,
             color = fgColor,
-            fontFamily = FontFamily.Serif,
-            fontSize = if (isLargeFont) 16.sp else 14.5.sp,
-            lineHeight = if (isLargeFont) 23.sp else 20.sp,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = if (isLargeFont) 14.5.sp else 13.sp,
+            lineHeight = if (isLargeFont) 21.sp else 18.sp,
             fontWeight = FontWeight.Medium,
             maxLines = if (isLargeFont) 3 else 2,
             overflow = TextOverflow.Ellipsis
@@ -743,13 +768,14 @@ private fun HeroStatusPill(
  */
 @Composable
 private fun HeroConflictPill(count: Int) {
+    val semantic = haiyuSemanticColors(isDark = false)
     Surface(
-        color = Color(0xFFC23A12),
+        color = semantic.conflictAccent,
         shape = RoundedCornerShape(6.dp)
     ) {
         Text(
             text = "时间冲突×$count",
-            color = Color.White,
+            color = semantic.conflictOnAccent,
             fontSize = 9.5.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -765,13 +791,14 @@ private fun HeroConflictPill(count: Int) {
 /** 错峰角标（视觉）；含义已并入整卡读屏名称（「错峰 HH:mm 上课」），子节点不再重复朗读。 */
 @Composable
 private fun HeroStaggeredPill() {
+    val semantic = haiyuSemanticColors(isDark = false)
     Surface(
-        color = Color(0xFFFFD580),
+        color = semantic.staggeredContainer,
         shape = RoundedCornerShape(6.dp)
     ) {
         Text(
             text = "错峰",
-            color = Color(0xFF4A2500),
+            color = semantic.staggeredOnContainer,
             fontSize = 9.5.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.ExtraBold,

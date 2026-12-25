@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +69,9 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedCourseTime
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
 import java.util.Locale
@@ -180,7 +184,10 @@ fun CourseSearchBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -188,35 +195,22 @@ fun CourseSearchBottomSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "本学期课程检索",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = buildString {
-                            append("共 $distinctCourseCount 门课 · ${courses.size} 条排课")
-                            if (totalCredits > 0.0) {
-                                append(" · ${String.format(Locale.US, "%.1f", totalCredits)}学分")
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
+            EditorialSheetHeader(
+                overline = "课程 · 检索",
+                title = "本学期课程检索"
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = buildString {
+                    append("共 $distinctCourseCount 门课 · ${courses.size} 条排课")
+                    if (totalCredits > 0.0) {
+                        append(" · ${String.format(Locale.US, "%.1f", totalCredits)} 学分")
+                    }
+                },
+                style = HaiyuEditorial.Meta,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -224,6 +218,7 @@ fun CourseSearchBottomSheet(
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.selectableGroup()
                 ) {
                     CourseSearchSoftChip(
@@ -238,6 +233,13 @@ fun CourseSearchBottomSheet(
                     )
                 }
                 if (selectedWeek != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .width(1.dp)
+                            .height(18.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    )
                     CourseSearchSoftChip(
                         label = "仅看第${selectedWeek}周",
                         selected = onlyCurrentWeek,
@@ -289,7 +291,8 @@ fun CourseSearchBottomSheet(
                     contentPadding = PaddingValues(bottom = 22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(380.dp)
+                        .weight(1f, fill = false)
+                        .heightIn(min = 180.dp, max = 460.dp)
                 ) {
                     items(groupedCourses, key = { it.first().name.trim() }) { group ->
                         val head = group.first()
@@ -299,9 +302,14 @@ fun CourseSearchBottomSheet(
                         val teachers = group.mapNotNull { it.teacher.trim().takeIf(String::isNotBlank) }.distinct().joinToString("/")
                         val locations = group.mapNotNull { it.location.trim().takeIf(String::isNotBlank) }.distinct().take(2).joinToString("、")
                         val positiveCredit = head.credit.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val jumpShape = RoundedCornerShape(8.dp)
 
                         Card(
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                HaiyuEditorial.Hairline,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            ),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -309,11 +317,11 @@ fun CourseSearchBottomSheet(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(4.dp)
+                                        .width(2.5.dp)
                                         .height(42.dp)
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(pal.accent)
@@ -322,8 +330,10 @@ fun CourseSearchBottomSheet(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = head.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 15.sp,
+                                        lineHeight = 20.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -347,21 +357,31 @@ fun CourseSearchBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(8.dp),
+                                Spacer(modifier = Modifier.width(4.dp))
+                                // 外层 48dp 命中盒承担单一 clickable，内层保留紧凑胶囊视觉（SC-03）。
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onJumpToWeek(firstWeek) }
+                                        .heightIn(min = 48.dp)
+                                        .clip(jumpShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "跳转到第 $firstWeek 周"
+                                        ) { onJumpToWeek(firstWeek) }
+                                        .padding(horizontal = 4.dp)
                                 ) {
-                                    Text(
-                                        text = "去第${firstWeek}周",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = jumpShape
+                                    ) {
+                                        Text(
+                                            text = "去第${firstWeek}周",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -373,15 +393,21 @@ fun CourseSearchBottomSheet(
                     contentPadding = PaddingValues(bottom = 22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(380.dp)
+                        .weight(1f, fill = false)
+                        .heightIn(min = 180.dp, max = 460.dp)
                 ) {
                     items(filtered, key = { it.id }) { c ->
                         val resolved = resolvedTimeMap[c.id] ?: GdouTimeRules.resolveCourseTime(c, campus)
                         val pal = coursePaletteFor(c.colorIndex, isDark)
                         val firstWeek = c.weeks.minOrNull() ?: 1
                         val positiveCredit = c.credit.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val jumpShape = RoundedCornerShape(8.dp)
                         Card(
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                HaiyuEditorial.Hairline,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            ),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -389,11 +415,11 @@ fun CourseSearchBottomSheet(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(4.dp)
+                                        .width(2.5.dp)
                                         .height(38.dp)
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(pal.accent)
@@ -402,8 +428,10 @@ fun CourseSearchBottomSheet(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = c.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 15.sp,
+                                        lineHeight = 20.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -427,21 +455,31 @@ fun CourseSearchBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(8.dp),
+                                Spacer(modifier = Modifier.width(4.dp))
+                                // 外层 48dp 命中盒承担单一 clickable，内层保留紧凑胶囊视觉（SC-03）。
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onJumpToWeek(firstWeek) }
+                                        .heightIn(min = 48.dp)
+                                        .clip(jumpShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "跳转到第 $firstWeek 周"
+                                        ) { onJumpToWeek(firstWeek) }
+                                        .padding(horizontal = 4.dp)
                                 ) {
-                                    Text(
-                                        text = "第${firstWeek}周",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = jumpShape
+                                    ) {
+                                        Text(
+                                            text = "去第${firstWeek}周",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

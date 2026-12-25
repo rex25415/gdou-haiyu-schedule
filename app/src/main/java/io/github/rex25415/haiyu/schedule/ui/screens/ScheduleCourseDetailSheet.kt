@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,9 +35,9 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,7 +70,13 @@ import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.ui.components.AttendanceCounterPill
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialInsetPill
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuDarkBadgeInk
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -93,9 +101,17 @@ internal fun ScheduleCourseDetailSheet(
     val currentDetail = course
     val resolved = GdouTimeRules.resolveCourseTime(currentDetail, campus)
     val detailPalette = coursePaletteFor(currentDetail.colorIndex, isDark)
+    val semantic = haiyuSemanticColors(isDark)
+    val hairlineBorder = BorderStroke(
+        HaiyuEditorial.Hairline,
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -107,6 +123,10 @@ internal fun ScheduleCourseDetailSheet(
             Surface(
                 color = detailPalette.container,
                 shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    HaiyuEditorial.Hairline,
+                    detailPalette.accent.copy(alpha = if (isDark) 0.30f else 0.22f)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
@@ -117,25 +137,13 @@ internal fun ScheduleCourseDetailSheet(
                     ) {
                         Text(
                             text = currentDetail.name,
-                            style = MaterialTheme.typography.titleLarge,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 21.sp,
+                            lineHeight = 27.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = detailPalette.onContainer,
                             modifier = Modifier.weight(1f)
                         )
-                        if (resolved.isSpecialStaggered) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                color = detailPalette.accent,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = "错峰作息",
-                                    color = if (isDark) Color(0xFF0A1614) else Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
                         var copiedInline by remember(currentDetail.id) { mutableStateOf(false) }
                         LaunchedEffect(copiedInline) {
                             if (copiedInline) {
@@ -177,7 +185,7 @@ internal fun ScheduleCourseDetailSheet(
                                     Icon(
                                         imageVector = if (copiedInline) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                                         contentDescription = null,
-                                        tint = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f),
+                                        tint = if (copiedInline) (if (isDark) HaiyuDarkBadgeInk else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f),
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
@@ -185,13 +193,13 @@ internal fun ScheduleCourseDetailSheet(
                                         text = if (copiedInline) "已复制" else "复制",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f)
+                                        color = if (copiedInline) (if (isDark) HaiyuDarkBadgeInk else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f)
                                     )
                                 }
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "${GdouTimeRules.dayOfWeekLabel(currentDetail.dayOfWeek)} 第${currentDetail.startSection}-${currentDetail.endSection}节 · ${resolved.startTime}-${resolved.endTime}" +
                             if (currentDetail.credit.isNotBlank()) " · ${currentDetail.credit}学分" else "",
@@ -199,6 +207,31 @@ internal fun ScheduleCourseDetailSheet(
                         fontWeight = FontWeight.Medium,
                         color = detailPalette.onContainer.copy(alpha = 0.85f)
                     )
+                    // 错峰信息合并为顶卡内单行轻提示，消除原 3 处重复。
+                    if (resolved.isSpecialStaggered) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccessTime,
+                                contentDescription = null,
+                                tint = detailPalette.accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (!resolved.reason.isNullOrBlank()) {
+                                    "错峰作息 · ${resolved.reason}"
+                                } else {
+                                    "已命中错峰作息时间"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = detailPalette.onContainer.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
@@ -217,8 +250,9 @@ internal fun ScheduleCourseDetailSheet(
             }
             if (peersInConflict.isNotEmpty()) {
                 Surface(
-                    color = if (isDark) Color(0xFF4A2516) else Color(0xFFFFEFE2),
+                    color = semantic.conflictContainer,
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(HaiyuEditorial.Hairline, semantic.conflictAccent.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp)
@@ -230,51 +264,24 @@ internal fun ScheduleCourseDetailSheet(
                         Icon(
                             imageVector = Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = if (isDark) Color(0xFFFFB085) else Color(0xFFC84B00),
+                            tint = semantic.conflictAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "第${selectedWeek}周与「${peersInConflict.joinToString("、") { it.name }}」时间重叠，可点下方「仅调第${selectedWeek}周」错开。",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (isDark) Color(0xFFFFD8C2) else Color(0xFF8C3200)
+                            color = semantic.conflictOnContainer
                         )
                     }
                 }
             }
 
-            if (resolved.isSpecialStaggered && resolved.reason != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccessTime,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "已自动命中错峰作息：${resolved.reason}（${resolved.startTime} - ${resolved.endTime}）",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-            }
-            // Compact structured info grid (eliminates duplicated time/credit rows already shown in header card!)
+            // 暖纸发丝线信息卡，与周课表/日课表保持同一套编辑材质。
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 shape = RoundedCornerShape(14.dp),
+                border = hairlineBorder,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
@@ -371,10 +378,10 @@ internal fun ScheduleCourseDetailSheet(
                     if (currentDetail.courseType.isNotBlank()) add(currentDetail.courseType)
                     if (currentDetail.examMethod.isNotBlank()) add("考核：${currentDetail.examMethod}")
                     if (currentDetail.totalHours.isNotBlank()) add("${currentDetail.totalHours}学时")
-                    if (currentDetail.classGroup.isNotBlank()) {
-                        add("教学班：${compactClassGroupLabel(currentDetail.classGroup)}")
-                    }
                 }
+            }
+            val classGroupMeta = remember(currentDetail.classGroup) {
+                currentDetail.classGroup.takeIf { it.isNotBlank() }?.let { compactClassGroupLabel(it) }
             }
             if (officialTags.isNotEmpty()) {
                 FlowRow(
@@ -382,18 +389,18 @@ internal fun ScheduleCourseDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp, bottom = 4.dp)
+                        .padding(top = 2.dp, bottom = 2.dp)
                 ) {
                     officialTags.forEach { tag ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(8.dp)
+                        EditorialInsetPill(
+                            shape = RoundedCornerShape(8.dp),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         ) {
                             Text(
                                 text = tag,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
@@ -401,6 +408,16 @@ internal fun ScheduleCourseDetailSheet(
                         }
                     }
                 }
+            }
+            if (!classGroupMeta.isNullOrBlank()) {
+                Text(
+                    text = "教学班：$classGroupMeta",
+                    style = HaiyuEditorial.Meta,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 4.dp)
+                )
             }
             val linkedTasks = remember(snapshot.tasks, currentDetail.name) {
                 snapshot.tasks.filter {
@@ -469,8 +486,9 @@ internal fun ScheduleCourseDetailSheet(
             var noteDraft by remember(currentDetail.id, currentDetail.note) { mutableStateOf(currentDetail.note) }
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = RoundedCornerShape(14.dp),
+                border = hairlineBorder,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
@@ -564,7 +582,7 @@ internal fun ScheduleCourseDetailSheet(
                         Text(
                             text = "点右上角随手记下老师考勤要求、平时分占比或考试范围",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                         )
                     }
 
@@ -597,48 +615,60 @@ internal fun ScheduleCourseDetailSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            // Student-friendly Quick Actions: Single-Week Reschedule & Homework DDL
+            Spacer(modifier = Modifier.height(14.dp))
+            // 2 层底部动作区：第 1 层轻量纸面快捷工具行，第 2 层危险删除 (0.7f) + 主编辑 CTA (1.3f)。
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (selectedWeek in currentDetail.weeks) {
-                    FilledTonalButton(
-                        onClick = {
-                            onRequestSingleWeekShift()
-                        },
-                        modifier = Modifier.weight(1f),
+                    OutlinedButton(
+                        onClick = { onRequestSingleWeekShift() },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = hairlineBorder,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("仅调第${selectedWeek}周", fontSize = 12.5.sp)
+                        Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("调本周", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
-                FilledTonalButton(
-                    onClick = {
-                        onRequestQuickTask()
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Assignment, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("记作业 DDL", fontSize = 12.5.sp)
-                }
-            }
-
-            if (onFindEmptyRoomNearby != null) {
-                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = onFindEmptyRoomNearby,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    onClick = { onRequestQuickTask() },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    border = hairlineBorder,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Rounded.MeetingRoom, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("查同教学楼空教室", fontSize = 12.5.sp)
+                    Icon(Icons.AutoMirrored.Rounded.Assignment, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("记 DDL", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                }
+                if (onFindEmptyRoomNearby != null) {
+                    OutlinedButton(
+                        onClick = onFindEmptyRoomNearby,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = hairlineBorder,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.MeetingRoom, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("找空教室", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
                 }
             }
 
@@ -648,26 +678,29 @@ internal fun ScheduleCourseDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = {
-                        onRequestDelete()
-                    },
-                    modifier = Modifier.weight(1f),
+                    onClick = { onRequestDelete() },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(
+                        HaiyuEditorial.Hairline,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.42f)
+                    ),
+                    modifier = Modifier.weight(0.7f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("删除")
+                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("删除", maxLines = 1, softWrap = false)
                 }
                 Button(
-                    onClick = {
-                        onRequestEdit()
-                    },
-                    modifier = Modifier.weight(1f),
+                    onClick = { onRequestEdit() },
+                    modifier = Modifier.weight(1.3f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("编辑全部周次")
+                    Text("编辑全部周次", maxLines = 1, softWrap = false)
                 }
             }
             Spacer(modifier = Modifier.height(22.dp))
