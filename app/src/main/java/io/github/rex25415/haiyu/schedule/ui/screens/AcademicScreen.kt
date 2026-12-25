@@ -127,6 +127,7 @@ fun AcademicScreen(
     onToggleExamPin: (String) -> Unit = {},
     onCopyExamsText: () -> Unit = {},
     onJumpToExamWeek: (Int) -> Unit = {},
+    onExportGradesCsv: (() -> Unit)? = null,
     openAddTaskRequestNonce: Int = 0,
     onOpenAddTaskRequestConsumed: () -> Unit = {}
 ) {
@@ -348,7 +349,8 @@ fun AcademicScreen(
                         privacyShieldEnabled = privacyShieldEnabled,
                         gradesRevealed = gradesRevealedForVisit,
                         onRevealGrades = { gradesRevealedForVisit = true },
-                        onHideGrades = { gradesRevealedForVisit = false }
+                        onHideGrades = { gradesRevealedForVisit = false },
+                        onExportGradesCsv = onExportGradesCsv
                     )
 
                     else -> io.github.rex25415.haiyu.schedule.ui.components.AcademicExamsPane(

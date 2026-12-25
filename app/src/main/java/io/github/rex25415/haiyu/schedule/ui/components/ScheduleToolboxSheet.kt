@@ -131,20 +131,30 @@ fun ScheduleToolboxBottomSheet(
     val unseenNoticeCount = remember(cachedFeed, currentSnapshot.settings.lastSeenNoticeKeys) {
         NoticeSeen.newNoticeCount(cachedFeed, currentSnapshot.settings.lastSeenNoticeKeys)
     }
+    var isExportingCsv by remember { mutableStateOf(false) }
     val exportTimetableCsv: () -> Unit = {
         if (onExportTimetableCsv != null) {
+            onDismiss()
             onExportTimetableCsv.invoke()
-        } else {
+        } else if (!isExportingCsv) {
+            // CB-01：回退分支未接入宿主 scope 时，必须等 IO 导出完成再关闭 Sheet，
+            // 否则同帧 onDismiss() 会销毁 Sheet 并立即取消 rememberCoroutineScope()。
+            isExportingCsv = true
             val snapshotCopy = repo.state.value
             coroutineScope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    CsvExporter.exportTimetableCsvAndShare(appContext, snapshotCopy)
+                try {
+                    val ok = withContext(Dispatchers.IO) {
+                        CsvExporter.exportTimetableCsvAndShare(appContext, snapshotCopy)
+                    }
+                    Toast.makeText(
+                        appContext,
+                        if (ok) "已生成课表 CSV，请选择保存或发送" else "导出课表 CSV 失败，请稍后重试",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } finally {
+                    isExportingCsv = false
+                    onDismiss()
                 }
-                Toast.makeText(
-                    appContext,
-                    if (ok) "已生成课表 CSV，请选择保存或发送" else "导出课表 CSV 失败，请稍后重试",
-                    Toast.LENGTH_SHORT
-                ).show()
             }
         }
     }
@@ -303,8 +313,8 @@ fun ScheduleToolboxBottomSheet(
                     ToolboxIndexRow(
                         index = "03",
                         title = "导出课表 CSV",
-                        subtitle = "含周次、教师与备注 · Excel / WPS 可直接打开",
-                        onClick = { onDismiss(); exportTimetableCsv() }
+                        subtitle = if (isExportingCsv) "正在生成 CSV…" else "含周次、教师与备注 · Excel / WPS 可直接打开",
+                        onClick = { exportTimetableCsv() }
                     )
                 }
             }

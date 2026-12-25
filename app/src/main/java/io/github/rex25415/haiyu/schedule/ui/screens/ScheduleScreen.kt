@@ -158,6 +158,8 @@ fun ScheduleScreen(
     onOpenEmptyClassroom: () -> Unit = {},
     onOpenEmptyRoom: ((week: Int, day: Int, blockIndex: Int) -> Unit)? = null,
     openAgendaNonce: Int = 0,
+    onConsumeOpenAgendaNonce: () -> Unit = {},
+    onExportTimetableCsv: (() -> Unit)? = null,
     onToggleCompactBanner: () -> Unit = {},
     onOpenCampusServices: () -> Unit = {}
 ) {
@@ -428,6 +430,8 @@ fun ScheduleScreen(
     LaunchedEffect(openAgendaNonce) {
         if (openAgendaNonce > 0) {
             showAgenda = true
+            // CB-02：立即消费 nonce，避免切回课表 Tab 时重复弹出议程 Sheet。
+            onConsumeOpenAgendaNonce()
         }
     }
 
@@ -865,6 +869,7 @@ fun ScheduleScreen(
             onOpenTimetableArchive = { showTimetableArchive = true },
             onOpenPracticeCourses = { showPracticeCoursesDialog = true },
             onCopyWeekText = { onCopyWeekScheduleText(selectedWeek) },
+            onExportTimetableCsv = onExportTimetableCsv,
             onDismiss = { showToolsMenu = false }
         )
     }
