@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.sync
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
@@ -106,6 +107,23 @@ internal fun isAuthExpiredHttpOutcome(
     return GdouSyncScript.isMfaUrl(lower)
 }
 
+internal fun shouldRetryHttp(
+    channel: SyncChannel,
+    attempt: Int,
+    cap: Int,
+    outcome: HttpOutcome,
+    urlStr: String = ""
+): Boolean {
+    if (attempt >= cap - 1) return false
+    val transient5xx = outcome.statusCode == 502 || outcome.statusCode == 503 || outcome.statusCode == 504 ||
+        (outcome.statusCode == 500 && urlStr.contains("/sso/jziotlogin", ignoreCase = true))
+    if (!transient5xx && !outcome.networkError) return false
+    if (outcome.nonRetriableNetwork) return false
+    // Any channel TCP SYN connect timeout fails fast after 1 attempt instead of waiting 3x.
+    if (outcome.tcpConnectTimedOut) return false
+    return true
+}
+
 /**
  * 原生 HTTP 传输层：手动跟随 302（逐跳 allowlist + 逐跳 Cookie）、超时/重试、gzip/4MB 上限、
  * CAS 单跳换票、以及统一分页抓取（fail-closed）。
@@ -171,27 +189,21 @@ internal class SyncHttpTransport(
             currentCoroutineContext().ensureActive()
             lastOutcome = outcome
             if (!sessionGuard.isCurrent(opEpoch)) return abortedHttpOutcome(urlStr)
-            val transient5xx = outcome.statusCode in listOf(502, 503, 504) ||
-                (outcome.statusCode == 500 && urlStr.contains("/sso/jziotlogin", ignoreCase = true))
-            if (!transient5xx && !outcome.networkError) return outcome
-            if (outcome.nonRetriableNetwork) {
-                log(true, "httpAbortNonRetriable ch=${channel.name} url=${sanitizeUrlForLog(urlStr)} err=${outcome.errorDetail}")
-                return outcome
-            }
-            // Off-campus / VPN blackhole: TCP SYN never reached campus gateway within 3.5s, fail fast instead of looping 30s
-            if (channel == SyncChannel.ON_CAMPUS && outcome.tcpConnectTimedOut) {
-                log(true, "httpFailFastConnectTimeout ch=${channel.name} url=${sanitizeUrlForLog(urlStr)}")
-                return outcome
-            }
-            if (attempt < cap - 1) {
-                log(true, "httpRetry#${attempt + 1} ch=${channel.name} code=${outcome.statusCode} url=${sanitizeUrlForLog(urlStr)} err=${outcome.errorDetail}")
-                if (channel == SyncChannel.ON_CAMPUS) {
-                    cookieStore.clearCookieByPrefix("https://jw.gdou.edu.cn/", "ADCCookie")
-                } else if (channel == SyncChannel.WFW_LEGACY) {
-                    cookieStore.clearCookieByPrefix("$wfwRootUrl/", "ADCCookie")
+            if (!shouldRetryHttp(channel, attempt, cap, outcome, urlStr)) {
+                if (outcome.nonRetriableNetwork) {
+                    log(true, "httpAbortNonRetriable ch=${channel.name} url=${sanitizeUrlForLog(urlStr)} err=${outcome.errorDetail}")
+                } else if (outcome.tcpConnectTimedOut) {
+                    log(true, "httpFailFastConnectTimeout ch=${channel.name} url=${sanitizeUrlForLog(urlStr)}")
                 }
-                kotlinx.coroutines.delay(280L * (attempt + 1))
+                return outcome
             }
+            log(true, "httpRetry#${attempt + 1} ch=${channel.name} code=${outcome.statusCode} url=${sanitizeUrlForLog(urlStr)} err=${outcome.errorDetail}")
+            if (channel == SyncChannel.ON_CAMPUS) {
+                cookieStore.clearCookieByPrefix("https://jw.gdou.edu.cn/", "ADCCookie")
+            } else if (channel == SyncChannel.WFW_LEGACY) {
+                cookieStore.clearCookieByPrefix("$wfwRootUrl/", "ADCCookie")
+            }
+            kotlinx.coroutines.delay(280L * (attempt + 1))
         }
         return lastOutcome ?: HttpOutcome(0, urlStr, "", "", networkError = true, errorDetail = "网络请求失败")
     }
@@ -296,7 +308,8 @@ internal class SyncHttpTransport(
             }
             var conn: HttpURLConnection? = null
             var connectCompleted = false
-            var sentCookieNames = ""
+            var sentPairs: List<String> = emptyList()
+            fun sentCookieNames(): String = sentPairs.joinToString(",") { it.substringBefore("=").trim() }
             try {
                 conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = currentMethod
@@ -349,7 +362,7 @@ internal class SyncHttpTransport(
                         }
                     }
                     val mergedCookieHeader = effectivePairs.joinToString("; ")
-                    sentCookieNames = effectivePairs.joinToString(",") { it.substringBefore("=").trim() }
+                    sentPairs = effectivePairs
                     if (mergedCookieHeader.isNotBlank()) {
                         setRequestProperty("Cookie", mergedCookieHeader)
                     }
@@ -366,14 +379,20 @@ internal class SyncHttpTransport(
 
                 val code = conn.responseCode
                 if (!sessionGuard.isCurrent(opEpoch)) {
+                    try { conn.disconnect() } catch (_: Throwable) {}
                     return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "会话已退出，请求已作废")
                 }
                 val setCookies = extractSetCookieHeaders(conn)
+                val parsedHops = if (setCookies.isNotEmpty()) {
+                    setCookies.map { raw -> raw to parseSetCookieToHop(currentUrl, raw) }
+                } else {
+                    emptyList()
+                }
                 if (setCookies.isNotEmpty()) {
                     val committed = sessionGuard.commitIfActive(opEpoch) {
                         cookieStore.saveResponseCookies(currentUrl, setCookies)
-                        for (raw in setCookies) {
-                            val hc = parseSetCookieToHop(currentUrl, raw) ?: continue
+                        for ((_, hc) in parsedHops) {
+                            if (hc == null) continue
                             hopCookies.removeAll { old ->
                                 old.name.equals(hc.name, ignoreCase = true) &&
                                     old.path == hc.path &&
@@ -390,11 +409,11 @@ internal class SyncHttpTransport(
                         }
                     }
                     if (!committed) {
+                        try { conn.disconnect() } catch (_: Throwable) {}
                         return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "会话已退出，请求已作废")
                     }
                 }
-                val recvCookieSummary = setCookies.joinToString(",") { raw ->
-                    val parsed = parseSetCookieToHop(currentUrl, raw)
+                fun recvCookieSummary(): String = parsedHops.joinToString(",") { (raw, parsed) ->
                     if (parsed != null) "${parsed.name}(${parsed.path})" else raw.substringBefore("=").trim()
                 }
 
@@ -409,7 +428,7 @@ internal class SyncHttpTransport(
                     nextUrl = normalizeGdouRedirectUrl(nextUrl, channel)
                     log(
                         channel == SyncChannel.WFW_LEGACY,
-                        "httpHop#$hop ch=${channel.name} $code ${sanitizeUrlForLog(currentUrl)} -> ${sanitizeUrlForLog(nextUrl)} sent=[$sentCookieNames] recv=[$recvCookieSummary]"
+                        "httpHop#$hop ch=${channel.name} $code ${sanitizeUrlForLog(currentUrl)} -> ${sanitizeUrlForLog(nextUrl)} sent=[${sentCookieNames()}] recv=[${recvCookieSummary()}]"
                     )
 
                     if (LoginTruthPolicy.isWebVpnGatewayDeniedRedirect(channel, nextUrl, webVpnRootUrl)) {
@@ -430,10 +449,10 @@ internal class SyncHttpTransport(
                 val body = readResponseBody(conn, code)
                 val ct = conn.contentType.orEmpty()
                 if (channel == SyncChannel.WFW_LEGACY) {
-                    val finalTitle = TITLE_RE.find(body)?.groupValues?.getOrNull(1)?.replace(WS_RE, " ")?.trim().orEmpty().take(40)
+                    val finalTitle = TITLE_RE.find(body.take(8192))?.groupValues?.getOrNull(1)?.replace(WS_RE, " ")?.trim().orEmpty().take(40)
                     log(
                         true,
-                        "httpFinal#$hop ch=WFW_LEGACY $code ${sanitizeUrlForLog(currentUrl)} sent=[$sentCookieNames] recv=[$recvCookieSummary] title=[$finalTitle] len=${body.length}"
+                        "httpFinal#$hop ch=WFW_LEGACY $code ${sanitizeUrlForLog(currentUrl)} sent=[${sentCookieNames()}] recv=[${recvCookieSummary()}] title=[$finalTitle] len=${body.length}"
                     )
                 }
 
@@ -473,6 +492,9 @@ internal class SyncHttpTransport(
             } catch (e: IOException) {
                 try { conn?.disconnect() } catch (_: Throwable) {}
                 return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = "网络中断：${e.message ?: e.javaClass.simpleName}")
+            } catch (e: CancellationException) {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+                throw e
             } catch (e: Exception) {
                 try { conn?.disconnect() } catch (_: Throwable) {}
                 return HttpOutcome(0, currentUrl, "", "", networkError = true, errorDetail = e.message ?: "请求异常")
@@ -511,6 +533,7 @@ internal class SyncHttpTransport(
             }
             val code = conn.responseCode
             if (!sessionGuard.isCurrent(epochAtStart)) {
+                try { conn.disconnect() } catch (_: Throwable) {}
                 return CasTicketMintResult.NetworkError("会话已退出，请求已作废")
             }
             val setCookies = extractSetCookieHeaders(conn)
@@ -518,7 +541,10 @@ internal class SyncHttpTransport(
                 val saved = sessionGuard.commitIfActive(epochAtStart) {
                     cookieStore.saveResponseCookies(reqUrl, setCookies)
                 }
-                if (!saved) return CasTicketMintResult.NetworkError("会话已退出，请求已作废")
+                if (!saved) {
+                    try { conn.disconnect() } catch (_: Throwable) {}
+                    return CasTicketMintResult.NetworkError("会话已退出，请求已作废")
+                }
             }
             if (code in 300..399) {
                 val locRaw = conn.getHeaderField("Location")?.trim().orEmpty()
@@ -553,6 +579,9 @@ internal class SyncHttpTransport(
             try { conn?.disconnect() } catch (_: Throwable) {}
             log(true, "casMint ioErr svc=${sanitizeUrlForLog(serviceUrl)}: ${e.javaClass.simpleName}: ${e.message}")
             CasTicketMintResult.NetworkError("统一认证网络中断：${e.message ?: e.javaClass.simpleName}")
+        } catch (e: CancellationException) {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+            throw e
         } catch (e: Exception) {
             try { conn?.disconnect() } catch (_: Throwable) {}
             log(true, "casMint err svc=${sanitizeUrlForLog(serviceUrl)}: ${e.javaClass.simpleName}: ${e.message}")
@@ -833,19 +862,21 @@ internal class SyncHttpTransport(
             null
         } ?: return ""
         val isGzip = conn.contentEncoding.orEmpty().equals("gzip", ignoreCase = true)
-        val stream = if (isGzip) GZIPInputStream(rawStream) else rawStream
         val bos = ByteArrayOutputStream()
-        stream.use { input ->
-            val buf = ByteArray(8192)
-            var total = 0
-            val maxBytes = 4 * 1024 * 1024
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > maxBytes) break
-                bos.write(buf, 0, n)
+        rawStream.use { raw ->
+            val readFrom: (java.io.InputStream) -> Unit = { input ->
+                val buf = ByteArray(8192)
+                var total = 0
+                val maxBytes = 4 * 1024 * 1024
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) break
+                    bos.write(buf, 0, n)
+                }
             }
+            if (isGzip) GZIPInputStream(raw).use(readFrom) else readFrom(raw)
         }
         return bos.toString(Charsets.UTF_8.name())
     }

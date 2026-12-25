@@ -19,8 +19,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -113,6 +116,62 @@ object AppUpdateManager {
     private const val PAGES_LATEST_MANIFEST_URL = "${DOWNLOAD_PAGE_URL}latest.json"
     private val RELEASE_DOWNLOAD_PATH_PREFIX = "/$REPO_OWNER/$REPO_NAME/releases/download/"
     private val TRUSTED_MIRROR_HOSTS = setOf("gh-proxy.com", "ghfast.top", "ghproxy.net")
+    private const val MAX_METADATA_BYTES = 1024 * 1024 // 1 MiB
+    private val ALLOWED_API_HOSTS = setOf("api.github.com")
+    private val ALLOWED_MANIFEST_HOSTS = setOf("$REPO_OWNER.github.io", "github.com") + TRUSTED_MIRROR_HOSTS
+    private val ALLOWED_APK_HOSTS = setOf("github.com") + TRUSTED_MIRROR_HOSTS
+
+    internal fun isAllowedGitHubUserContentHost(host: String): Boolean {
+        val h = host.lowercase(Locale.US).trimEnd('.')
+        return h.endsWith(".githubusercontent.com") && h.length > ".githubusercontent.com".length
+    }
+
+    internal fun isAllowedUpdateUrl(rawUrl: String, allowedHostPredicate: (String) -> Boolean): Boolean {
+        val text = rawUrl.trim()
+        if (text.isEmpty()) return false
+        return try {
+            val uri = URI(text)
+            val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return false
+            uri.scheme.equals("https", ignoreCase = true) &&
+                uri.rawUserInfo == null &&
+                (uri.port == -1 || uri.port == 443) &&
+                host.isNotEmpty() &&
+                allowedHostPredicate(host)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun isAllowedApiHost(host: String): Boolean =
+        host.lowercase(Locale.US).trimEnd('.') in ALLOWED_API_HOSTS
+
+    internal fun isAllowedManifestHost(host: String): Boolean {
+        val h = host.lowercase(Locale.US).trimEnd('.')
+        return h in ALLOWED_MANIFEST_HOSTS || isAllowedGitHubUserContentHost(h)
+    }
+
+    internal fun isAllowedApkDownloadHost(host: String): Boolean {
+        val h = host.lowercase(Locale.US).trimEnd('.')
+        return h in ALLOWED_APK_HOSTS || isAllowedGitHubUserContentHost(h)
+    }
+
+    internal fun readTextCapped(input: InputStream, maxBytes: Int = MAX_METADATA_BYTES): String {
+        val bos = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        input.use { stream ->
+            while (true) {
+                val n = stream.read(buf)
+                if (n == -1) break
+                total += n
+                if (total > maxBytes) {
+                    throw IOException("响应内容超过上限（${maxBytes / 1024} KB）")
+                }
+                bos.write(buf, 0, n)
+            }
+        }
+        return bos.toString(Charsets.UTF_8.name())
+    }
 
     // 经实测可用的 HTTPS 国内加速前缀（仅在具备 SHA-256 官方摘要时启用，校验不通过立即丢弃并回落官方源）
     private val VERIFIED_MIRROR_PREFIXES = listOf(
@@ -523,17 +582,22 @@ object AppUpdateManager {
     }
 
     private fun fetchGitHubApiText(apiUrl: String, currentVersion: String): Pair<Int, String?> {
-        val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5500
-            readTimeout = 7000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "HaiyuSchedule-Android/$currentVersion")
-        }
+        val conn = openFollowingRedirects(
+            initialUrl = apiUrl,
+            maxHops = 4,
+            allowedUrlPredicate = { url -> isAllowedUpdateUrl(url, ::isAllowedApiHost) },
+            connectTimeoutMs = 5500,
+            readTimeoutMs = 7000,
+            accept = "application/vnd.github+json",
+            userAgent = "HaiyuSchedule-Android/$currentVersion"
+        )
         return try {
             val code = conn.responseCode
             val text = if (code == HttpURLConnection.HTTP_OK) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (conn.contentLengthLong > MAX_METADATA_BYTES) {
+                    throw IOException("响应内容超过上限（${MAX_METADATA_BYTES / 1024} KB）")
+                }
+                readTextCapped(conn.inputStream, MAX_METADATA_BYTES)
             } else null
             code to text
         } finally {
@@ -601,10 +665,17 @@ object AppUpdateManager {
         // 2. Zero-VPN China 5G failover: GitHub Pages + domestic accelerated raw latest.json (carries exact SHA-256!)
         for (manifestUrl in MANIFEST_FALLBACK_URLS) {
             try {
-                val conn = openFollowingRedirects(manifestUrl, maxHops = 4)
+                val conn = openFollowingRedirects(
+                    initialUrl = manifestUrl,
+                    maxHops = 4,
+                    allowedUrlPredicate = { url -> isAllowedUpdateUrl(url, ::isAllowedManifestHost) }
+                )
                 try {
                     if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                        val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        if (conn.contentLengthLong > MAX_METADATA_BYTES) {
+                            throw IOException("响应内容超过上限（${MAX_METADATA_BYTES / 1024} KB）")
+                        }
+                        val text = readTextCapped(conn.inputStream, MAX_METADATA_BYTES)
                         val parsed = parseStaticManifestJson(text)
                         if (parsed != null) {
                             return@withContext if (isNewerVersion(parsed.versionName, currentVersion)) {
@@ -712,7 +783,10 @@ object AppUpdateManager {
             val partFile = File(updateDir, newApkPartFileName(safeName))
             onProgress(ApkDownloadProgress(0L, release.apkSizeBytes, route.label))
             try {
-                val conn = openFollowingRedirects(route.url)
+                val conn = openFollowingRedirects(
+                    initialUrl = route.url,
+                    allowedUrlPredicate = { url -> isAllowedUpdateUrl(url, ::isAllowedApkDownloadHost) }
+                )
                 try {
                     val code = conn.responseCode
                     if (code != HttpURLConnection.HTTP_OK) {
@@ -768,7 +842,6 @@ object AppUpdateManager {
                         continue
                     }
 
-                    if (targetFile.exists()) targetFile.delete()
                     if (!partFile.renameTo(targetFile)) {
                         partFile.copyTo(targetFile, overwrite = true)
                     }
@@ -796,15 +869,29 @@ object AppUpdateManager {
         ApkDownloadResult.Error("全部下载线路均未成功（$lastError），建议点击下方「下载主页」在浏览器中下载")
     }
 
-    private fun openFollowingRedirects(initialUrl: String, maxHops: Int = 6): HttpURLConnection {
+    internal fun openFollowingRedirects(
+        initialUrl: String,
+        maxHops: Int = 6,
+        allowedUrlPredicate: (String) -> Boolean = { url -> isAllowedUpdateUrl(url, ::isAllowedApkDownloadHost) },
+        connectTimeoutMs: Int = 12000,
+        readTimeoutMs: Int = 25000,
+        accept: String? = null,
+        userAgent: String = "HaiyuSchedule-Android"
+    ): HttpURLConnection {
         var currentUrl = initialUrl
         repeat(maxHops) {
+            if (!allowedUrlPredicate(currentUrl)) {
+                throw SecurityException("拦截了不受信任的更新地址")
+            }
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
-                connectTimeout = 12000
-                readTimeout = 25000
-                setRequestProperty("User-Agent", "HaiyuSchedule-Android")
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                if (!accept.isNullOrBlank()) {
+                    setRequestProperty("Accept", accept)
+                }
+                setRequestProperty("User-Agent", userAgent)
             }
             val code = conn.responseCode
             if (code in listOf(301, 302, 303, 307, 308)) {

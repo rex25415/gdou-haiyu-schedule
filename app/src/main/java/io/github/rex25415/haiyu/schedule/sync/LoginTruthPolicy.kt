@@ -60,11 +60,15 @@ internal object LoginTruthPolicy {
         channel: SyncChannel,
         finalUrl: String?,
         body: String?,
-        webVpnRootUrl: String = "https://webvpn.gdou.edu.cn"
+        webVpnRootUrl: String = "https://webvpn.gdou.edu.cn",
+        visibleText: String? = null
     ): Boolean {
         if (channel != SyncChannel.WEBVPN) return false
         if (!isWebVpnGatewayOwnPage(finalUrl, webVpnRootUrl)) return false
         if (isWebVpnGatewayDeniedPath(finalUrl)) return true
+        if (visibleText != null) return visibleText.contains(GATEWAY_REGISTRY_DENIED_TEXT)
+        // extractHtmlParts 把标签/注释/脚本等均替换为空格，不含空白的专属文案不可能跨标签拼出。
+        if (body.isNullOrEmpty() || !body.contains(GATEWAY_REGISTRY_DENIED_TEXT)) return false
         val visible = GdouSyncHtmlParser.extractHtmlParts(body).visibleText
         return visible.contains(GATEWAY_REGISTRY_DENIED_TEXT)
     }

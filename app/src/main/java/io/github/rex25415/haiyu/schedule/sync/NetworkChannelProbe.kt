@@ -484,11 +484,12 @@ object NetworkChannelProbe {
             val code = conn.responseCode
             val loc = conn.getHeaderField("Location")
             val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+            val sanitizedLoc = sanitizeUrlForLog(loc.orEmpty())
             if (isValidProbeResponse(code, loc)) {
-                safeLog(false, "probe ok $urlStr code=$code loc=$loc (${elapsed}ms)")
+                safeLog(false, "probe ok $urlStr code=$code loc=$sanitizedLoc (${elapsed}ms)")
                 ProbeOutcome(latencyMs = elapsed, timedOut = false, tcpConnectTimedOut = false)
             } else {
-                safeLog(true, "probe rejected $urlStr code=$code loc=$loc (${elapsed}ms)")
+                safeLog(true, "probe rejected $urlStr code=$code loc=$sanitizedLoc (${elapsed}ms)")
                 ProbeOutcome(latencyMs = null, timedOut = false, tcpConnectTimedOut = false)
             }
         } catch (e: SocketTimeoutException) {

@@ -1,6 +1,9 @@
 package io.github.rex25415.haiyu.schedule.sync
 
 import android.webkit.CookieManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -20,7 +23,53 @@ interface GdouCookieStore {
     fun saveResponseCookies(url: String, setCookieHeaders: List<String>)
     fun clearCookieByPrefix(url: String, namePrefix: String)
     fun clearAll()
+    suspend fun clearAllAndAwait(timeoutMs: Long = 1_500L) {
+        clearAll()
+    }
     fun flushAsync(minIntervalMs: Long = 5_000L)
+}
+
+/**
+ * 进程级共享单线程 Cookie 落盘执行器，避免引擎重建或 WebSheet 反复创建守护线程。
+ */
+internal object SharedCookieFlushExecutor {
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "haiyu-cookie-flush").apply { isDaemon = true }
+    }
+
+    fun execute(block: () -> Unit) {
+        executor.execute(block)
+    }
+
+    fun flushWebViewCookiesAsync() {
+        execute {
+            try {
+                CookieManager.getInstance().apply { setAcceptCookie(true) }.flush()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+}
+
+internal fun flushWebViewCookiesAsync() = SharedCookieFlushExecutor.flushWebViewCookiesAsync()
+
+/** 等待异步 Cookie 清理回调完成，并在超时后兜底返回（不吞 [CancellationException]）。 */
+internal suspend fun awaitClearCookies(
+    timeoutMs: Long = 1_500L,
+    removeAction: (onDone: () -> Unit) -> Unit
+): Boolean {
+    val done = CompletableDeferred<Unit>()
+    return try {
+        removeAction { done.complete(Unit) }
+        withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+            done.await()
+            true
+        } ?: false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        false
+    }
 }
 
 /** 解析 Set-Cookie 的 Expires（RFC 1123 以及常见 `EEE, dd-MMM-yyyy HH:mm:ss z` 变体）。 */
@@ -44,9 +93,6 @@ internal fun parseCookieExpiresAtMs(raw: String): Long? {
 class AndroidWebViewCookieStore : GdouCookieStore {
 
     private val lastFlushMs = AtomicLong(0L)
-    private val flushExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "haiyu-cookie-flush").apply { isDaemon = true }
-    }
 
     private fun managerOrNull(): CookieManager? = try {
         CookieManager.getInstance().apply {
@@ -104,12 +150,22 @@ class AndroidWebViewCookieStore : GdouCookieStore {
         }
     }
 
+    override suspend fun clearAllAndAwait(timeoutMs: Long) {
+        val cm = managerOrNull() ?: return
+        awaitClearCookies(timeoutMs) { onDone ->
+            cm.removeAllCookies {
+                flushAsync(0L)
+                onDone()
+            }
+        }
+    }
+
     override fun flushAsync(minIntervalMs: Long) {
         val now = System.currentTimeMillis()
         val prev = lastFlushMs.get()
         if (minIntervalMs > 0L && now - prev < minIntervalMs) return
         if (!lastFlushMs.compareAndSet(prev, now)) return
-        flushExecutor.execute {
+        SharedCookieFlushExecutor.execute {
             try {
                 managerOrNull()?.flush()
             } catch (_: Throwable) {

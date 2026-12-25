@@ -110,17 +110,21 @@ internal object GdouSyncCourseParsing {
         return "$na · $nb"
     }
 
+    private data class CourseWithWeeksKey(val course: CourseItem, val weeksKey: String)
+
     fun mergeAndDistinctCourses(courses: List<CourseItem>): List<CourseItem> {
         if (courses.size <= 1) return courses
-        val list = courses.map { it.copy(weeks = it.weeks.distinct().sorted()) }
-            .sortedWith(
-                compareBy<CourseItem> { it.name }
-                    .thenBy { it.teacher }
-                    .thenBy { it.location }
-                    .thenBy { it.dayOfWeek }
-                    .thenBy { it.weeks.joinToString(",") }
-                    .thenBy { it.startSection }
-            )
+        val list = courses.map {
+            val normalized = it.copy(weeks = it.weeks.distinct().sorted())
+            CourseWithWeeksKey(normalized, normalized.weeks.joinToString(","))
+        }.sortedWith(
+            compareBy<CourseWithWeeksKey> { it.course.name }
+                .thenBy { it.course.teacher }
+                .thenBy { it.course.location }
+                .thenBy { it.course.dayOfWeek }
+                .thenBy { it.weeksKey }
+                .thenBy { it.course.startSection }
+        ).map { it.course }
         val step1 = mutableListOf<CourseItem>()
         var cur = list.first()
         for (i in 1 until list.size) {
