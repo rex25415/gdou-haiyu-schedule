@@ -2,6 +2,17 @@
 
 本文件记录「海屿空间（原名海屿课表）」各个公开版本的主要功能与维护变更；包名自 `v2.8.0` 起统一为 `io.github.rex25415.haiyu.schedule`。
 
+## [v4.0.0] - 2026-12-25（Coastal Editorial 2.0 · 海岸编辑焕新：7 大轮累计 207 commits 全面升级；正式发布）
+
+- **全新界面与统一动效（Coastal Editorial 2.0 · R14）**：建立统一物理动效语言 `HaiyuMotion`（克制弹簧曲线、仅 `graphicsLayer` 按压缩放、`tnum` 等宽数字翻页、全局感知系统减弱动画）与语义色体系 `HaiyuSemanticColors`；新增无框色调卡、统一弹层页头与全站滑动分段控件 `EditorialSlidingTabRow`（教务/学业/设置一致）；底栏 4 枚图标统一为 `Rounded` 风格并配弹簧潮汐指示线；修复冷启动壳与锁屏「周」印在浅色主题下几乎隐形的视觉 Bug；修复暗色 Snackbar 串色与分享弹窗暗底亮卡层级倒置。
+- **课表、日课与百宝箱精修（R14 + R13）**：修复 Hero 空闲文案漏算今日考试与日课考试缺少实时状态（考试中/已结束/未开考）的问题；周网格反转错峰与考试徽标层级、增强今日列识别度；日课新增双点考试日标与「今日安排已全部结束」收尾卡；课程详情升级 Serif 标题、语义红字「删除」并新增 **一键「查同教学楼空教室」（P-10）**；百宝箱修复「实践课」徽标基线错位并改为 `01–15` 连续卷号；周选择弹窗改 3dp 无断缝进度尺与实心当前周图例。
+- **教务、空教室、学业图表与登机牌式考试票据（R14 + R13）**：教务中心新增延迟低语与三级按钮权重；查空教室消除双 spinner 竞争改暖纸呼吸骨架屏、两行语义摘要消除折行尾点、筛选 Sheet 底部渐隐提示、教室芯片 3 圆点容量微层次；学业成绩补齐空筛选重置出口、末行不再切圆角、GPA Hero `tnum` + `/ 5.0`；学业分析 Sheet 升级 Coastal Editorial 2.0，修复折线图裸像素问题并改为三次贝塞尔平滑曲线 + 渐变填充 + 1.3× 横滚防裁切；考试倒计时重构为**登机牌杂志票据**（虚线撕口票根、4 档紧迫度、周次眉题、`MM月DD日 周X` 与座位号高亮微签）。
+- **设置、微缩色板 Swatch 与数据时光机（R14 + R12）**：外观配色选择器升级为 **`64×44dp` 动态微缩课表预览卡片 Swatch**（实时读取 6 套主题配色）；提醒 `02` 统一深松绿选中态与单行预设时刻；备份工作台修复撤销按钮省略号截断、拆出独立「数据时光机」卡片并改为杂志风垂直时间线。
+- **内核、兼容性、登录与数据韧性（R8–R13）**：覆盖 API 26–36 兼容性加固、24dp 纯单色通知图标、日视图 `BackHandler`、非阻塞 `onStop` 持久化、无锁安全快照与自动备份并发闭环、`BackupHeaderProber` 首块探测、`CookieStore` 同步清除、`AppUpdateManager` 逐跳域名白名单 + 1 MiB 上限、单通 HTML 复用与 `.ics` 稳定 UID/零分配；真机实登复验并优化未登录页对称双行通道切换器与单行学年选择胶囊。
+- **分享入口与国内下载镜像升级（R13 追加）**：在百宝箱（`04 分享海屿空间给同学`）、教务中心 `⋮` 菜单与更新弹窗新增分享/反馈快捷入口；分享弹窗补内联复制确认横幅与动态包体徽标；实测移除 SSL 握手失败的 `ghfast.top` 默认线路，更新默认国内加速为 `gh-proxy.com` → `edgeone.gh-proxy.org` → `gh.ddlc.top` → `ghproxy.net`，修复官网 JS 覆盖回 `ghfast.top` 的问题，并升级 `mirror-health.yml` Range + ZIP 魔数防伪巡检。
+- **致各位同学**：如果觉得海屿空间好用，欢迎通过「分享给同学」推荐给身边的海大同学！遇到问题或有好点子，也随时欢迎通过「反馈与诊断」或 GitHub Issues 告诉我们～
+- **验证**：`testDebugUnitTest` **1,132 tests / 101 suites / 0 failures / 0 errors / 0 skipped**；`lintDebug` **0 errors / 125 warnings / 3 hints**；本地 R8 Release 混淆压缩构建通过（**2,671,665 B / 2.55 MB**，相对 `v3.10.0` 仅 `+130.1 KB`）；MuMu Android 15 完成浅色/深色（夜潮薄荷）/时间线/周选择/`1.3×` 大字号实拍与 `FATAL EXCEPTION = 0` 验证。
+
 ## [v3.10.0] - 2026-12-21（稳启 · 安心：关闭 IR-02 启动异步化 + 应用锁隐私联动 + 小组件正确性 + 体验可信度；正式发布）
 
 - **启动：关闭唯一未关闭 P1（IR-02）**：新增 `HaiyuApplication` + `data/AppStartup`（`Loading → Ready(repo) / Failed`，`awaitReady` / `awaitReadyBlocking` / `readyOrNull`）+ `AppBootLoader`（IO 内完成 `RepositoryStorage.loadInitialSnapshot()` 含旧 schema 迁移写回、`SafetySnapshotStore.readInfo()` best-effort）+ `BootPrefs`（仅 5 个标量：主题/深浅/防截屏/应用锁/宽限的独立小 SP 镜像）与 `HaiyuBootShell`（无数据品牌壳 / 错误壳：失败不改盘、不建空仓库，可重试/退出）；`AppRepository` 构造改接已加载快照 + 安全摘要，构造期零磁盘读；`MainActivity` 只在 Ready 后组合 `AppLockGuard` + `HaiyuApp`，`onStart/onStop` 改为 `readyOrNull()`；`getInstance` 在 Ready 前主线程 fail-fast（绝不返回空快照）、后台线程有界等待；首帧前主线程只剩 5 标量小 SP 读取（不再同步读主快照/安全摘要）。`HaiyuTheme` 上提到 `AppLockGuard` 外层，锁屏遮罩不再是 M3 默认白底紫；`windowBackground` / `values-night` / API31 闪屏统一海屿纸色（浅 `#F4EFE4` / 夜 `#0B1714`）。通知锁屏隐私改为 fail-closed（未就绪/读异常→脱敏），且 `lockScreenPrivacy || appLockEnabled` 任一成立即对四类通知走 `publicVersion` 通用文案。每日自动备份的目录扫描/整份内容哈希移出 `stateLock`，锁内复核 `autoBackupRevision` + 当前状态后提交，初始懒加载 scan 在已完成时可单次复用。
