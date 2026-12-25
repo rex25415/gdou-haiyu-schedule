@@ -162,6 +162,22 @@ class GdouNativeSyncEngine(
         }
     }
 
+    /**
+     * 退出登录/清缓存的挂起入口（CA-02）：
+     * - 在 [sessionGuard.withCommitLock] 内仅推进一次 epoch 并清空缓存（不持锁挂起，避免死锁）；
+     * - 若等待前代次未再次推进，仅调用一次注入的 [cookieStore.clearAllAndAwait]，绝不二次发起 `removeAllCookies`，
+     *   也绝不绕过注入的 [GdouCookieStore] 触碰 Android `CookieManager`。
+     */
+    suspend fun clearAllCookiesAndCacheAndAwait(timeoutMs: Long = 1_500L) {
+        val clearEpoch = sessionGuard.withCommitLock {
+            sessionGuard.bumpEpochAndClearFlightsLocked()
+            invalidateSessionCache()
+            sessionGuard.currentEpoch()
+        }
+        if (sessionGuard.currentEpoch() != clearEpoch) return
+        cookieStore.clearAllAndAwait(timeoutMs)
+    }
+
     internal fun currentSessionEpoch(): Long = sessionGuard.currentEpoch()
 
     /**

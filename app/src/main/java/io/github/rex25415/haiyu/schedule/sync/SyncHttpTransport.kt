@@ -509,6 +509,7 @@ internal class SyncHttpTransport(
      * - 彻底绕开 wfw 代理吞掉 302 跳转并改写 service 参数的历史死循环，同时打通校园网 <-> 5G 零密码漫游！
      */
     suspend fun mintCasServiceTicket(serviceUrl: String, timeoutMs: Int = 8_000): CasTicketMintResult {
+        currentCoroutineContext().ensureActive()
         val reqUrl = "$casLoginEndpoint?service=${urlEncode(serviceUrl)}"
         val epochAtStart = sessionGuard.operationEpoch()
         if (!isAllowedRequestUrl(reqUrl, allowLoopbackForTest)) {
@@ -551,7 +552,7 @@ internal class SyncHttpTransport(
                 drainStreamQuietly(conn, code)
                 if (locRaw.isEmpty()) {
                     log(true, "casMint emptyLoc svc=${sanitizeUrlForLog(serviceUrl)} code=$code")
-                    return CasTicketMintResult.NeedsLogin
+                    return CasTicketMintResult.NetworkError("统一认证跳转异常（缺少 Location）")
                 }
                 val resolved = normalizeGdouRedirectUrl(resolveRedirectUrl(reqUrl, locRaw), SyncChannel.ON_CAMPUS)
                 if (GdouSyncScript.isMfaUrl(resolved)) {
@@ -562,14 +563,31 @@ internal class SyncHttpTransport(
                 if (ticket.isNotEmpty()) {
                     log(false, "casMint OK svc=${sanitizeUrlForLog(serviceUrl)} -> ${sanitizeUrlForLog(resolved)}")
                     CasTicketMintResult.Ticket(ticket, resolved)
-                } else {
-                    log(true, "casMint noTicket svc=${sanitizeUrlForLog(serviceUrl)} loc=${sanitizeUrlForLog(resolved)}")
+                } else if (isCasLoginRedirect(resolved)) {
+                    log(true, "casMint NeedsLogin svc=${sanitizeUrlForLog(serviceUrl)} loc=${sanitizeUrlForLog(resolved)}")
                     CasTicketMintResult.NeedsLogin
+                } else {
+                    log(true, "casMint unexpectedRedirect svc=${sanitizeUrlForLog(serviceUrl)} loc=${sanitizeUrlForLog(resolved)}")
+                    CasTicketMintResult.NetworkError("统一认证返回了异常跳转地址，请稍后重试")
                 }
-            } else {
+            } else if (code == 401) {
                 drainStreamQuietly(conn, code)
                 log(true, "casMint NeedsLogin svc=${sanitizeUrlForLog(serviceUrl)} code=$code")
                 CasTicketMintResult.NeedsLogin
+            } else if (code == 200) {
+                val body = readResponseBody(conn, code)
+                val page = GdouSyncHtmlParser.analyzeHtmlPage(body)
+                if (page.hasAuthForm || page.strongExpired) {
+                    log(true, "casMint NeedsLogin svc=${sanitizeUrlForLog(serviceUrl)} code=200 authPage=true")
+                    CasTicketMintResult.NeedsLogin
+                } else {
+                    log(true, "casMint unrecognized200 svc=${sanitizeUrlForLog(serviceUrl)} len=${body.length}")
+                    CasTicketMintResult.NetworkError("统一认证返回了无法识别的页面，请稍后重试")
+                }
+            } else {
+                drainStreamQuietly(conn, code)
+                log(true, "casMint httpErr svc=${sanitizeUrlForLog(serviceUrl)} code=$code")
+                CasTicketMintResult.NetworkError("统一认证服务暂不可用（HTTP $code），请稍后重试")
             }
         } catch (e: SocketTimeoutException) {
             try { conn?.disconnect() } catch (_: Throwable) {}
@@ -587,6 +605,12 @@ internal class SyncHttpTransport(
             log(true, "casMint err svc=${sanitizeUrlForLog(serviceUrl)}: ${e.javaClass.simpleName}: ${e.message}")
             CasTicketMintResult.NetworkError(e.message ?: "统一认证异常")
         }
+    }
+
+    private fun isCasLoginRedirect(url: String): Boolean {
+        val path = LoginTruthPolicy.pathOf(url).lowercase(Locale.US).trimEnd('/')
+        return path == "/authserver/login" || path.endsWith("/authserver/login") ||
+            path == "/cas/login" || path.endsWith("/cas/login")
     }
 
     private val casLoginEndpoint: String

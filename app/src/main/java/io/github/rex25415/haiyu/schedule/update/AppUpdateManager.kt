@@ -121,9 +121,16 @@ object AppUpdateManager {
     private val ALLOWED_MANIFEST_HOSTS = setOf("$REPO_OWNER.github.io", "github.com") + TRUSTED_MIRROR_HOSTS
     private val ALLOWED_APK_HOSTS = setOf("github.com") + TRUSTED_MIRROR_HOSTS
 
+    private const val GITHUB_USER_CONTENT_SUFFIX = ".githubusercontent.com"
+    private val DNS_LABEL_RE = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
     internal fun isAllowedGitHubUserContentHost(host: String): Boolean {
         val h = host.lowercase(Locale.US).trimEnd('.')
-        return h.endsWith(".githubusercontent.com") && h.length > ".githubusercontent.com".length
+        if (!h.endsWith(GITHUB_USER_CONTENT_SUFFIX) || h.length <= GITHUB_USER_CONTENT_SUFFIX.length) {
+            return false
+        }
+        val labels = h.removeSuffix(GITHUB_USER_CONTENT_SUFFIX).split('.')
+        return labels.isNotEmpty() && labels.all { DNS_LABEL_RE.matches(it) }
     }
 
     internal fun isAllowedUpdateUrl(rawUrl: String, allowedHostPredicate: (String) -> Boolean): Boolean {
