@@ -113,11 +113,9 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            // P1-1 / D12-3：权限弹窗期间进程可能被回收；Activity 重建后结果会在 AppStartup Ready 之前回到这里。
-            // 此时不得在主线程取仓库（getInstance 会 fail-fast），将恢复出的枚举动作与结果挂起，等 Ready 后由 HaiyuApp 消费一次。
-            if (AppStartup.readyOrNull() != null) {
-                ClassReminderScheduler.rescheduleNextReminder(applicationContext)
-            }
+            // P1-1 / D12-3 / CA-05：权限弹窗期间进程可能被回收；Activity 重建后结果会在 AppStartup Ready 之前回到这里。
+            // 此时不得在主线程取仓库（getInstance 会 fail-fast），将恢复出的枚举动作与结果挂起并写入 savedInstanceState，
+            // 统一交由 HaiyuApp 在 Ready 且解锁后消费一次（避免前置冗余重排提醒）。
             val action = pendingNotificationPermissionAction
             pendingNotificationPermissionAction = null
             if (action != null) {
@@ -150,6 +148,18 @@ class MainActivity : ComponentActivity() {
             pendingNotificationPermissionAction = NotificationPermissionAction.fromName(
                 savedInstanceState.getString(NotificationPermissionAction.STATE_KEY)
             )
+            val savedOutcomeAction = NotificationPermissionAction.fromName(
+                savedInstanceState.getString("pending_notif_outcome_action")
+            )
+            if (savedOutcomeAction != null && savedInstanceState.containsKey("pending_notif_outcome_granted")) {
+                val restoredToken = savedInstanceState.getLong("pending_notif_outcome_token", 1L).coerceAtLeast(1L)
+                nextNotificationOutcomeToken = maxOf(nextNotificationOutcomeToken, restoredToken)
+                pendingNotificationPermissionOutcome = NotificationPermissionOutcome(
+                    action = savedOutcomeAction,
+                    granted = savedInstanceState.getBoolean("pending_notif_outcome_granted"),
+                    token = restoredToken
+                )
+            }
         }
 
         setContent {
@@ -197,6 +207,11 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         pendingNotificationPermissionAction?.let { action ->
             outState.putString(NotificationPermissionAction.STATE_KEY, action.name)
+        }
+        pendingNotificationPermissionOutcome?.let { outcome ->
+            outState.putString("pending_notif_outcome_action", outcome.action.name)
+            outState.putBoolean("pending_notif_outcome_granted", outcome.granted)
+            outState.putLong("pending_notif_outcome_token", outcome.token)
         }
     }
 
@@ -247,10 +262,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        // 生命周期栅栏：离开前台前短等单次快照落盘（K-10：首次失败立即返回，避免主线程等待 1.5s 退避序列；
-        // pending 快照仍保留由 IO 线程继续退避与 onStart 补写）。
+        // 生命周期栅栏：离开前台前等待单次正常 fsync 落盘（K-10 / CA-04：waitForRetry=false 首次失败立即返回，
+        // 700ms 上限覆盖繁忙闪存正常单次写盘且远低于 ANR 阈值；pending 快照仍保留由 IO 线程继续退避与 onStart 补写）。
         super.onStop()
-        AppStartup.readyOrNull()?.flushBlocking(200L, waitForRetry = false)
+        AppStartup.readyOrNull()?.flushBlocking(700L, waitForRetry = false)
     }
 
     private fun requestNotificationPermissionIfNeeded(action: NotificationPermissionAction) {

@@ -406,8 +406,9 @@ fun HaiyuApp(
         )
     }
 
-    // D12-3 / K-03：权限弹窗期间若重建/回收，Ready 后在此一次性消费恢复出来的动作结果。
-    LaunchedEffect(notificationPermissionOutcome) {
+    // D12-3 / K-03 / CA-05：权限弹窗期间若重建/回收，Ready 且解锁后在此一次性消费恢复出来的动作结果。
+    LaunchedEffect(notificationPermissionOutcome, isAppLocked) {
+        if (isAppLocked) return@LaunchedEffect
         val outcome = notificationPermissionOutcome ?: return@LaunchedEffect
         ui.dispatchNotificationPermissionOutcome(outcome)
         onNotificationPermissionOutcomeConsumed()
@@ -943,6 +944,8 @@ fun HaiyuApp(
                                         }
                                     },
                                     openAgendaNonce = scheduleOpenAgendaNonce,
+                                    onConsumeOpenAgendaNonce = { scheduleOpenAgendaNonce = 0 },
+                                    onExportTimetableCsv = { weekNum -> ui.exportTimetableCsvAsync(weekNum) },
                                     onToggleCompactBanner = { ui.toggleCompactBanner() },
                                     onCopyCourseInfo = { summary -> ui.copyCourseInfo(summary) },
                                     onDismissScheduleTips = { ui.dismissScheduleTips() },
@@ -976,6 +979,7 @@ fun HaiyuApp(
                                     onDeleteExam = { id -> ui.deleteExam(id) },
                                     onToggleExamPin = { id -> ui.toggleExamPin(id) },
                                     onCopyExamsText = { ui.copyExamsText() },
+                                    onExportGradesCsv = { ui.exportGradesCsvAsync() },
                                     onJumpToExamWeek = { targetWeek ->
                                         scheduleRequestedWeek = targetWeek
                                         scheduleWeekNonce++

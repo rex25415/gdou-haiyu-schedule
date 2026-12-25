@@ -572,7 +572,7 @@ internal fun WeekGridScheduleView(
                                         drawCircle(
                                             color = nowIndicatorColor,
                                             radius = dotRadius,
-                                            center = Offset(dotRadius * 0.6f, lineY)
+                                            center = Offset(dotRadius, lineY)
                                         )
                                     }
                                 } else {

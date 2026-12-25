@@ -220,20 +220,23 @@ fun CourseSearchBottomSheet(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup()
+                modifier = Modifier.fillMaxWidth()
             ) {
-                CourseSearchSoftChip(
-                    label = "按课程聚合 (${groupedCourses.size}门)",
-                    selected = groupByCourse,
-                    onClick = { groupByCourse = true }
-                )
-                CourseSearchSoftChip(
-                    label = "按排课展开 (${filtered.size}条)",
-                    selected = !groupByCourse,
-                    onClick = { groupByCourse = false }
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.selectableGroup()
+                ) {
+                    CourseSearchSoftChip(
+                        label = "按课程聚合 (${groupedCourses.size}门)",
+                        selected = groupByCourse,
+                        onClick = { groupByCourse = true }
+                    )
+                    CourseSearchSoftChip(
+                        label = "按排课展开 (${filtered.size}条)",
+                        selected = !groupByCourse,
+                        onClick = { groupByCourse = false }
+                    )
+                }
                 if (selectedWeek != null) {
                     CourseSearchSoftChip(
                         label = "仅看第${selectedWeek}周",

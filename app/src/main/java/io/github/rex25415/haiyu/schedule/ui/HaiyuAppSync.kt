@@ -78,8 +78,8 @@ internal fun channelWriteBackPolicy(
 /**
  * 根同步协调器：持有「单飞 + generation 保护」的同步 lease，并承载快捷刷新的整段编排。
  *
- * 它不 remember、每个 composition 重建一次，所有状态都通过实时读写回调访问，
- * 因此语义与原 HaiyuApp 内联 local function 完全一致（回调触发时读取到的都是最新状态）。
+ * 在 HaiyuApp 根层通过 `remember` 复用实例，所有易变状态都经 `rememberUpdatedState` 实时读写回调访问，
+ * 避免无谓对象分配并保持回调触发时读取到的都是最新状态（K-12 / CA-08）。
  *
  * @param isSyncingProvider 实时读取 root 的 isJwSyncing
  * @param onSyncingChange 写回 root 的 isJwSyncing

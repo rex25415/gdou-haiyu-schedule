@@ -68,7 +68,7 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             }
             val launchPi = PendingIntent.getActivity(
                 context,
-                0,
+                40,
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )

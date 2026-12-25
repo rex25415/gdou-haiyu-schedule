@@ -330,10 +330,11 @@ class ArchitectureGuardTest {
                 main.contains("is AppBootState.Failed ->") && main.contains("is AppBootState.Ready ->") &&
                 main.contains("HaiyuBootShell(") && main.contains("HaiyuBootErrorShell(")
         )
-        // R13 K-10：onStop 仍只在 Ready 后 flush，但 waitForRetry=false + 200ms 上限避免主线程干等退避序列。
+        // R13 K-10 / CA-04：onStop 仍只在 Ready 后 flush；waitForRetry=false 首次失败立即返回，
+        // 700ms 上限覆盖繁忙闪存正常单次 fsync 且远低于 ANR 阈值。
         assertTrue(
             "onStop 只在 Ready 后 flush（且不阻塞主线程等待退避重试）",
-            main.contains("AppStartup.readyOrNull()?.flushBlocking(200L, waitForRetry = false)")
+            main.contains("AppStartup.readyOrNull()?.flushBlocking(700L, waitForRetry = false)")
         )
         assertTrue("onStart 只在 Ready 后 retryPersistNow", main.contains("AppStartup.readyOrNull()?.retryPersistNow()"))
         val permStart = main.indexOf("private val notificationPermissionLauncher")
@@ -341,9 +342,10 @@ class ArchitectureGuardTest {
         assertTrue("找不到 notificationPermissionLauncher", permStart >= 0 && permEnd > permStart)
         val permBlock = main.substring(permStart, permEnd)
         assertTrue(
-            "P1-1：权限结果回调必须先确认 AppStartup Ready 再重排提醒（进程死亡恢复时回调可能早于 Ready）",
-            permBlock.contains("AppStartup.readyOrNull() != null") &&
-                permBlock.contains("rescheduleNextReminder(applicationContext)")
+            "P1-1 / D12-3 / CA-05：权限结果回调不直接读仓库，而是挂起并持久化至 savedInstanceState，等 Ready 且解锁后由 HaiyuApp 消费重排",
+            !permBlock.contains("AppRepository.getInstance") &&
+                permBlock.contains("pendingNotificationPermissionOutcome =") &&
+                main.contains("pending_notif_outcome_action")
         )
         // 锁屏遮罩主题：HaiyuTheme 必须在 MainActivity gate 里包住 AppLockGuard（此前遮罩用 M3 默认浅底/紫）。
         val readyStart = main.indexOf("private fun HaiyuReadyContent(")

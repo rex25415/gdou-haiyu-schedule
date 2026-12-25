@@ -63,6 +63,8 @@ internal fun splitExamDetailTitle(courseName: String, examType: String): Pair<St
         if (cleanTitle.isNotBlank() && suffix.isNotBlank()) {
             val combinedType = if (trimmedType != "考试" && !trimmedType.contains(suffix)) {
                 "$trimmedType · $suffix"
+            } else if (trimmedType != "考试") {
+                trimmedType
             } else {
                 suffix
             }
