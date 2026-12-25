@@ -233,7 +233,9 @@ internal fun AcademicExamsPane(
                                 .height(2.dp)
                                 .clip(RoundedCornerShape(1.dp)),
                             color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            gapSize = 0.dp,
+                            drawStopIndicator = {}
                         )
                     }
                 }
@@ -455,7 +457,7 @@ private fun AcademicExamCard(
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
                                 ),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                                     .clickable(role = Role.Button, onClickLabel = "跳到第${weekJumpTarget}周课表") {
                                         onJumpToExamWeek?.invoke(weekJumpTarget)
@@ -754,7 +756,7 @@ internal fun AddExamDialog(
                                 shape = RoundedCornerShape(8.dp),
                                 border = if (sel) null else BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .selectable(selected = sel, role = Role.RadioButton) {
                                         name = presetName

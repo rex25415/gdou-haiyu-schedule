@@ -33,11 +33,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,8 +117,10 @@ fun ScheduleToolboxBottomSheet(
     onExportTimetableCsv: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val repo = remember(context) { AppRepository.getInstance(context) }
-    val currentSnapshot by repo.state.collectAsState()
+    val appContext = remember(context) { context.applicationContext }
+    val coroutineScope = rememberCoroutineScope()
+    val repo = remember(appContext) { AppRepository.getInstance(appContext) }
+    val currentSnapshot by repo.state.collectAsStateWithLifecycle()
     // 组合期不读盘：先取内存预热结果；若冷启动预热未完成，再在 IO 线程异步补齐磁盘缓存。
     var cachedFeed by remember(context) { mutableStateOf(CampusOfficialService.peekMemoryFeed()) }
     LaunchedEffect(context) {
@@ -129,12 +135,17 @@ fun ScheduleToolboxBottomSheet(
         if (onExportTimetableCsv != null) {
             onExportTimetableCsv.invoke()
         } else {
-            val ok = CsvExporter.exportTimetableCsvAndShare(context, repo.state.value)
-            Toast.makeText(
-                context,
-                if (ok) "已生成课表 CSV，请选择保存或发送" else "导出课表 CSV 失败，请稍后重试",
-                Toast.LENGTH_SHORT
-            ).show()
+            val snapshotCopy = repo.state.value
+            coroutineScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    CsvExporter.exportTimetableCsvAndShare(appContext, snapshotCopy)
+                }
+                Toast.makeText(
+                    appContext,
+                    if (ok) "已生成课表 CSV，请选择保存或发送" else "导出课表 CSV 失败，请稍后重试",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -267,7 +278,7 @@ fun ScheduleToolboxBottomSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("课表打理与分享")
+                ToolboxSectionTitle("课表打理与互传")
                 ToolboxTileRow(organizeRow)
             }
 

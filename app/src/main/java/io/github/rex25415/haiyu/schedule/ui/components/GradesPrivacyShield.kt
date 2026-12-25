@@ -85,8 +85,13 @@ internal fun GradesPrivacyShieldCard(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = HaiyuEditorial.PageHorizontal, vertical = 24.dp),
-        verticalArrangement = Arrangement.Center,
+            .padding(
+                start = HaiyuEditorial.PageHorizontal,
+                end = HaiyuEditorial.PageHorizontal,
+                top = 36.dp,
+                bottom = 24.dp
+            ),
+        verticalArrangement = Arrangement.Top,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         EditorialCard(

@@ -60,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -89,6 +90,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.CsvExporter
+import io.github.rex25415.haiyu.schedule.data.semesterSortRank
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
@@ -204,17 +209,24 @@ internal fun AcademicGradesPane(
     onExportGradesCsv: (() -> Unit)? = null
 ) {
     val exportContext = LocalContext.current
-    val exportRepo = remember(exportContext) { AppRepository.getInstance(exportContext) }
+    val exportAppContext = remember(exportContext) { exportContext.applicationContext }
+    val exportScope = rememberCoroutineScope()
+    val exportRepo = remember(exportAppContext) { AppRepository.getInstance(exportAppContext) }
     val exportGradesCsv: () -> Unit = {
         if (onExportGradesCsv != null) {
             onExportGradesCsv.invoke()
         } else {
-            val ok = CsvExporter.exportGradesCsvAndShare(exportContext, exportRepo.state.value)
-            Toast.makeText(
-                exportContext,
-                if (ok) "已生成成绩 CSV，请选择保存或发送（含我的备注）" else "导出成绩 CSV 失败，请稍后重试",
-                Toast.LENGTH_SHORT
-            ).show()
+            val snapshotCopy = exportRepo.state.value
+            exportScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    CsvExporter.exportGradesCsvAndShare(exportAppContext, snapshotCopy)
+                }
+                Toast.makeText(
+                    exportAppContext,
+                    if (ok) "已生成成绩 CSV，请选择保存或发送（含我的备注）" else "导出成绩 CSV 失败，请稍后重试",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
     if (shouldHideGradesForPrivacy(privacyShieldEnabled, gradesRevealed)) {
@@ -262,7 +274,15 @@ internal fun AcademicGradesPane(
     // 注意：grades 为空但已有等级考/实践记录时不能在这里提前 return，否则下方「更多」菜单里的等级考/实践入口永远展示不到。
 
     val termTags = remember(grades) {
-        listOf("全部学期") + grades.map { "${it.academicYear} ${it.semester}" }.distinct().sortedDescending()
+        listOf("全部学期") + grades
+            .map { it.academicYear.trim() to it.semester.trim() }
+            .distinct()
+            .sortedWith(
+                compareByDescending<Pair<String, String>> { it.first }
+                    .thenByDescending { semesterSortRank(it.second) }
+                    .thenByDescending { it.second }
+            )
+            .map { "${it.first} ${it.second}" }
     }
     // U5：成绩页筛选 / 口径 / 搜索状态用 rememberSaveable，配合 AcademicScreen 的
     // rememberSaveableStateHolder：切到考试/作业再切回成绩时保持原筛选与搜索。
@@ -308,9 +328,14 @@ internal fun AcademicGradesPane(
 
     val groupedByTerm = remember(filtered) {
         filtered
-            .groupBy { "${it.academicYear} ${it.semester}" }
+            .groupBy { "${it.academicYear.trim()} ${it.semester.trim()}" }
             .entries
-            .sortedByDescending { it.key }
+            .sortedWith(
+                compareByDescending<Map.Entry<String, List<GradeItem>>> { it.value.firstOrNull()?.academicYear?.trim().orEmpty() }
+                    .thenByDescending { semesterSortRank(it.value.firstOrNull()?.semester.orEmpty()) }
+                    .thenByDescending { it.value.firstOrNull()?.semester?.trim().orEmpty() }
+                    .thenByDescending { it.key }
+            )
     }
 
     val metrics = remember(filtered, calcMode) {
