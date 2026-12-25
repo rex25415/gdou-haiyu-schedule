@@ -251,15 +251,37 @@ class GdouNativeSyncEngine(
     private suspend fun mintCasServiceTicket(serviceUrl: String, timeoutMs: Int = 8_000): CasTicketMintResult =
         transport.mintCasServiceTicket(serviceUrl, timeoutMs)
 
-    private suspend fun ensureWebVpnTicketFromCas(): HttpOutcome? {
+    private sealed class WebVpnTicketEnsureResult {
+        data class Redeemed(val outcome: HttpOutcome) : WebVpnTicketEnsureResult()
+        data class Mfa(val mfaUrl: String) : WebVpnTicketEnsureResult()
+        data class NeedsLogin(val reason: String = "请完成广东海洋大学统一身份认证") : WebVpnTicketEnsureResult()
+        data class NetworkError(val message: String) : WebVpnTicketEnsureResult()
+    }
+
+    private fun htmlHintWithFallback(page: GdouSyncHtmlParser.HtmlPageAnalysis, fallbackMsg: String): String = when {
+        page.evalIntercept -> "需先在正方教务页确认通知或完成教学评价后再同步"
+        page.authExpired -> "登录状态已过期，请重新登录"
+        page.permissionHint -> "教务当前暂未开放该查询入口"
+        else -> fallbackMsg.ifBlank { "教务返回了非数据页，请稍后重试" }
+    }
+
+    private suspend fun ensureWebVpnTicketFromCas(): WebVpnTicketEnsureResult {
         val webVpnService = "${webVpnRootUrl()}/login?cas_login=true"
         return when (val minted = mintCasServiceTicket(webVpnService)) {
             is CasTicketMintResult.Ticket -> {
                 val redeemUrl = "${webVpnRootUrl()}/login?cas_login=true&ticket=${urlEncode(minted.ticket)}"
-                executeHttp(urlStr = redeemUrl, method = "GET", channel = SyncChannel.WEBVPN, timeoutMs = 8_000)
+                val resp = executeHttp(urlStr = redeemUrl, method = "GET", channel = SyncChannel.WEBVPN, timeoutMs = 8_000)
+                when {
+                    resp.isMfa -> WebVpnTicketEnsureResult.Mfa(resp.finalUrl)
+                    resp.networkError -> WebVpnTicketEnsureResult.NetworkError(
+                        resp.errorDetail.ifBlank { "暂未连通学校 WebVPN，请检查网络或切换通道" }
+                    )
+                    else -> WebVpnTicketEnsureResult.Redeemed(resp)
+                }
             }
-            is CasTicketMintResult.Mfa -> HttpOutcome(302, minted.mfaUrl, "", "", authExpired = true, isMfa = true)
-            else -> null
+            is CasTicketMintResult.Mfa -> WebVpnTicketEnsureResult.Mfa(minted.mfaUrl)
+            CasTicketMintResult.NeedsLogin -> WebVpnTicketEnsureResult.NeedsLogin()
+            is CasTicketMintResult.NetworkError -> WebVpnTicketEnsureResult.NetworkError(minted.message)
         }
     }
 
@@ -282,7 +304,7 @@ class GdouNativeSyncEngine(
         if (channel == SyncChannel.WFW_LEGACY) {
             ensureWfwJwProxyCookies()
         }
-        val bodyTitle = TITLE_RE.find(resp.body)?.groupValues?.getOrNull(1)?.replace(WS_RE, " ")?.trim().orEmpty().take(40)
+        val bodyTitle = TITLE_RE.find(resp.body.take(8192))?.groupValues?.getOrNull(1)?.replace(WS_RE, " ")?.trim().orEmpty().take(40)
         engineLog(
             warn = resp.networkError || resp.authExpired || resp.statusCode !in 200..299 || channel == SyncChannel.WFW_LEGACY,
             msg = "redeemJw ch=${channel.name} code=${resp.statusCode} netErr=${resp.networkError} authExp=${resp.authExpired} final=${sanitizeUrlForLog(resp.finalUrl)} title=[$bodyTitle] len=${resp.body.length}"
@@ -385,36 +407,64 @@ class GdouNativeSyncEngine(
                         )
                     }
                     if (!hasVpnTicket && hasCasTgc) {
-                        val ssoResp = ensureWebVpnTicketFromCas()
-                        if (ssoResp?.isWebVpnDenied == true) {
-                            clearStaleWebVpnTicket()
-                            invalidateSessionCache(channel)
-                            if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
-                                val fallback = establishOrVerifySession(
-                                    channel = SyncChannel.WFW_LEGACY,
-                                    forceReverify = true,
-                                    allowAutoWfwFailover = false,
-                                    allowLegacyWfw = true
-                                )
-                                if (fallback is SessionCheckResult.Ready) {
-                                    return@withContext fallback
+                        when (val vpnEnsure = ensureWebVpnTicketFromCas()) {
+                            is WebVpnTicketEnsureResult.Redeemed -> {
+                                val ssoResp = vpnEnsure.outcome
+                                if (ssoResp.isWebVpnDenied) {
+                                    clearStaleWebVpnTicket()
+                                    invalidateSessionCache(channel)
+                                    if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
+                                        val fallback = establishOrVerifySession(
+                                            channel = SyncChannel.WFW_LEGACY,
+                                            forceReverify = true,
+                                            allowAutoWfwFailover = false,
+                                            allowLegacyWfw = true
+                                        )
+                                        if (fallback is SessionCheckResult.Ready) {
+                                            return@withContext fallback
+                                        }
+                                    }
+                                    return@withContext SessionCheckResult.NeedsAuth(
+                                        channel = channel,
+                                        resumeUrl = ssoResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
+                                        reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
+                                        isWebVpnDenied = true
+                                    )
+                                }
+                                if (ssoResp.authExpired && !hasWebVpnTicketCookie()) {
+                                    invalidateSessionCache(channel)
+                                    return@withContext SessionCheckResult.NeedsAuth(
+                                        channel = channel,
+                                        resumeUrl = resolveInteractiveResumeUrl(channel, ssoResp.finalUrl),
+                                        reason = "请完成广东海洋大学统一身份认证"
+                                    )
                                 }
                             }
-                            return@withContext SessionCheckResult.NeedsAuth(
-                                channel = channel,
-                                resumeUrl = ssoResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
-                                isWebVpnDenied = true
-                            )
-                        }
-                        if (ssoResp?.isMfa == true) {
-                            invalidateSessionCache(channel)
-                            return@withContext SessionCheckResult.NeedsAuth(
-                                channel = channel,
-                                resumeUrl = ssoResp.finalUrl,
-                                reason = "学校统一认证需要完成二次安全验证（企业微信/短信）",
-                                isMfa = true
-                            )
+                            is WebVpnTicketEnsureResult.Mfa -> {
+                                invalidateSessionCache(channel)
+                                return@withContext SessionCheckResult.NeedsAuth(
+                                    channel = channel,
+                                    resumeUrl = vpnEnsure.mfaUrl,
+                                    reason = "学校统一认证需要完成二次安全验证（企业微信/短信）",
+                                    isMfa = true
+                                )
+                            }
+                            is WebVpnTicketEnsureResult.NeedsLogin -> {
+                                invalidateSessionCache(channel)
+                                recordDiagnostic("校验连接", channel, startMs, false, vpnEnsure.reason)
+                                return@withContext SessionCheckResult.NeedsAuth(
+                                    channel = channel,
+                                    resumeUrl = channel.authStartUrl(),
+                                    reason = vpnEnsure.reason
+                                )
+                            }
+                            is WebVpnTicketEnsureResult.NetworkError -> {
+                                recordDiagnostic("校验连接", channel, startMs, false, vpnEnsure.message)
+                                return@withContext SessionCheckResult.NetworkError(
+                                    channel = channel,
+                                    message = vpnEnsure.message
+                                )
+                            }
                         }
                     }
                 }
@@ -461,9 +511,23 @@ class GdouNativeSyncEngine(
             executeHttp(urlStr = url, method = "GET", channel = channel, timeoutMs = 10_000)
         }
 
+        var analyzedResp: HttpOutcome? = null
+        var respPageAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+        fun currentRespAnalysis(): GdouSyncHtmlParser.HtmlPageAnalysis {
+            val cur = resp
+            if (analyzedResp === cur && respPageAnalysis != null) return respPageAnalysis!!
+            return GdouSyncHtmlParser.analyzeHtmlPage(
+                cur.body,
+                "教务返回了无法识别的页面，请稍后重试"
+            ).also {
+                analyzedResp = cur
+                respPageAnalysis = it
+            }
+        }
+
         // Headless CAS ST renewal if JW JSESSIONID (or outer WebVPN ticket) expired while first-party CASTGC is still valid
         val initialExpired = !resp.networkError && !resp.isMfa && !resp.isWebVpnDenied &&
-            (isAuthExpiredHttpOutcome(resp) || isAuthExpiredHtml(resp.body))
+            (isAuthExpiredHttpOutcome(resp) { currentRespAnalysis() } || (resp.body.isNotBlank() && currentRespAnalysis().authExpired))
         if (initialExpired && casBridgeEnabled() && hasDirectCasTgc()) {
             engineLog(msg = "verifyInitialExpired ch=${channel.name} code=${resp.statusCode} final=${sanitizeUrlForLog(resp.finalUrl)} -> casRenew")
             when (channel) {
@@ -481,36 +545,56 @@ class GdouNativeSyncEngine(
                         try { URI(resp.finalUrl).path.orEmpty().trimEnd('/') == "/login" } catch (_: Exception) { false }
                     if (bouncedToVpnLogin || !hasWebVpnTicketCookie()) {
                         clearStaleWebVpnTicket()
-                        val vpnResp = ensureWebVpnTicketFromCas()
-                        if (vpnResp?.isWebVpnDenied == true) {
-                            clearStaleWebVpnTicket()
-                            invalidateSessionCache(channel)
-                            if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
-                                val fallback = establishOrVerifySession(
-                                    channel = SyncChannel.WFW_LEGACY,
-                                    forceReverify = true,
-                                    allowAutoWfwFailover = false,
-                                    allowLegacyWfw = true
-                                )
-                                if (fallback is SessionCheckResult.Ready) {
-                                    return@withContext fallback
+                        when (val vpnEnsure = ensureWebVpnTicketFromCas()) {
+                            is WebVpnTicketEnsureResult.Redeemed -> {
+                                val vpnResp = vpnEnsure.outcome
+                                if (vpnResp.isWebVpnDenied) {
+                                    clearStaleWebVpnTicket()
+                                    invalidateSessionCache(channel)
+                                    if (channel == SyncChannel.WEBVPN && allowAutoWfwFailover && hasDirectCasTgc()) {
+                                        val fallback = establishOrVerifySession(
+                                            channel = SyncChannel.WFW_LEGACY,
+                                            forceReverify = true,
+                                            allowAutoWfwFailover = false,
+                                            allowLegacyWfw = true
+                                        )
+                                        if (fallback is SessionCheckResult.Ready) {
+                                            return@withContext fallback
+                                        }
+                                    }
+                                    return@withContext SessionCheckResult.NeedsAuth(
+                                        channel = channel,
+                                        resumeUrl = vpnResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
+                                        reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
+                                        isWebVpnDenied = true
+                                    )
                                 }
                             }
-                            return@withContext SessionCheckResult.NeedsAuth(
-                                channel = channel,
-                                resumeUrl = vpnResp.finalUrl.ifBlank { "${webVpnRootUrl()}/wengine-vpn/denied" },
-                                reason = OffCampusLoginCopy.WEBVPN_DENIED_REASON,
-                                isWebVpnDenied = true
-                            )
-                        }
-                        if (vpnResp?.isMfa == true) {
-                            invalidateSessionCache(channel)
-                            return@withContext SessionCheckResult.NeedsAuth(
-                                channel = channel,
-                                resumeUrl = vpnResp.finalUrl,
-                                reason = "学校统一认证需要完成二次安全验证（企业微信/短信）",
-                                isMfa = true
-                            )
+                            is WebVpnTicketEnsureResult.Mfa -> {
+                                invalidateSessionCache(channel)
+                                return@withContext SessionCheckResult.NeedsAuth(
+                                    channel = channel,
+                                    resumeUrl = vpnEnsure.mfaUrl,
+                                    reason = "学校统一认证需要完成二次安全验证（企业微信/短信）",
+                                    isMfa = true
+                                )
+                            }
+                            is WebVpnTicketEnsureResult.NeedsLogin -> {
+                                invalidateSessionCache(channel)
+                                recordDiagnostic("校验连接", channel, startMs, false, vpnEnsure.reason)
+                                return@withContext SessionCheckResult.NeedsAuth(
+                                    channel = channel,
+                                    resumeUrl = channel.authStartUrl(),
+                                    reason = vpnEnsure.reason
+                                )
+                            }
+                            is WebVpnTicketEnsureResult.NetworkError -> {
+                                recordDiagnostic("校验连接", channel, startMs, false, vpnEnsure.message)
+                                return@withContext SessionCheckResult.NetworkError(
+                                    channel = channel,
+                                    message = vpnEnsure.message
+                                )
+                            }
                         }
                     }
                     when (val jwTicket = mintCasServiceTicket(GdouSyncScript.URL_JW_SSO_SERVICE)) {
@@ -604,7 +688,7 @@ class GdouNativeSyncEngine(
                 isMfa = true
             )
         }
-        if (isAuthExpiredHttpOutcome(resp) || isAuthExpiredHtml(resp.body)) {
+        if (isAuthExpiredHttpOutcome(resp) { currentRespAnalysis() } || (resp.body.isNotBlank() && currentRespAnalysis().authExpired)) {
             if (channel == SyncChannel.WEBVPN) {
                 val vpnHost = GdouSyncScript.extractHostLower(webVpnRootUrl())
                 val finalHost = GdouSyncScript.extractHostLower(resp.finalUrl)
@@ -641,10 +725,11 @@ class GdouNativeSyncEngine(
             // 它没有 cdNav 菜单，但属于已认证会话下的已知 JW 页面，此时其它教务端点仍可正常同步。
             // 因此把已知评教拦截页视为「会话有效（降级 Ready）」；只有完全无法识别的 200（系统维护/空壳等）
             // 才 fail-closed，不写 warm（SYNC-03 按真机证据修订）。
-            val isKnownEvalGatePage = isEvalInterceptHtml(resp.body)
-            val hasJwEvidence = hasJwModuleDom(resp.body) || discovered.dynamicLinks.isNotEmpty() || isKnownEvalGatePage
+            val page = currentRespAnalysis()
+            val isKnownEvalGatePage = page.evalIntercept
+            val hasJwEvidence = page.hasJw || discovered.dynamicLinks.isNotEmpty() || isKnownEvalGatePage
             if (!hasJwEvidence) {
-                val hint = classifyNonJsonHtml(resp.body, "教务返回了无法识别的页面，请稍后重试")
+                val hint = htmlHintWithFallback(page, "教务返回了无法识别的页面，请稍后重试")
                 recordDiagnostic("校验连接", channel, startMs, false, hint)
                 engineLog(
                     warn = true,
@@ -652,11 +737,11 @@ class GdouNativeSyncEngine(
                 )
                 return@withContext SessionCheckResult.NetworkError(channel, hint)
             }
-            if (isKnownEvalGatePage && discovered.dynamicLinks.isEmpty() && !hasJwModuleDom(resp.body)) {
+            if (isKnownEvalGatePage && discovered.dynamicLinks.isEmpty() && !page.hasJw) {
                 engineLog(
                     warn = true,
                     msg = "verifyEvalGateAccepted ch=${channel.name} len=${resp.body.length} hint=${
-                        classifyNonJsonHtml(resp.body, "")
+                        htmlHintWithFallback(page, "")
                     }"
                 )
             }
@@ -773,10 +858,14 @@ class GdouNativeSyncEngine(
      * 只有 2xx、非空、非认证/评教页面且能解析出 xnm/xqm 两个 select 时才返回 payload。
      * 其余一切情况返回 null，由调用方回退到旧的「菜单发现 + 多候选」流程并沿用原有错误语义。
      */
-    private fun parseDirectTermOptionsPayload(resp: HttpOutcome): TermOptionsPayload? {
-        if (resp.networkError || isAuthExpiredHttpOutcome(resp)) return null
+    private fun parseDirectTermOptionsPayload(
+        resp: HttpOutcome,
+        analysis: () -> GdouSyncHtmlParser.HtmlPageAnalysis
+    ): TermOptionsPayload? {
+        if (resp.networkError || isAuthExpiredHttpOutcome(resp, analysis)) return null
         if (resp.statusCode !in 200..299 || resp.body.isBlank()) return null
-        if (isEvalInterceptHtml(resp.body) || isAuthExpiredHtml(resp.body)) return null
+        val page = analysis()
+        if (page.evalIntercept || page.authExpired) return null
         return GdouSyncHtmlParser.buildTermOptionsPayload(resp.body)
     }
 
@@ -830,19 +919,22 @@ class GdouNativeSyncEngine(
             // 命中有效 options 就直接返回；任何非成功/无效页面（HTTP 错误、空响应、认证/MFA/WebVPN、
             // 评教拦截、无 select 的页面、网络错误）都原样回退下面的旧流程，由它给出与旧版一致的错误语义。
             val directResp = executeHttp(buildJwUrl(channel, GdouSyncEndpoints.TERM_OPTIONS), "GET", channel)
-            val directPayload = parseDirectTermOptionsPayload(directResp)
+            var directAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+            fun directPageAnalysis(): GdouSyncHtmlParser.HtmlPageAnalysis =
+                directAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(directResp.body).also { directAnalysis = it }
+            val directPayload = parseDirectTermOptionsPayload(directResp, ::directPageAnalysis)
             if (directPayload != null) {
                 markTermOptionsVerified(channel, directPayload)
                 return@withContext NativeCallResult.Success(directPayload)
             }
-            // 回退：先做菜单发现（旧流程的顺序），并把刚才直连的响应作为第一候选的预取结果消费，
-            // 不重复请求同一默认端点——失败路径的请求数与旧版持平，不会因“直连优先”而翻倍。
+            // 回退：先做菜单发现（旧流程的顺序），并把刚才直连的响应及已缓存分析结果作为第一候选的预取结果消费，
+            // 不重复请求同一默认端点也不重复提取 HTML。
             val menu = ensureMenuEndpoints(channel)
             val eps = LinkedHashSet<String>().apply {
                 add(GdouSyncEndpoints.TERM_OPTIONS)
                 addAll(menu.scheduleIndexEps)
             }
-            var prefetchedDefaultResp: HttpOutcome? = directResp
+            var prefetchedDefaultResp: Pair<HttpOutcome, GdouSyncHtmlParser.HtmlPageAnalysis?>? = directResp to directAnalysis
             var authOutcome: NativeCallResult.AuthExpired? = null
             var evalHint: String? = null
             var sawNetworkError = false
@@ -852,18 +944,21 @@ class GdouNativeSyncEngine(
 
             for (ep in eps) {
                 currentCoroutineContext().ensureActive()
-                val resp = if (prefetchedDefaultResp != null) {
+                val (resp, preAnalysis) = if (prefetchedDefaultResp != null) {
                     val prefetched = prefetchedDefaultResp
                     prefetchedDefaultResp = null
                     prefetched
                 } else {
-                    executeHttp(buildJwUrl(channel, ep), "GET", channel)
+                    executeHttp(buildJwUrl(channel, ep), "GET", channel) to null
                 }
+                var respAnalysis = preAnalysis
+                fun pageAnalysis(): GdouSyncHtmlParser.HtmlPageAnalysis =
+                    respAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(resp.body).also { respAnalysis = it }
                 if (resp.networkError) {
                     sawNetworkError = true
                     continue
                 }
-                if (isAuthExpiredHttpOutcome(resp)) {
+                if (isAuthExpiredHttpOutcome(resp) { pageAnalysis() }) {
                     invalidateSessionCache(channel)
                     authOutcome = NativeCallResult.AuthExpired(
                         resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
@@ -880,8 +975,8 @@ class GdouNativeSyncEngine(
                     // 全部候选都失败时再把“未开放/无权限”等映射结果交给 UI，而不是误报 fallback 成功。
                     sawHttpFailure = true
                     if (httpFailureHint.isEmpty()) {
-                        httpFailureHint = classifyNonJsonHtml(
-                            resp.body,
+                        httpFailureHint = htmlHintWithFallback(
+                            pageAnalysis(),
                             "教务服务响应异常（HTTP ${resp.statusCode}），请稍后重试"
                         )
                     }
@@ -890,15 +985,16 @@ class GdouNativeSyncEngine(
                 if (resp.body.isBlank()) {
                     sawHttpFailure = true
                     if (httpFailureHint.isEmpty()) {
-                        httpFailureHint = classifyNonJsonHtml(resp.body, "教务返回了空页面，请稍后重试")
+                        httpFailureHint = "教务返回了空页面，请稍后重试"
                     }
                     continue
                 }
-                if (resp.body.isNotBlank() && isEvalInterceptHtml(resp.body)) {
-                    evalHint = classifyNonJsonHtml(resp.body, "")
+                val page = pageAnalysis()
+                if (page.evalIntercept) {
+                    evalHint = htmlHintWithFallback(page, "")
                     continue
                 }
-                if (resp.body.isNotBlank() && isAuthExpiredHtml(resp.body)) {
+                if (page.authExpired) {
                     invalidateSessionCache(channel)
                     authOutcome = NativeCallResult.AuthExpired(
                         resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
@@ -906,24 +1002,22 @@ class GdouNativeSyncEngine(
                     )
                     continue
                 }
-                if (resp.statusCode in 200..299 && resp.body.isNotBlank()) {
-                    val payload = GdouSyncHtmlParser.buildTermOptionsPayload(resp.body)
-                    if (payload != null) {
-                        markTermOptionsVerified(channel, payload)
-                        return@withContext NativeCallResult.Success(payload)
-                    }
-                    // 只有确认是已登录 JW 页面（含 cdNav/xnm/xqm/clickMenu 等模块 DOM）但服务端省略了 select 时，
-                    // 才允许落到下面的启发式 fallback；未知 200 页（维护页/改版页/空壳）必须 fail-closed（SYNC-06）。
-                    if (hasJwModuleDom(resp.body)) {
-                        sawJwPage = true
-                    } else {
-                        sawHttpFailure = true
-                        if (httpFailureHint.isEmpty()) {
-                            httpFailureHint = classifyNonJsonHtml(
-                                resp.body,
-                                "教务返回了无法识别的学年学期页面，请稍后重试"
-                            )
-                        }
+                val payload = GdouSyncHtmlParser.buildTermOptionsPayload(resp.body)
+                if (payload != null) {
+                    markTermOptionsVerified(channel, payload)
+                    return@withContext NativeCallResult.Success(payload)
+                }
+                // 只有确认是已登录 JW 页面（含 cdNav/xnm/xqm/clickMenu 等模块 DOM）但服务端省略了 select 时，
+                // 才允许落到下面的启发式 fallback；未知 200 页（维护页/改版页/空壳）必须 fail-closed（SYNC-06）。
+                if (page.hasJw) {
+                    sawJwPage = true
+                } else {
+                    sawHttpFailure = true
+                    if (httpFailureHint.isEmpty()) {
+                        httpFailureHint = htmlHintWithFallback(
+                            page,
+                            "教务返回了无法识别的学年学期页面，请稍后重试"
+                        )
                     }
                 }
             }
@@ -1599,37 +1693,49 @@ class GdouNativeSyncEngine(
             kbDef.await() to semDef.await()
         }
 
+        var analyzedKbResp: HttpOutcome? = null
+        var kbAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+        fun kbPageAnalysis(): GdouSyncHtmlParser.HtmlPageAnalysis {
+            val cur = kbResp
+            if (analyzedKbResp === cur && kbAnalysis != null) return kbAnalysis!!
+            return GdouSyncHtmlParser.analyzeHtmlPage(
+                cur.body,
+                "教务当前未返回课表数据，请确认已完成登录或评教后重试"
+            ).also {
+                analyzedKbResp = cur
+                kbAnalysis = it
+            }
+        }
         val kbTrimmed = kbResp.body.trim()
         val kbIsJson = kbResp.statusCode in 200..299 && (kbTrimmed.startsWith("{") || kbTrimmed.startsWith("["))
-        if (!kbIsJson && !kbResp.authExpired && !kbResp.isMfa && !kbResp.isWebVpnDenied && !kbResp.networkError) {
-            // Pre-warm schedule index once and retry discovered endpoints
-            executeHttp(buildJwUrl(channel, GdouSyncEndpoints.TERM_OPTIONS), "GET", channel)
-            val discovered = ensureMenuEndpoints(channel)
-            val retryEps = LinkedHashSet<String>().apply {
-                add("/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151")
-                addAll(discovered.scheduleDataEps)
-            }
-            for (ep in retryEps) {
-                currentCoroutineContext().ensureActive()
-                val retried = executeHttp(buildJwUrl(channel, ep), "POST", channel, formBody = formBody, expectJson = true)
-                val t = retried.body.trim()
-                if ((retried.statusCode in 200..299 && (t.startsWith("{") || t.startsWith("["))) ||
-                    retried.authExpired || retried.isMfa || retried.isWebVpnDenied
-                ) {
-                    kbResp = retried
-                    break
+        if (!kbIsJson && !kbResp.networkError) {
+            val initialKbExpired = isAuthExpiredHttpOutcome(kbResp) { kbPageAnalysis() } ||
+                (kbTrimmed.isNotEmpty() && kbPageAnalysis().authExpired)
+            val initialKbEval = !initialKbExpired && kbTrimmed.isNotEmpty() && kbPageAnalysis().evalIntercept
+            if (!initialKbExpired && !initialKbEval) {
+                // Pre-warm schedule index once and retry discovered endpoints
+                executeHttp(buildJwUrl(channel, GdouSyncEndpoints.TERM_OPTIONS), "GET", channel)
+                val discovered = ensureMenuEndpoints(channel)
+                val retryEps = LinkedHashSet<String>().apply {
+                    add("/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151")
+                    addAll(discovered.scheduleDataEps)
+                }
+                for (ep in retryEps) {
+                    currentCoroutineContext().ensureActive()
+                    val retried = executeHttp(buildJwUrl(channel, ep), "POST", channel, formBody = formBody, expectJson = true)
+                    val t = retried.body.trim()
+                    if ((retried.statusCode in 200..299 && (t.startsWith("{") || t.startsWith("["))) ||
+                        retried.authExpired || retried.isMfa || retried.isWebVpnDenied
+                    ) {
+                        kbResp = retried
+                        break
+                    }
                 }
             }
         }
 
         val raw = kbResp.body
         val trimmed = raw.trim()
-        var kbAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
-        fun kbPageAnalysis(): GdouSyncHtmlParser.HtmlPageAnalysis =
-            kbAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(
-                raw,
-                "教务当前未返回课表数据，请确认已完成登录或评教后重试"
-            ).also { kbAnalysis = it }
         if (isAuthExpiredHttpOutcome(kbResp) { kbPageAnalysis() }) {
             invalidateSessionCache(channel)
             return@withContext NativeCallResult.AuthExpired(
@@ -2074,11 +2180,23 @@ class GdouNativeSyncEngine(
 
         if (workingEp != null && semesterCode.isNotEmpty()) {
             val (yearRes, yearExams) = queryExamsOnce(workingEp, academicYear, "")
-            if (yearRes.ok && yearExams.isNotEmpty()) return@withContext NativeCallResult.Success(yearExams)
+            if (yearRes.ok && yearExams.isNotEmpty()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
+                    cacheRepo.workingExamEpCache[channel] = workingEp
+                    warmEndpointStore?.saveExamEndpoint(channel, workingEp)
+                }
+                return@withContext NativeCallResult.Success(yearExams)
+            }
         }
         if (workingEp != null) {
             val (allRes, allExams) = queryExamsOnce(workingEp, "", "")
-            if (allRes.ok && allExams.isNotEmpty()) return@withContext NativeCallResult.Success(allExams)
+            if (allRes.ok && allExams.isNotEmpty()) {
+                sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
+                    cacheRepo.workingExamEpCache[channel] = workingEp
+                    warmEndpointStore?.saveExamEndpoint(channel, workingEp)
+                }
+                return@withContext NativeCallResult.Success(allExams)
+            }
             return@withContext NativeCallResult.Failure("教务已联通，当前学期暂未公布考场安排")
         }
         if (evalIntercept && htmlHint.isNotEmpty()) return@withContext NativeCallResult.EvalIntercept(htmlHint)
@@ -2136,7 +2254,7 @@ class GdouNativeSyncEngine(
     ) {
         withContext(Dispatchers.IO) {
         val queryStartMs = System.currentTimeMillis()
-        val w = weekNumber.coerceIn(1, 25)
+        val w = weekNumber.coerceIn(1, 30)
         val d = dayOfWeek.coerceIn(1, 7)
         val s1 = startSection.coerceIn(1, 12)
         val s2 = endSection.coerceIn(s1, 12)
@@ -2228,10 +2346,9 @@ class GdouNativeSyncEngine(
             intersected[key] = item
         }
         sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
-            if (emptyRoomQueryCache.size >= 16) {
-                emptyRoomQueryCache.clear()
-            }
-            emptyRoomQueryCache[queryCacheKey] = System.currentTimeMillis() to intersected
+            val nowMs = System.currentTimeMillis()
+            evictEmptyRoomQueryCacheIfNeeded(emptyRoomQueryCache, queryCacheKey, nowMs)
+            emptyRoomQueryCache[queryCacheKey] = nowMs to intersected
         }
         formatRoomResult(intersected, fromCache = false)
         }
@@ -2275,7 +2392,7 @@ class GdouNativeSyncEngine(
         mapRenewNeedsAuth = { renewalNeedsAuthToNative(channel, it) }
     ) {
         withContext(Dispatchers.IO) {
-        val w = weekNumber.coerceIn(1, 25)
+        val w = weekNumber.coerceIn(1, 30)
         val d = dayOfWeek.coerceIn(1, 7)
         val targetRaw = roomName.trim()
         val targetCore = targetRaw.replace(TRAILING_BRACKET_RE, "").trim()
@@ -2442,7 +2559,13 @@ class GdouNativeSyncEngine(
             else -> ""
         }
         val resp = executeHttp(buildJwUrl(channel, "/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"), "GET", channel)
-        if (isAuthExpiredHttpOutcome(resp)) {
+        var respAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+        fun pageAnalysis(): GdouSyncHtmlParser.HtmlPageAnalysis =
+            respAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(
+                resp.body,
+                "空教室查询页未返回可用的学年学期信息，请稍后重试"
+            ).also { respAnalysis = it }
+        if (isAuthExpiredHttpOutcome(resp) { pageAnalysis() }) {
             invalidateSessionCache(channel)
             return NativeCallResult.AuthExpired(
                 resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
@@ -2471,7 +2594,11 @@ class GdouNativeSyncEngine(
                 isNetworkError = true
             )
         }
-        if (isAuthExpiredHtml(resp.body)) {
+        val page = pageAnalysis()
+        if (page.evalIntercept) {
+            return NativeCallResult.EvalIntercept(page.hint)
+        }
+        if (page.authExpired) {
             invalidateSessionCache(channel)
             return NativeCallResult.AuthExpired(
                 resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
@@ -2513,9 +2640,7 @@ class GdouNativeSyncEngine(
         if (!yearSignal || !semSignal) {
             // 200 但学年/学期任一未被页面显式确认：不能拿本地 fallback/旧 settings 当“成功”去查，更不能缓存（SYNC-07）。
             // 即使 xqh_id 下拉存在、或只给了 xnm/xqm 其中一个字段，也一样 fail-closed。
-            return NativeCallResult.Failure(
-                classifyNonJsonHtml(resp.body, "空教室查询页未返回可用的学年学期信息，请稍后重试")
-            )
+            return NativeCallResult.Failure(page.hint)
         }
         val resolved = EmptyRoomCtx(xnm, xqm, xqhId)
         // 只有页面显式给出学年/学期才缓存上下文；fallback 值（可能来自旧 settings）不再被缓存 10 分钟。
@@ -2760,6 +2885,21 @@ class GdouNativeSyncEngine(
         private val TRAILING_BRACKET_RE = Regex("""[（(][^）)]*[）)]$""")
         private val MENU_ATTR_SAMPLE_RE = Regex("""(?:onclick|href|data-[a-z0-9-]+)\s*=\s*["'][^"']*(?:kbcx|cjcx|kwgl|cdjy|gnmkdm|Menu|\.html)[^"']*["']""", RegexOption.IGNORE_CASE)
         private val CJK_RE = Regex("[\\u4e00-\\u9fa5]")
+
+        internal fun evictEmptyRoomQueryCacheIfNeeded(
+            cache: MutableMap<String, Pair<Long, Map<String, EmptyClassroomItem>>>,
+            keyToInsert: String,
+            nowMs: Long,
+            maxEntries: Int = 16,
+            ttlMs: Long = EMPTY_ROOM_QUERY_TTL_MS
+        ) {
+            if (cache.containsKey(keyToInsert) || cache.size < maxEntries) return
+            cache.entries.removeIf { (_, v) -> !isFresh(v.first, ttlMs, nowMs) }
+            while (cache.size >= maxEntries) {
+                val oldestKey = cache.entries.minByOrNull { it.value.first }?.key ?: break
+                cache.remove(oldestKey)
+            }
+        }
         /**
          * 1x1 透明 PNG（用于认证 WebView 拦截 3.23MB one1.png / 492KB login_bg.png 等纯装饰背景图，大幅加速登录页打开）
          */
