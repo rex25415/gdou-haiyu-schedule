@@ -503,7 +503,10 @@ class Round11LoginFlowTest {
             "主 CTA 不得再把除校园网外一律压成 WEBVPN",
             screen.contains("val targetCh = if (activeChannel == SyncChannel.ON_CAMPUS) SyncChannel.ON_CAMPUS else SyncChannel.WEBVPN")
         )
-        assertTrue("分段标签应说明 WebVPN 需校园网权限", screen.contains("\"校外 WebVPN（需校园网权限）\""))
+        assertTrue(
+            "分段标签应说明 WebVPN 需校园网权限（两行居中排版避免孤字折行）",
+            screen.contains("\"校外 WebVPN\"") && screen.contains("\"需校园网权限\"")
+        )
         assertTrue("断网横幅使用统一 helper", screen.contains("OffCampusAccessGuide.offlineBannerText("))
         assertTrue(screen.contains("不确定有没有校外权限？点此「校外访问资格自查」›"))
         assertFalse("诊断入口不再只对被拒者说话", screen.contains("被 WebVPN 拒绝 / 看不懂？"))

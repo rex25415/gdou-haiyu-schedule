@@ -1620,6 +1620,7 @@ fun SyncPortalScreen(
                                                 }
                                             },
                                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                             icon = {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Public,
@@ -1628,15 +1629,23 @@ fun SyncPortalScreen(
                                                 )
                                             }
                                         ) {
-                                            Text(
-                                                text = "校外 WebVPN（需校园网权限）",
-                                                fontSize = 11.sp,
-                                                lineHeight = 15.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 2,
-                                                softWrap = true,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = "校外 WebVPN",
+                                                    fontSize = 12.5.sp,
+                                                    lineHeight = 16.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "需校园网权限",
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                         SegmentedButton(
                                             selected = activeChannel == SyncChannel.ON_CAMPUS,
@@ -1646,6 +1655,7 @@ fun SyncPortalScreen(
                                                 }
                                             },
                                             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                             icon = {
                                                 Icon(
                                                     imageVector = Icons.Rounded.School,
@@ -1654,14 +1664,23 @@ fun SyncPortalScreen(
                                                 )
                                             }
                                         ) {
-                                            Text(
-                                                text = "校园网直连",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 2,
-                                                softWrap = true,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = "校园网直连",
+                                                    fontSize = 12.5.sp,
+                                                    lineHeight = 16.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "校内直连推荐",
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
 
@@ -2248,9 +2267,11 @@ fun SyncPortalScreen(
                     }
                     Text("选择学年", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
                     ) {
                         val maxRelevantYear = java.time.LocalDate.now().year
                         termOpts.yearOptions.forEachIndexed { idx, opt ->
@@ -2258,43 +2279,93 @@ fun SyncPortalScreen(
                             val isFarFuture = startYear != null && startYear > maxRelevantYear && idx != yearIdx
                             if (!isFarFuture) {
                                 val selected = yearIdx == idx
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { yearIdx = idx },
-                                    leadingIcon = if (selected) {
-                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                                    } else null,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    label = { Text(opt.text, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) }
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = { yearIdx = idx }
+                                        )
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLowest
+                                        },
+                                        border = if (selected) null else BorderStroke(
+                                            HaiyuEditorial.Hairline,
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                        )
+                                    ) {
+                                        Text(
+                                            text = opt.text,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                     Text("选择学期", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
                     ) {
                         termOpts.semesterOptions.forEachIndexed { idx, opt ->
                             val selected = semIdx == idx
-                            FilterChip(
-                                selected = selected,
-                                onClick = { semIdx = idx },
-                                leadingIcon = if (selected) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                                } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                label = { Text(opt.text, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) }
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = { semIdx = idx }
+                                    )
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLowest
+                                    },
+                                    border = if (selected) null else BorderStroke(
+                                        HaiyuEditorial.Hairline,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = opt.text,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
