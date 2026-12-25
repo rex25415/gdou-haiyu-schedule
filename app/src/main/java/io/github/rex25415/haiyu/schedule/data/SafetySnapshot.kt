@@ -124,5 +124,6 @@ internal class SafetySnapshotStore(
     fun clear() {
         runCatching { file.delete() }
         runCatching { tmpFile().delete() }
+        lastSavedVersionToken = null
     }
 }

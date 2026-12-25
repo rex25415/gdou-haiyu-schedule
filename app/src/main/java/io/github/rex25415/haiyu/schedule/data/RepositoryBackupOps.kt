@@ -51,7 +51,9 @@ internal class RepositoryBackupCoordinator(
     /** IR-02：启动 IO 已读出的安全快照摘要（best-effort，可为 null）；构造期不再同步 `readInfo()`。 */
     initialSafetyInfo: SafetySnapshotInfo? = null,
     /** 仅测试注入：每日备份的锁外 scan/hash 之后、加锁提交之前调用（用于验证锁语义与并发复核）。 */
-    private val onAfterDailyBackupScan: (() -> Unit)? = null
+    private val onAfterDailyBackupScan: (() -> Unit)? = null,
+    /** 仅测试注入：锁外目录突变释放 autoStoreLock 之后、进入 stateLock 发布之前调用（用于复现 CA-01）。 */
+    private val onBeforeAutoBackupPublish: (() -> Unit)? = null
 ) {
     private val _safetySnapshotInfo = MutableStateFlow(initialSafetyInfo)
 
@@ -75,22 +77,24 @@ internal class RepositoryBackupCoordinator(
     /** 仅在 [stateLock] 内读写：最近一次已发布列表对应的 [autoStoreMutationSeq]。 */
     private var publishedAutoStoreSeq: Long = 0L
 
-    /** 仅在 [stateLock] 内读写：单槽撤销快照的进程内修订号与最新令牌，替代锁内二次读盘解码（B-01/R3）。 */
+    /** 仅在 [stateLock] 内读写：单槽撤销快照的进程内修订号（配合 [SafetySnapshotStore.lastSavedVersionToken] 替代锁内二次读盘解码）。 */
     private var safetySnapshotRevision: Long = 0L
-    private var lastKnownSafetyVersionToken: String? = null
 
     /**
      * 初始懒加载扫描结果（单次复用）：仅当发布后 [autoBackupRevision] 未变且尚未被消费时，供启动后的首次
      * 「每日自动备份」判断复用，避免刚解码完 12 份又立刻全量再解码一遍。由 [stateLock] 保护。
-     * 注意：两者分属不同线程、没有 single-flight；若每日检查先于初始懒加载完成，则不等待、由每日检查
-     * 自行扫描一次（只多一次后台解码，不影响正确性；随后初始加载结果因 revision 变化不再发布/不覆盖）。
+     * 同时记录扫描当时的 [autoStoreMutationSeq]，防止并发锁外突变后复用过期 scan（CA-01）。
      */
     private var cachedInitialScan: AutoBackupScan? = null
     private var cachedInitialScanRevision: Long = -1L
+    private var cachedInitialScanSeq: Long = -1L
 
-    /** 加载线程把刚完成的扫描交给发布临界区（在 [stateLock] 内取走）；不跨线程共享其它状态。 */
+    /** 加载线程把刚完成的扫描及对应 seq 交给发布临界区（在 [stateLock] 内取走）；不跨线程共享其它状态。 */
     @Volatile
     private var pendingInitialScan: AutoBackupScan? = null
+
+    @Volatile
+    private var pendingInitialScanSeq: Long = -1L
 
     private val loaderExecutor: Executor = loadExecutor ?: Executors.newSingleThreadExecutor(
         ThreadFactory { runnable ->
@@ -111,6 +115,7 @@ internal class RepositoryBackupCoordinator(
         // 列表已变化：初始懒加载那次的 scan 缓存不再可信，及时释放（直到下次进入每日判断时重新扫描）。
         cachedInitialScan = null
         cachedInitialScanRevision = -1L
+        cachedInitialScanSeq = -1L
     }
 
     /** 仅在 [stateLock] 内调用：按 [autoStoreMutationSeq] 拒绝乱序旧结果覆盖。 */
@@ -137,15 +142,17 @@ internal class RepositoryBackupCoordinator(
                     synchronized(stateLock) {
                         if (autoBackupRevision == startRevision) {
                             _autoBackupInfo.value = infos
-                            // 暂存本次扫描结果供每日备份复用；若期间已有新发布（revision 变了）则作废。
+                            // 暂存本次扫描结果及对应 seq 供每日备份复用；若期间已有新发布（revision 变了）则作废。
                             pendingInitialScan?.let { scan ->
                                 cachedInitialScan = scan
                                 cachedInitialScanRevision = autoBackupRevision
+                                cachedInitialScanSeq = pendingInitialScanSeq
                             }
                         }
                     }
                 }
                 pendingInitialScan = null
+                pendingInitialScanSeq = -1L
             }
         } catch (e: Exception) {
             log.warn("调度自动快照后台加载失败", e)
@@ -156,8 +163,9 @@ internal class RepositoryBackupCoordinator(
         return withAutoStore {
             // 旧单槽 haiyu_safety_snapshot.json 迁移：仅当新目录为空且旧快照有效时保存一份「旧版自动快照」（幂等）
             autoBackupStore.migrateLegacySafetySnapshotIfNeeded(System.currentTimeMillis())
-            // 单次 scan：既生成初始列表，也把完整扫描结果（含各份 hash）留给每日备份复用。
+            // 单次 scan：既生成初始列表，也把完整扫描结果（含各份 hash）与当时 seq 留给每日备份复用。
             val scan = autoBackupStore.scan()
+            pendingInitialScanSeq = autoStoreMutationSeq
             pendingInitialScan = scan
             scan.infos
         }
@@ -188,7 +196,6 @@ internal class RepositoryBackupCoordinator(
                 if (writeUndoSlot) {
                     safetySnapshotStore.save(current, reason, nowMs)?.let { info ->
                         _safetySnapshotInfo.value = info
-                        lastKnownSafetyVersionToken = safetySnapshotStore.lastSavedVersionToken
                         safetySnapshotRevision += 1L
                     }
                 }
@@ -232,7 +239,7 @@ internal class RepositoryBackupCoordinator(
             val migrated = migrateAppSnapshot(envelope.snapshot)
             onAfterSafetySnapshotRead?.invoke()
             val outcome: Result<String> = synchronized(stateLock) {
-                val knownToken = lastKnownSafetyVersionToken
+                val knownToken = safetySnapshotStore.lastSavedVersionToken
                 if (safetySnapshotRevision != startRevision || (knownToken != null && knownToken != expectedVersion)) {
                     return@synchronized Result.failure(
                         IllegalArgumentException("撤销快照已更新，请重新确认后再撤销")
@@ -242,7 +249,6 @@ internal class RepositoryBackupCoordinator(
                 val restored = RestorePolicy.plan(current, migrated)
                 persist(restored)
                 safetySnapshotStore.clear()
-                lastKnownSafetyVersionToken = null
                 safetySnapshotRevision += 1L
                 _safetySnapshotInfo.value = null
                 resetTermSwitchSuppression()
@@ -320,6 +326,7 @@ internal class RepositoryBackupCoordinator(
                 val res = autoBackupStore.deleteWithList(id)
                 (++autoStoreMutationSeq) to res
             }
+            onBeforeAutoBackupPublish?.invoke()
             synchronized(stateLock) {
                 publishAutoBackupsIfLatestLocked(seq, result.all)
             }
@@ -373,6 +380,7 @@ internal class RepositoryBackupCoordinator(
                 res?.let { (++autoStoreMutationSeq) to it }
             }
             if (savedPair != null) {
+                onBeforeAutoBackupPublish?.invoke()
                 synchronized(stateLock) {
                     publishAutoBackupsIfLatestLocked(savedPair.first, savedPair.second.all)
                 }
@@ -410,16 +418,26 @@ internal class RepositoryBackupCoordinator(
             if (currentState().settings.demoDataActive) return null
             for (attempt in 0 until 2) {
                 var startRevision = 0L
+                var cachedSeq = -1L
                 val cachedOrNull = synchronized(stateLock) {
                     val reusable = cachedInitialScan?.takeIf { cachedInitialScanRevision == autoBackupRevision }
-                    if (reusable != null) cachedInitialScan = null
+                    if (reusable != null) {
+                        cachedSeq = cachedInitialScanSeq
+                        cachedInitialScan = null
+                        cachedInitialScanSeq = -1L
+                    }
                     startRevision = autoBackupRevision
                     reusable
                 }
                 val current = currentState()
                 if (current.settings.demoDataActive) return null
                 if (!current.hasRecoverableBackupContent()) return null
-                val scan = cachedOrNull ?: withAutoStore { autoBackupStore.scan() }
+                var scanSeq = cachedSeq
+                val scan = withAutoStore {
+                    val scan = cachedOrNull ?: withAutoStore { autoBackupStore.scan() }
+                    if (cachedOrNull == null) scanSeq = autoStoreMutationSeq
+                    scan
+                }
                 // 今天已有「每日自动备份」→ 无需再算整份快照哈希。
                 if (scan.infos.any {
                         it.reason == AUTO_BACKUP_REASON_DAILY && sameAutoBackupLocalDay(it.savedAtMs, nowMs)
@@ -438,14 +456,19 @@ internal class RepositoryBackupCoordinator(
                         null
                     } else {
                         val savedPair = withAutoStore {
-                            val res = autoBackupStore.saveOnScan(
-                                scan = scan,
-                                snapshot = current,
-                                reason = AUTO_BACKUP_REASON_DAILY,
-                                nowMs = nowMs,
-                                contentHash = currentHash
-                            )
-                            res?.let { (++autoStoreMutationSeq) to it }
+                            if (autoStoreMutationSeq != scanSeq) {
+                                raced = true
+                                null
+                            } else {
+                                val res = autoBackupStore.saveOnScan(
+                                    scan = scan,
+                                    snapshot = current,
+                                    reason = AUTO_BACKUP_REASON_DAILY,
+                                    nowMs = nowMs,
+                                    contentHash = currentHash
+                                )
+                                res?.let { (++autoStoreMutationSeq) to it }
+                            }
                         }
                         savedPair?.also { publishAutoBackupsIfLatestLocked(it.first, it.second.all) }?.second?.saved
                     }
