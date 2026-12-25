@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule
 
+import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_DAILY
 import io.github.rex25415.haiyu.schedule.data.AUTO_BACKUP_REASON_MANUAL
 import io.github.rex25415.haiyu.schedule.data.AgendaBuilder
 import io.github.rex25415.haiyu.schedule.data.AgendaDay
@@ -289,6 +290,153 @@ class Round13BackendDataTest {
             } else {
                 assertTrue("$sig 应在 withAutoStore 之后才进入 stateLock 发布", lockIdx > storeIdx)
             }
+        }
+    }
+
+    // ==================== CA-01 / CA-06：seq 复核防过期 scan 与令牌清理 ====================
+
+    @Test
+    fun dailyBackupDetectsDeleteBeforePublishViaMutationSeqAndDoesNotResurrect() {
+        val dir = tempDir()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val backups = AutoBackupStore(File(dir, "auto_backups"), json)
+            val savedA = backups.save(snapshotWithCourse("旧A"), "旧1", nowMs = 1_000L)!!
+            val savedB = backups.save(snapshotWithCourse("旧B"), "旧2", nowMs = 2_000L)!!
+            val current = snapshotWithCourse("当前状态")
+            val mutatedBeforePublish = CountDownLatch(1)
+            val releasePublish = CountDownLatch(1)
+            val triggered = AtomicInteger(0)
+            lateinit var coordinator: RepositoryBackupCoordinator
+            var deleteFuture: java.util.concurrent.Future<Boolean>? = null
+            coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = SafetySnapshotStore(File(dir, "safety.json"), json),
+                autoBackupStore = backups,
+                loadExecutor = ManualExecutor(),
+                onAfterDailyBackupScan = {
+                    if (triggered.getAndIncrement() == 0) {
+                        // 线程 A 在释放 autoStoreLock 后、进 stateLock 发布前挂起：此时 autoBackupRevision 未变，但 seq 已 +1。
+                        deleteFuture = pool.submit<Boolean> { coordinator.deleteAutoBackup(savedB.id) }
+                        assertTrue(mutatedBeforePublish.await(5, TimeUnit.SECONDS))
+                    }
+                },
+                onBeforeAutoBackupPublish = {
+                    mutatedBeforePublish.countDown()
+                    releasePublish.await(5, TimeUnit.SECONDS)
+                }
+            )
+
+            val daily = coordinator.ensureDailyAutoBackupIfNeeded(10_000L)
+            releasePublish.countDown()
+            assertTrue(deleteFuture!!.get(5, TimeUnit.SECONDS))
+
+            assertNotNull(daily)
+            assertEquals(AUTO_BACKUP_REASON_DAILY, daily!!.reason)
+            val ids = coordinator.autoBackupInfo.value.map { it.id }.toSet()
+            assertFalse("CA-01：已删除的旧B不得被过期 scan 复活", savedB.id in ids)
+            assertTrue(savedA.id in ids)
+            assertTrue(daily.id in ids)
+            assertEquals(backups.listInfo().map { it.id }.toSet(), ids)
+        } finally {
+            pool.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dailyBackupDetectsManualBackupBeforePublishViaMutationSeqAndKeepsBoth() {
+        val dir = tempDir()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val backups = AutoBackupStore(File(dir, "auto_backups"), json)
+            backups.save(snapshotWithCourse("旧A"), "旧1", nowMs = 1_000L)!!
+            val current = snapshotWithCourse("当前状态")
+            val mutatedBeforePublish = CountDownLatch(1)
+            val releasePublish = CountDownLatch(1)
+            val triggered = AtomicInteger(0)
+            lateinit var coordinator: RepositoryBackupCoordinator
+            var manualFuture: java.util.concurrent.Future<Result<io.github.rex25415.haiyu.schedule.data.AutoBackupInfo>>? = null
+            coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = {},
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = SafetySnapshotStore(File(dir, "safety.json"), json),
+                autoBackupStore = backups,
+                loadExecutor = ManualExecutor(),
+                onAfterDailyBackupScan = {
+                    if (triggered.getAndIncrement() == 0) {
+                        manualFuture = pool.submit<Result<io.github.rex25415.haiyu.schedule.data.AutoBackupInfo>> {
+                            coordinator.createManualAutoBackup()
+                        }
+                        assertTrue(mutatedBeforePublish.await(5, TimeUnit.SECONDS))
+                    }
+                },
+                onBeforeAutoBackupPublish = {
+                    mutatedBeforePublish.countDown()
+                    releasePublish.await(5, TimeUnit.SECONDS)
+                }
+            )
+
+            val daily = coordinator.ensureDailyAutoBackupIfNeeded(10_000L)
+            releasePublish.countDown()
+            val manual = manualFuture!!.get(5, TimeUnit.SECONDS).getOrThrow()
+
+            // 重扫看到同内容的新建手动备份 M 后应按去重跳过（返回 null），绝不以过期 scan 覆盖/吞掉 M。
+            assertNull("CA-01：重扫命中同内容手动备份后应去重跳过", daily)
+            val ids = coordinator.autoBackupInfo.value.map { it.id }.toSet()
+            assertTrue("CA-01：并发新建的手动备份不得被吞掉", manual.id in ids)
+            assertEquals(backups.listInfo().map { it.id }.toSet(), ids)
+        } finally {
+            pool.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun safetySnapshotStoreClearResetsTokenAndDirectSaveInvalidatesRestore() {
+        val dir = tempDir()
+        try {
+            val safety = SafetySnapshotStore(File(dir, "safety.json"), json)
+            val saved = safety.save(snapshotWithCourse("旧课"), "首次", nowMs = 1_000L)
+            assertNotNull(saved)
+            assertNotNull(safety.lastSavedVersionToken)
+
+            safety.clear()
+            assertNull("CA-06：clear() 必须清空 lastSavedVersionToken", safety.lastSavedVersionToken)
+
+            // 直接经 store 覆盖（绕过协调器镜像）也应被 restoreSafetySnapshot 的实时令牌校验拦住
+            var persisted: AppDataSnapshot? = null
+            val current = snapshotWithCourse("当前")
+            val coordinator = RepositoryBackupCoordinator(
+                filesDir = dir,
+                stateLock = Any(),
+                currentState = { current },
+                persist = { persisted = it },
+                resetTermSwitchSuppression = {},
+                log = SilentLog,
+                safetySnapshotStore = safety,
+                autoBackupStore = AutoBackupStore(File(dir, "auto_backups"), json),
+                loadExecutor = ManualExecutor(),
+                onAfterSafetySnapshotRead = {
+                    safety.save(snapshotWithCourse("直写新快照"), "旁路覆盖", nowMs = 2_000L)
+                }
+            )
+            coordinator.saveSafetySnapshot("原始快照")
+            val res = coordinator.restoreSafetySnapshot()
+            assertTrue(res.isFailure)
+            assertTrue(res.exceptionOrNull()?.message?.contains("已更新") == true)
+            assertNull(persisted)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 
