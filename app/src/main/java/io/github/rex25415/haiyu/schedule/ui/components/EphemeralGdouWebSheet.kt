@@ -659,6 +659,7 @@ fun EphemeralGdouWebSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .clipToBounds()
             ) {
                 AndroidView(

@@ -93,3 +93,30 @@ internal fun shouldApplyEmptyRoomLaunchRequest(
     launchRequest: EmptyRoomLaunchRequest?,
     lastAppliedRequestId: Int
 ): Boolean = launchRequest != null && launchRequest.requestId > 0 && launchRequest.requestId != lastAppliedRequestId
+
+/** CB-03：区分「预填但保留待查」「预填并立即查询消费」「已预填后登录就绪触发查询并消费」。 */
+internal enum class EmptyRoomLaunchAction {
+    NONE,
+    PREFILL_ONLY,
+    PREFILL_AND_QUERY_CONSUME,
+    QUERY_AND_CONSUME_ONLY
+}
+
+internal fun planEmptyRoomLaunchAction(
+    launchRequest: EmptyRoomLaunchRequest?,
+    lastAppliedRequestId: Int,
+    lastConsumedRequestId: Int,
+    isLoggedIntoJw: Boolean
+): EmptyRoomLaunchAction {
+    val req = launchRequest ?: return EmptyRoomLaunchAction.NONE
+    if (req.requestId <= 0) return EmptyRoomLaunchAction.NONE
+    val needsPrefill = req.requestId != lastAppliedRequestId
+    val needsConsumeQuery = req.requestId != lastConsumedRequestId
+    return when {
+        !isLoggedIntoJw && needsPrefill -> EmptyRoomLaunchAction.PREFILL_ONLY
+        !isLoggedIntoJw -> EmptyRoomLaunchAction.NONE
+        needsPrefill && needsConsumeQuery -> EmptyRoomLaunchAction.PREFILL_AND_QUERY_CONSUME
+        needsConsumeQuery -> EmptyRoomLaunchAction.QUERY_AND_CONSUME_ONLY
+        else -> EmptyRoomLaunchAction.NONE
+    }
+}

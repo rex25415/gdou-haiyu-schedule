@@ -889,8 +889,10 @@ fun EmptyClassroomPane(
     var collapsedPinnedBuildings by remember(results) { mutableStateOf(setOf<String>()) }
     var showAllBuildings by remember(results, queryCampus) { mutableStateOf(false) }
     var hasAutoQueriedOnEntry by remember { mutableStateOf(false) }
-    // P-01：已消费的外部预填请求 ID，保证同一个 requestId 仅预填/触发一次。
+    // P-01 / CB-03：分别追踪已预填 ID 与已查询消费 ID；未登录态仅预填而不消费，
+    // 切去登录再返回重建面板后仍能自动预填并查询。
     var lastAppliedLaunchRequestId by remember { mutableIntStateOf(0) }
+    var lastConsumedLaunchRequestId by remember { mutableIntStateOf(0) }
     // F4：已处理过的续查代次，保证同一个 retryNonce 只触发一次续查。
     var lastHandledRetryNonce by remember { mutableIntStateOf(0) }
     // 全部筛选组（校区/周次/星期/节次/楼栋/类别/座数/楼层）收进独立的底部 Sheet；
@@ -987,30 +989,64 @@ fun EmptyClassroomPane(
         }
     }
 
-    // P-01：外部共同空课/课程详情一键跳转请求优先于默认首查生效。
+    // P-01 / CB-03：外部共同空课/课程详情一键跳转请求优先于默认首查生效。
     LaunchedEffect(launchRequest?.requestId, isLoggedIntoJw) {
         val req = launchRequest ?: return@LaunchedEffect
-        if (!shouldApplyEmptyRoomLaunchRequest(req, lastAppliedLaunchRequestId)) return@LaunchedEffect
-        lastAppliedLaunchRequestId = req.requestId
-        queryCampus = req.campus
-        queryWeek = req.weekNumber.coerceIn(1, settings.totalWeeks.coerceAtLeast(1))
-        queryDay = req.dayOfWeek.coerceIn(1, 7)
-        queryStartSec = req.startSection.coerceIn(1, 12)
-        queryEndSec = req.endSection.coerceIn(queryStartSec, 12)
-        queryBuilding = req.buildingKeyword
-        floorFilter = null
-        sizeFilter = RoomSizeFilter.ALL
-        roomFilterQuery = ""
-        hasAutoQueriedOnEntry = isLoggedIntoJw
-        onLaunchRequestConsumed(req.requestId)
-        if (isLoggedIntoJw) {
-            triggerFullCampusQuery(
-                targetCampus = req.campus,
-                weekNum = queryWeek,
-                dayNum = queryDay,
-                s1 = queryStartSec,
-                s2 = queryEndSec
+        when (
+            planEmptyRoomLaunchAction(
+                launchRequest = req,
+                lastAppliedRequestId = lastAppliedLaunchRequestId,
+                lastConsumedRequestId = lastConsumedLaunchRequestId,
+                isLoggedIntoJw = isLoggedIntoJw
             )
+        ) {
+            EmptyRoomLaunchAction.NONE -> Unit
+            EmptyRoomLaunchAction.PREFILL_ONLY -> {
+                lastAppliedLaunchRequestId = req.requestId
+                queryCampus = req.campus
+                queryWeek = req.weekNumber.coerceIn(1, settings.totalWeeks.coerceAtLeast(1))
+                queryDay = req.dayOfWeek.coerceIn(1, 7)
+                queryStartSec = req.startSection.coerceIn(1, 12)
+                queryEndSec = req.endSection.coerceIn(queryStartSec, 12)
+                queryBuilding = req.buildingKeyword
+                floorFilter = null
+                sizeFilter = RoomSizeFilter.ALL
+                roomFilterQuery = ""
+            }
+            EmptyRoomLaunchAction.PREFILL_AND_QUERY_CONSUME -> {
+                lastAppliedLaunchRequestId = req.requestId
+                lastConsumedLaunchRequestId = req.requestId
+                queryCampus = req.campus
+                queryWeek = req.weekNumber.coerceIn(1, settings.totalWeeks.coerceAtLeast(1))
+                queryDay = req.dayOfWeek.coerceIn(1, 7)
+                queryStartSec = req.startSection.coerceIn(1, 12)
+                queryEndSec = req.endSection.coerceIn(queryStartSec, 12)
+                queryBuilding = req.buildingKeyword
+                floorFilter = null
+                sizeFilter = RoomSizeFilter.ALL
+                roomFilterQuery = ""
+                hasAutoQueriedOnEntry = true
+                onLaunchRequestConsumed(req.requestId)
+                triggerFullCampusQuery(
+                    targetCampus = req.campus,
+                    weekNum = queryWeek,
+                    dayNum = queryDay,
+                    s1 = queryStartSec,
+                    s2 = queryEndSec
+                )
+            }
+            EmptyRoomLaunchAction.QUERY_AND_CONSUME_ONLY -> {
+                lastConsumedLaunchRequestId = req.requestId
+                hasAutoQueriedOnEntry = true
+                onLaunchRequestConsumed(req.requestId)
+                triggerFullCampusQuery(
+                    targetCampus = queryCampus,
+                    weekNum = queryWeek,
+                    dayNum = queryDay,
+                    s1 = queryStartSec,
+                    s2 = queryEndSec
+                )
+            }
         }
     }
 

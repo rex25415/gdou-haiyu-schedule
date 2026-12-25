@@ -154,17 +154,16 @@ fun SettingsScreen(
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
     val lifecycleOwner = LocalLifecycleOwner.current
-    // K-23：证书 SHA-256 验签与 5 项系统权限/安全 IPC 移到 Dispatchers.IO，不在组合期同步阻塞主线程。
+    // K-23 / CB-12：证书 SHA-256 验签与 5 项系统权限/安全 IPC 移到 Dispatchers.IO，
+    // 进程内缓存最近一次结果消除切回设置 Tab 时的首帧闪烁。
     var signatureInfo by remember { mutableStateOf(cachedAppSignatureResult) }
-    var exactAlarmGranted by remember { mutableStateOf(true) }
-    var notificationsEnabled by remember { mutableStateOf(true) }
-    // F4：应用级通知开关只说明「海屿空间」整体能不能发通知；用户还可能在系统设置里单独关闭
-    // 「上课、考试与作业 DDL 提醒」或「每日课程简报」通知类别，所以 RESUMED 时异步读取两个频道的
-    // importance（频道尚未创建时 getNotificationChannel 返回 null，按「不阻止」处理）。
-    var classReminderChannelImportance by remember { mutableStateOf<Int?>(null) }
-    var dailyBriefingChannelImportance by remember { mutableStateOf<Int?>(null) }
+    val initialSysState = remember { cachedSettingsSystemState }
+    var exactAlarmGranted by remember { mutableStateOf(initialSysState?.exactAlarmGranted ?: true) }
+    var notificationsEnabled by remember { mutableStateOf(initialSysState?.notificationsEnabled ?: true) }
+    var classReminderChannelImportance by remember { mutableStateOf(initialSysState?.classReminderChannelImportance) }
+    var dailyBriefingChannelImportance by remember { mutableStateOf(initialSysState?.dailyBriefingChannelImportance) }
     // 折叠摘要要如实反映应用锁是否真的在保护：设备没有安全锁屏时应用锁处于 fail-open（不拦截）。
-    var deviceLockSecure by remember { mutableStateOf(true) }
+    var deviceLockSecure by remember { mutableStateOf(initialSysState?.deviceLockSecure ?: true) }
     LaunchedEffect(appContext) {
         if (signatureInfo == null) {
             val verified = withContext(Dispatchers.IO) {
@@ -179,6 +178,7 @@ fun SettingsScreen(
             val state = withContext(Dispatchers.IO) {
                 readSettingsSystemState(appContext)
             }
+            cachedSettingsSystemState = state
             exactAlarmGranted = state.exactAlarmGranted
             notificationsEnabled = state.notificationsEnabled
             classReminderChannelImportance = state.classReminderChannelImportance
@@ -619,27 +619,25 @@ fun SettingsScreen(
     }
 
     if (showAboutUpdateSheet) {
-        val resolvedSig = signatureInfo
-        if (resolvedSig != null) {
-            AboutUpdateWorkbenchSheet(
-                settings = settings,
-                signatureInfo = resolvedSig,
-                availableUpdate = availableUpdate,
-                isCheckingUpdate = isCheckingUpdate,
-                updateStatusSummary = updateStatusSummary,
-                onCheckForUpdates = onCheckForUpdates,
-                onOpenUpdateDialog = {
-                    showAboutUpdateSheet = false
-                    onOpenUpdateDialog()
-                },
-                onOpenShareApp = { showShareAppDialog = true },
-                onOpenFeedback = onOpenFeedback,
-                onOpenGitHubRepo = onOpenGitHubRepo,
-                onUpdateSettings = onUpdateSettings,
-                onLogoutJwSession = onLogoutJwSession,
-                onDismiss = { showAboutUpdateSheet = false }
-            )
-        }
+        // CB-05：验签 IO 尚未返回时也立即弹出 Sheet（传入 null 显示「正在校验签名…」），不静默吞点击。
+        AboutUpdateWorkbenchSheet(
+            settings = settings,
+            signatureInfo = signatureInfo,
+            availableUpdate = availableUpdate,
+            isCheckingUpdate = isCheckingUpdate,
+            updateStatusSummary = updateStatusSummary,
+            onCheckForUpdates = onCheckForUpdates,
+            onOpenUpdateDialog = {
+                showAboutUpdateSheet = false
+                onOpenUpdateDialog()
+            },
+            onOpenShareApp = { showShareAppDialog = true },
+            onOpenFeedback = onOpenFeedback,
+            onOpenGitHubRepo = onOpenGitHubRepo,
+            onUpdateSettings = onUpdateSettings,
+            onLogoutJwSession = onLogoutJwSession,
+            onDismiss = { showAboutUpdateSheet = false }
+        )
     }
 
     if (showDatePicker) {
@@ -801,9 +799,12 @@ fun SettingsScreen(
     }
 }
 
-/** K-23：进程内缓存安装包签名验签结果，避免每次切回设置 Tab 重复执行 PackageManager IPC 与 SHA-256。 */
+/** K-23 / CB-12：进程内缓存安装包签名验签结果与最近系统权限状态，避免切 Tab 重复 IPC 或首帧跳变。 */
 @Volatile
 private var cachedAppSignatureResult: SignatureVerificationResult? = null
+
+@Volatile
+private var cachedSettingsSystemState: SettingsSystemState? = null
 
 private data class SettingsSystemState(
     val exactAlarmGranted: Boolean,

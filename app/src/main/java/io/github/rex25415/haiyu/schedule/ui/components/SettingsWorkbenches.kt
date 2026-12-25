@@ -1043,7 +1043,7 @@ private data class WorkbenchSigStyle(
 @Composable
 fun AboutUpdateWorkbenchSheet(
     settings: AppSettings,
-    signatureInfo: SignatureVerificationResult,
+    signatureInfo: SignatureVerificationResult?,
     availableUpdate: AppReleaseInfo?,
     isCheckingUpdate: Boolean,
     updateStatusSummary: String?,
@@ -1185,7 +1185,15 @@ fun AboutUpdateWorkbenchSheet(
 
             EditorialHairline()
 
-            val sigStyle = when (signatureInfo.state) {
+            val sigStyle = when (signatureInfo?.state) {
+                null -> WorkbenchSigStyle(
+                    bg = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    fg = MaterialTheme.colorScheme.onSurfaceVariant,
+                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    icon = Icons.Rounded.Security,
+                    title = "正在校验签名…",
+                    desc = "后台读取安装包证书指纹，完成后自动显示结果。"
+                )
                 SignatureTrustState.VERIFIED_ORIGINAL -> WorkbenchSigStyle(
                     bg = MaterialTheme.colorScheme.surfaceContainerLowest,
                     fg = MaterialTheme.colorScheme.onSurface,
@@ -1216,7 +1224,7 @@ fun AboutUpdateWorkbenchSheet(
                 shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                 border = BorderStroke(
                     HaiyuEditorial.Hairline,
-                    if (signatureInfo.state == SignatureTrustState.THIRD_PARTY_MODIFIED) {
+                    if (signatureInfo?.state == SignatureTrustState.THIRD_PARTY_MODIFIED) {
                         MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                     } else {
                         MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
