@@ -271,13 +271,17 @@ class Round13KernelShellTest {
         assertFalse(main.contains("pendingNotificationPermissionResult"))
         assertTrue(main.contains("override fun onSaveInstanceState("))
         assertTrue(main.contains("NotificationPermissionAction.STATE_KEY"))
-        assertTrue(main.contains("AppStartup.readyOrNull()?.flushBlocking(200L, waitForRetry = false)"))
-        // 核对原 ArchitectureGuardTest:335-355 位于 :333 之后的断言未受损
+        assertTrue(main.contains("AppStartup.readyOrNull()?.flushBlocking(700L, waitForRetry = false)"))
+        // 核对 CA-05 收口后的权限结果恢复与原 ArchitectureGuardTest 护栏语义
         val permBlock = main.substring(
             main.indexOf("private val notificationPermissionLauncher"),
             main.indexOf("override fun onCreate")
         )
-        assertTrue(permBlock.contains("AppStartup.readyOrNull() != null") && permBlock.contains("rescheduleNextReminder(applicationContext)"))
+        assertTrue(
+            !permBlock.contains("AppRepository.getInstance") &&
+                permBlock.contains("pendingNotificationPermissionOutcome =") &&
+                main.contains("pending_notif_outcome_action")
+        )
         val readyBody = main.substring(main.indexOf("private fun HaiyuReadyContent("))
         assertTrue(readyBody.indexOf("HaiyuTheme(") in 0 until readyBody.indexOf("AppLockGuard("))
         val loadingBranch = main.substring(main.indexOf("is AppBootState.Loading ->"), main.indexOf("is AppBootState.Failed ->"))
