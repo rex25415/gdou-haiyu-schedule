@@ -19,6 +19,15 @@ import java.time.format.DateTimeFormatter
  * 并发边界：JSON 解码、迁移与校验在 [stateLock] 外完成；只有“重读当前状态 → 安全快照 → persist”这一段
  * 在 AppRepository 传入的同一把 [stateLock] 内执行，且仍通过 [persist] 进入同一单线程落盘队列。
  */
+/**
+ * R6：全量备份预检后的中间产物（仅保留规范化快照与摘要，不持有原始 JSON 原文）。
+ * 供确认弹窗到实际恢复之间复用，避免第二次完整解码与全字段规范化。
+ */
+internal class PreparedFullBackup(
+    internal val snapshot: AppDataSnapshot,
+    val summary: BackupContentSummary
+)
+
 internal class RepositoryTransferCoordinator(
     private val stateLock: Any,
     private val currentState: () -> AppDataSnapshot,
@@ -99,35 +108,42 @@ internal class RepositoryTransferCoordinator(
     }
 
     /**
-     * 只读解析备份内容摘要：不修改状态、不落盘，供 UI 在让用户确认覆盖前展示“备份里有什么”。
-     * 与 [importFullBackupJson] 共用同一解码 + 校验/规范化入口（[decodeAndNormalizeFullBackupJson]），
-     * 校验失败的备份在 inspect 阶段就返回 `Result.failure`，摘要与最终落盘内容保持一致。
+     * 预检并缓存规范化后的全量备份（R6）：不修改状态、不落盘，结果可直接交给 [importPreparedFullBackup]。
      */
-    fun inspectFullBackupJson(rawJson: String): Result<BackupContentSummary> {
+    fun prepareFullBackupJson(rawJson: String): Result<PreparedFullBackup> {
         return try {
             val normalized = decodeAndNormalizeFullBackupJson(rawJson).getOrElse { return Result.failure(it) }
-            Result.success(normalized.backupContentSummary())
+            Result.success(
+                PreparedFullBackup(
+                    snapshot = normalized,
+                    summary = normalized.backupContentSummary()
+                )
+            )
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("备份文件格式无效：${e.message ?: "解析失败"}"))
         }
     }
 
     /**
-     * 恢复全量备份。默认拒绝“仅含个性化设置”的备份去覆盖有学业数据的本机（会把课表/成绩/考试/作业清空）；
-     * UI 展示 [inspectFullBackupJson] 摘要并取得用户明确同意后，可传 allowSettingsOnlyOverwrite = true。
+     * 只读解析备份内容摘要：不修改状态、不落盘，供 UI 在让用户确认覆盖前展示“备份里有什么”。
+     * 与 [importFullBackupJson] 共用同一解码 + 校验/规范化入口（[prepareFullBackupJson]）。
      */
-    fun importFullBackupJson(
-        rawJson: String,
+    fun inspectFullBackupJson(rawJson: String): Result<BackupContentSummary> =
+        prepareFullBackupJson(rawJson).map { it.summary }
+
+    /**
+     * 使用 [prepareFullBackupJson] 已解码规范化的结果直接恢复，不再二次解码或规范化（R6）。
+     */
+    fun importPreparedFullBackup(
+        prepared: PreparedFullBackup,
         allowSettingsOnlyOverwrite: Boolean = false
     ): Result<String> {
         return try {
-            // 重活（JSON 解码、摘要校验、迁移）都在锁外完成
-            val normalized = decodeAndNormalizeFullBackupJson(rawJson).getOrElse { return Result.failure(it) }
-            val summary = normalized.backupContentSummary()
+            val summary = prepared.summary
             if (!summary.isRecoverable) {
                 return Result.failure(IllegalArgumentException("备份文件中没有可恢复的数据"))
             }
-            val migrated = migrateAppSnapshot(normalized)
+            val migrated = migrateAppSnapshot(prepared.snapshot)
             // 当前摘要校验、安全快照、persist 必须在同一临界区，避免与设置/壁纸等写入互相覆盖
             return synchronized(stateLock) {
                 val current = currentState()
@@ -155,6 +171,18 @@ internal class RepositoryTransferCoordinator(
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("备份文件格式无效：${e.message ?: "解析失败"}"))
         }
+    }
+
+    /**
+     * 恢复全量备份。默认拒绝“仅含个性化设置”的备份去覆盖有学业数据的本机（会把课表/成绩/考试/作业清空）；
+     * UI 展示 [inspectFullBackupJson] 摘要并取得用户明确同意后，可传 allowSettingsOnlyOverwrite = true。
+     */
+    fun importFullBackupJson(
+        rawJson: String,
+        allowSettingsOnlyOverwrite: Boolean = false
+    ): Result<String> {
+        val prepared = prepareFullBackupJson(rawJson).getOrElse { return Result.failure(it) }
+        return importPreparedFullBackup(prepared, allowSettingsOnlyOverwrite)
     }
 
     fun exportScheduleShareCode(): String? {
@@ -197,7 +225,15 @@ internal class RepositoryTransferCoordinator(
 
     fun importScheduleShareCode(raw: String): Result<Int> {
         val parsed = parseScheduleShareCode(raw)
-        val bundle = parsed.getOrElse { return Result.failure(it) }
+        val bundle = parsed.getOrElse { err ->
+            // B-11（方案 B）：保留 parseScheduleShareCode 原返回契约，仅在面向 UI 的导入失败分支剥离输入片段。
+            val sanitized = err.message.orEmpty()
+                .substringBefore("JSON input:")
+                .substringBefore("Current input:")
+                .trim()
+                .ifEmpty { "分享码格式有误，请检查是否复制完整后重试" }
+            return Result.failure(IllegalArgumentException(sanitized))
+        }
         // 分享码解析在锁外；应用导入（替换课程/清空调课历史/保留学期档案）与安全快照在同一临界区
         return synchronized(stateLock) {
             val current = currentState()
