@@ -37,23 +37,97 @@ import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTheme
 import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import io.github.rex25415.haiyu.schedule.util.CrashLog
 
+/**
+ * 可存入 `savedInstanceState` 的通知权限请求意图（D12-3 / K-03）：
+ * 避免在 Activity 内存持有 lambda，防止系统权限弹窗期间重建或进程回收后丢失开关/提示回调。
+ */
+enum class NotificationPermissionAction {
+    ENABLE_REMINDER,
+    ENABLE_DAILY_BRIEFING,
+    SEND_TEST;
+
+    companion object {
+        const val STATE_KEY = "pending_notification_permission_action"
+
+        fun fromName(name: String?): NotificationPermissionAction? =
+            entries.firstOrNull { it.name == name }
+    }
+}
+
+/** 单次通知权限结果载荷（带递增 token，保证连续触发同一动作也会被 LaunchedEffect 消费一次）。 */
+data class NotificationPermissionOutcome(
+    val action: NotificationPermissionAction,
+    val granted: Boolean,
+    val token: Long
+)
+
+/** 纯结果分发决策，供 [HaiyuAppActions] 执行及 JVM 单测直接覆盖。 */
+internal data class NotificationPermissionDispatchResult(
+    val updateReminderEnabled: Boolean? = null,
+    val updateDailyBriefingEnabled: Boolean? = null,
+    val rescheduleReminders: Boolean = false,
+    val refreshEffects: Boolean = false,
+    val sendTestNotification: Boolean = false,
+    val toastMessage: String
+)
+
+internal fun resolveNotificationPermissionDispatch(
+    action: NotificationPermissionAction,
+    granted: Boolean
+): NotificationPermissionDispatchResult = when (action) {
+    NotificationPermissionAction.ENABLE_REMINDER -> NotificationPermissionDispatchResult(
+        updateReminderEnabled = granted,
+        rescheduleReminders = true,
+        toastMessage = if (granted) {
+            "已开启课前与考前精准提醒"
+        } else {
+            "未授予通知权限，无法开启提醒；请在系统设置中允许「海屿空间」发送通知后重试"
+        }
+    )
+    NotificationPermissionAction.ENABLE_DAILY_BRIEFING -> NotificationPermissionDispatchResult(
+        updateDailyBriefingEnabled = granted,
+        refreshEffects = true,
+        toastMessage = if (granted) {
+            "已开启每日课程简报，将按设置的时间推送今日安排"
+        } else {
+            "未授予通知权限，无法开启每日课程简报"
+        }
+    )
+    NotificationPermissionAction.SEND_TEST -> NotificationPermissionDispatchResult(
+        sendTestNotification = granted,
+        toastMessage = if (granted) {
+            "已发送测试通知，请查看手机通知栏"
+        } else {
+            "未授予通知权限，无法发送测试通知"
+        }
+    )
+}
+
 class MainActivity : ComponentActivity() {
 
-    private var pendingNotificationPermissionResult: ((Boolean) -> Unit)? = null
+    private var pendingNotificationPermissionAction: NotificationPermissionAction? = null
+    private var nextNotificationOutcomeToken: Long = 0L
+    private var pendingNotificationPermissionOutcome by mutableStateOf<NotificationPermissionOutcome?>(null)
     // 桌面长按快捷方式带来的待消费路由；由 HaiyuApp 消费后立即清空，避免重组/重建时重复执行。
     private var pendingShortcut by mutableStateOf<AppShortcut?>(null)
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            // P1-1：权限弹窗期间进程可能被回收；Activity 重建后结果会在 AppStartup Ready 之前回到这里。
-            // 此时不得在主线程取仓库（getInstance 会 fail-fast）。未就绪时交给 Ready 后 HaiyuApp 的
-            // 冷启 housekeeping 幂等补排，这里只处理已就绪的常规路径。
+            // P1-1 / D12-3：权限弹窗期间进程可能被回收；Activity 重建后结果会在 AppStartup Ready 之前回到这里。
+            // 此时不得在主线程取仓库（getInstance 会 fail-fast），将恢复出的枚举动作与结果挂起，等 Ready 后由 HaiyuApp 消费一次。
             if (AppStartup.readyOrNull() != null) {
                 ClassReminderScheduler.rescheduleNextReminder(applicationContext)
             }
-            val callback = pendingNotificationPermissionResult
-            pendingNotificationPermissionResult = null
-            callback?.invoke(granted)
+            val action = pendingNotificationPermissionAction
+            pendingNotificationPermissionAction = null
+            if (action != null) {
+                nextNotificationOutcomeToken++
+                pendingNotificationPermissionOutcome = NotificationPermissionOutcome(
+                    action = action,
+                    granted = granted,
+                    token = nextNotificationOutcomeToken
+                )
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,6 +146,10 @@ class MainActivity : ComponentActivity() {
         ClassReminderScheduler.ensureChannel(this)
         if (savedInstanceState == null) {
             pendingShortcut = AppShortcut.fromIntentKey(intent?.getStringExtra(AppShortcut.EXTRA_KEY))
+        } else {
+            pendingNotificationPermissionAction = NotificationPermissionAction.fromName(
+                savedInstanceState.getString(NotificationPermissionAction.STATE_KEY)
+            )
         }
 
         setContent {
@@ -90,8 +168,10 @@ class MainActivity : ComponentActivity() {
                     freshLaunch = savedInstanceState == null,
                     shortcutRequest = pendingShortcut,
                     onShortcutConsumed = { pendingShortcut = null },
-                    onRequestNotificationPermission = { onResult ->
-                        requestNotificationPermissionIfNeeded(onResult)
+                    notificationPermissionOutcome = pendingNotificationPermissionOutcome,
+                    onNotificationPermissionOutcomeConsumed = { pendingNotificationPermissionOutcome = null },
+                    onRequestNotificationPermission = { action ->
+                        requestNotificationPermissionIfNeeded(action)
                     },
                     onSystemBarThemeChanged = { isDark ->
                         enableEdgeToEdge(
@@ -110,6 +190,13 @@ class MainActivity : ComponentActivity() {
                     onExitApp = { finish() }
                 )
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingNotificationPermissionAction?.let { action ->
+            outState.putString(NotificationPermissionAction.STATE_KEY, action.name)
         }
     }
 
@@ -160,32 +247,42 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        // 生命周期栅栏：离开前台前等待最后一次状态快照落盘（单次写失败已由 PersistQueue 有界退避重试）。
-        // 写入仍在独立 IO 线程执行；返回 false 时快照保留在待写队列并由 persistError 继续提示，不会丢失。
+        // 生命周期栅栏：离开前台前短等单次快照落盘（K-10：首次失败立即返回，避免主线程等待 1.5s 退避序列；
+        // pending 快照仍保留由 IO 线程继续退避与 onStart 补写）。
         super.onStop()
-        AppStartup.readyOrNull()?.flushBlocking(2000L)
+        AppStartup.readyOrNull()?.flushBlocking(200L, waitForRetry = false)
     }
 
-    private fun requestNotificationPermissionIfNeeded(onResult: (Boolean) -> Unit) {
+    private fun requestNotificationPermissionIfNeeded(action: NotificationPermissionAction) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                onResult(true)
+                nextNotificationOutcomeToken++
+                pendingNotificationPermissionOutcome = NotificationPermissionOutcome(
+                    action = action,
+                    granted = true,
+                    token = nextNotificationOutcomeToken
+                )
             } else {
-                pendingNotificationPermissionResult = onResult
+                pendingNotificationPermissionAction = action
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
-            onResult(true)
+            nextNotificationOutcomeToken++
+            pendingNotificationPermissionOutcome = NotificationPermissionOutcome(
+                action = action,
+                granted = true,
+                token = nextNotificationOutcomeToken
+            )
         }
     }
 }
 
 /**
- * Ready 后的根：HaiyuTheme 提到 AppLockGuard 外层（锁屏遮罩同享 Coastal Editorial 主题，不再用 M3 默认浅底紫）；
+ * Ready 后的根：单层 HaiyuTheme 包住 AppLockGuard 与 HaiyuApp（避免双重主题与重复 SideEffect）；
  * AppLockGuard/HaiyuApp 内部仍通过仓库单例访问，此时单例已在 Ready 前安装完成，主线程调用安全。
  */
 @Composable
@@ -194,7 +291,9 @@ private fun HaiyuReadyContent(
     freshLaunch: Boolean,
     shortcutRequest: AppShortcut?,
     onShortcutConsumed: () -> Unit,
-    onRequestNotificationPermission: ((Boolean) -> Unit) -> Unit,
+    notificationPermissionOutcome: NotificationPermissionOutcome?,
+    onNotificationPermissionOutcomeConsumed: () -> Unit,
+    onRequestNotificationPermission: (NotificationPermissionAction) -> Unit,
     onSystemBarThemeChanged: (Boolean) -> Unit,
     onExitApp: () -> Unit
 ) {
@@ -202,15 +301,18 @@ private fun HaiyuReadyContent(
     HaiyuTheme(
         palette = snapshot.settings.themePalette,
         darkModeOption = snapshot.settings.darkMode
-    ) {
+    ) { isDark ->
         AppLockGuard(
             freshLaunch = freshLaunch,
             onExitApp = onExitApp
         ) { isLocked ->
             HaiyuApp(
+                isDark = isDark,
                 isAppLocked = isLocked,
                 shortcutRequest = shortcutRequest,
                 onShortcutConsumed = onShortcutConsumed,
+                notificationPermissionOutcome = notificationPermissionOutcome,
+                onNotificationPermissionOutcomeConsumed = onNotificationPermissionOutcomeConsumed,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onSystemBarThemeChanged = onSystemBarThemeChanged
             )

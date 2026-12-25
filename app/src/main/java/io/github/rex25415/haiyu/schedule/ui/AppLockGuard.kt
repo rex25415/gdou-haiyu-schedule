@@ -21,11 +21,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
@@ -37,7 +41,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,8 +60,17 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+private data class AppLockGuardSettings(
+    val appLockEnabled: Boolean,
+    val appLockGraceMinutes: Int,
+    val screenCaptureProtected: Boolean
+)
 
 internal enum class AppLockConfigEffect {
     NONE,
@@ -278,11 +290,27 @@ fun AppLockGuard(
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val repo = remember(context) { AppRepository.getInstance(context) }
-    val snapshot by repo.state.collectAsState()
-    val settings = snapshot.settings
-    val appLockEnabled = settings.appLockEnabled
-    val graceMinutes = settings.appLockGraceMinutes
-    val screenCaptureProtected = settings.screenCaptureProtected
+    val lockSettingsFlow = remember(repo) {
+        repo.state.map {
+            AppLockGuardSettings(
+                appLockEnabled = it.settings.appLockEnabled,
+                appLockGraceMinutes = it.settings.appLockGraceMinutes,
+                screenCaptureProtected = it.settings.screenCaptureProtected
+            )
+        }.distinctUntilChanged()
+    }
+    val initialLockSettings = remember(repo) {
+        val s = repo.state.value.settings
+        AppLockGuardSettings(
+            appLockEnabled = s.appLockEnabled,
+            appLockGraceMinutes = s.appLockGraceMinutes,
+            screenCaptureProtected = s.screenCaptureProtected
+        )
+    }
+    val lockSettings by lockSettingsFlow.collectAsStateWithLifecycle(initialValue = initialLockSettings)
+    val appLockEnabled = lockSettings.appLockEnabled
+    val graceMinutes = lockSettings.appLockGraceMinutes
+    val screenCaptureProtected = lockSettings.screenCaptureProtected
 
     // 进程内会话：进程创建/新的启动 → 重新锁定；配置变化重建 → 复用已解锁状态。
     val session = remember {
@@ -463,7 +491,8 @@ fun AppLockGuard(
                 properties = DialogProperties(
                     dismissOnBackPress = false,
                     dismissOnClickOutside = false,
-                    usePlatformDefaultWidth = false
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
                 )
             ) {
                 AppLockOverlay(
@@ -509,6 +538,8 @@ private fun AppLockOverlay(
             Column(
                 modifier = Modifier
                     .widthIn(max = 360.dp)
+                    .systemBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 28.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
@@ -560,7 +591,7 @@ private fun AppLockOverlay(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
@@ -576,7 +607,7 @@ private fun AppLockOverlay(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Text("退出应用", fontWeight = FontWeight.SemiBold)
                 }

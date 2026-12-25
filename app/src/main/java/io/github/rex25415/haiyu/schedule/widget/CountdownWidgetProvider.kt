@@ -13,7 +13,18 @@ import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
 import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
+import io.github.rex25415.haiyu.schedule.ui.AppShortcut
 import java.time.LocalDateTime
+
+/** 纯路由策略：按倒计时首行前缀决定点击小组件时直达 DDL 或考试页；空列表默认进考试页。 */
+internal fun resolveCountdownLaunchShortcut(firstRowTitle: String?): AppShortcut =
+    if (firstRowTitle?.startsWith("DDL｜") == true) AppShortcut.OPEN_DDL_LIST else AppShortcut.OPEN_EXAMS
+
+/** 区分不同深链目标的 PendingIntent requestCode，避免 FLAG_UPDATE_CURRENT 互相覆盖。 */
+internal fun countdownLaunchRequestCode(shortcut: AppShortcut): Int = when (shortcut) {
+    AppShortcut.OPEN_DDL_LIST -> 12
+    else -> 10
+}
 
 /**
  * 桌面小组件 2：「海屿考试与 DDL 倒计时」（自动深浅色适配，聚合展示最近 3 条考试与待办截止倒计时）
@@ -61,18 +72,19 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             val settings = snapshot.settings
             val now = LocalDateTime.now()
 
-            val launchIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val launchPi = PendingIntent.getActivity(
-                context,
-                10,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            // 应用锁开启且“跟随应用锁”：整体替换为独立占位布局，不写入考试/DDL 任何字段。
+            // 应用锁开启且“跟随应用锁”：整体替换为独立占位布局，不写入考试/DDL 任何字段，
+            // 深链也固定指向 exams，避免通过 Intent extra 侧信道泄露首条数据类型。
             if (shouldRedactWidgetDetails(settings.appLockEnabled, settings.widgetFollowsAppLock)) {
+                val launchIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(AppShortcut.EXTRA_KEY, AppShortcut.OPEN_EXAMS.intentKey)
+                }
+                val launchPi = PendingIntent.getActivity(
+                    context,
+                    13,
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
                 val privacy = RemoteViews(context.packageName, R.layout.widget_countdown_privacy)
                 val copy = buildWidgetPrivacyModel(WidgetKind.COUNTDOWN)
                 privacy.setTextViewText(R.id.privacy_badge, copy.badge)
@@ -82,6 +94,19 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                 appWidgetManager.updateAppWidget(appWidgetId, privacy)
                 return
             }
+
+            val model = buildCountdownWidgetModel(snapshot, now)
+            val targetShortcut = resolveCountdownLaunchShortcut(model.visibleRows.firstOrNull()?.titleText)
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AppShortcut.EXTRA_KEY, targetShortcut.intentKey)
+            }
+            val launchPi = PendingIntent.getActivity(
+                context,
+                countdownLaunchRequestCode(targetShortcut),
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
 
             val views = RemoteViews(context.packageName, R.layout.widget_countdown)
             views.setOnClickPendingIntent(R.id.cd_widget_root, launchPi)
@@ -97,7 +122,6 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.cd_widget_refresh, refreshPi)
 
-            val model = buildCountdownWidgetModel(snapshot, now)
             views.setTextViewText(R.id.cd_widget_badge, model.totalLabel)
 
             val rowIds = listOf(

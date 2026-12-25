@@ -7,10 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +57,9 @@ internal fun HaiyuBootShell(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 32.dp),
+                    .systemBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -101,7 +107,9 @@ internal fun HaiyuBootErrorShell(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 32.dp),
+                    .systemBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -131,7 +139,7 @@ internal fun HaiyuBootErrorShell(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .widthIn(max = 280.dp)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Text("重试", fontWeight = FontWeight.Bold)
                 }
@@ -141,7 +149,7 @@ internal fun HaiyuBootErrorShell(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .widthIn(max = 280.dp)
-                        .height(46.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Text("退出应用", fontWeight = FontWeight.SemiBold)
                 }

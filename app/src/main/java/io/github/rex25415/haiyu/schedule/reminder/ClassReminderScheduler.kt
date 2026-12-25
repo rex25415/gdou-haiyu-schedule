@@ -22,6 +22,7 @@ import io.github.rex25415.haiyu.schedule.data.AppStartup
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.AppSettings
+import io.github.rex25415.haiyu.schedule.ui.AppShortcut
 import io.github.rex25415.haiyu.schedule.widget.WidgetScheduleHelper
 import io.github.rex25415.haiyu.schedule.widget.nextWidgetRefreshAt
 import java.time.LocalDateTime
@@ -147,16 +148,16 @@ object ClassReminderScheduler {
         // 示例态不排任何真实提醒/简报：仅取消已入队的旧闹钟（不修改用户的开关原值），
         // 退出示例、同步/导入真实数据或恢复非示例快照后 demoDataActive=false 时自动恢复。
         if (shouldScheduleDailyBriefing(settings.demoDataActive, settings.dailyBriefingEnabled)) {
-            scheduleDailyBriefingInternal(context, am)
+            scheduleDailyBriefingInternal(context, am, settings)
         } else {
             cancelDailyBriefing(context, am)
         }
-        scheduleMidnightWidgetRefresh(context)
+        scheduleMidnightWidgetRefreshInternal(context, am, snapshot)
         if (!shouldScheduleRealWorldReminders(settings.demoDataActive, settings.reminderEnabled)) return
 
-        scheduleNextClassInternal(context, am)
-        scheduleNextDdlInternal(context, am)
-        scheduleNextExamInternal(context, am)
+        scheduleNextClassInternal(context, am, snapshot)
+        scheduleNextDdlInternal(context, am, snapshot)
+        scheduleNextExamInternal(context, am, snapshot)
     }
 
     /**
@@ -165,6 +166,20 @@ object ClassReminderScheduler {
      */
     fun scheduleMidnightWidgetRefresh(context: Context) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val snapshot = try {
+            AppRepository.getInstance(context).state.value
+        } catch (_: Exception) {
+            // 仓库快照读取异常时退回纯函数的空快照（即次日 00:05），不漏掉兜底刷新。
+            AppDataSnapshot()
+        }
+        scheduleMidnightWidgetRefreshInternal(context, am, snapshot)
+    }
+
+    private fun scheduleMidnightWidgetRefreshInternal(
+        context: Context,
+        am: AlarmManager,
+        snapshot: AppDataSnapshot
+    ) {
         val intent = Intent(context, ClassReminderReceiver::class.java).apply {
             action = ACTION_MIDNIGHT_WIDGET_REFRESH
         }
@@ -182,9 +197,8 @@ object ClassReminderScheduler {
         val now = LocalDateTime.now()
         // 下一次刷新时刻（今日课程上下课 + 今日真实考试开考/结束 + 次日 00:05 兜底）全部由纯函数计算。
         val nextTransition = try {
-            nextWidgetRefreshAt(AppRepository.getInstance(context).state.value, now)
+            nextWidgetRefreshAt(snapshot, now)
         } catch (_: Exception) {
-            // 仓库快照读取异常时退回纯函数的空快照（即次日 00:05），不漏掉兜底刷新。
             nextWidgetRefreshAt(AppDataSnapshot(), now)
         }
 
@@ -201,8 +215,11 @@ object ClassReminderScheduler {
         }
     }
 
-    private fun scheduleNextClassInternal(context: Context, am: AlarmManager) {
-        val snapshot = AppRepository.getInstance(context).state.value
+    private fun scheduleNextClassInternal(
+        context: Context,
+        am: AlarmManager,
+        snapshot: AppDataSnapshot
+    ) {
         val settings = snapshot.settings
         if (snapshot.courses.isEmpty()) return
 
@@ -251,8 +268,11 @@ object ClassReminderScheduler {
         scheduleAlarmCompat(am, triggerMillis, pi)
     }
 
-    private fun scheduleNextDdlInternal(context: Context, am: AlarmManager) {
-        val snapshot = AppRepository.getInstance(context).state.value
+    private fun scheduleNextDdlInternal(
+        context: Context,
+        am: AlarmManager,
+        snapshot: AppDataSnapshot
+    ) {
         if (snapshot.tasks.isEmpty()) return
         // 同一触发时刻的所有 DDL 一起提醒，避免同天截止的多份作业只提第一条
         val batch = planNextDdlReminder(snapshot.tasks, LocalDateTime.now()) ?: return
@@ -278,8 +298,11 @@ object ClassReminderScheduler {
         scheduleAlarmCompat(am, triggerMillis, pi)
     }
 
-    private fun scheduleNextExamInternal(context: Context, am: AlarmManager) {
-        val snapshot = AppRepository.getInstance(context).state.value
+    private fun scheduleNextExamInternal(
+        context: Context,
+        am: AlarmManager,
+        snapshot: AppDataSnapshot
+    ) {
         if (snapshot.exams.isEmpty()) return
         // 同一开考时刻的多场考试合并为一条；倒数日（放假/纪念日）不套用考试提醒
         val batch = planNextExamReminder(snapshot.exams, LocalDateTime.now()) ?: return
@@ -309,8 +332,11 @@ object ClassReminderScheduler {
         scheduleAlarmCompat(am, triggerMillis, pi)
     }
 
-    private fun scheduleDailyBriefingInternal(context: Context, am: AlarmManager) {
-        val settings = AppRepository.getInstance(context).state.value.settings
+    private fun scheduleDailyBriefingInternal(
+        context: Context,
+        am: AlarmManager,
+        settings: AppSettings
+    ) {
         val triggerMillis = nextDailyBriefingTriggerMsForMinuteOfDay(
             nowMs = System.currentTimeMillis(),
             zoneId = ZoneId.systemDefault(),
@@ -432,6 +458,38 @@ object ClassReminderScheduler {
         )
     }
 
+    internal fun canPostNotifications(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+        }
+        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    private fun safeNotify(
+        context: Context,
+        tag: String,
+        id: Int,
+        notification: Notification
+    ) {
+        if (!canPostNotifications(context)) return
+        try {
+            NotificationManagerCompat.from(context).notify(tag, id, notification)
+        } catch (_: SecurityException) {
+            // 权限在检查与发送之间被撤回时保持安全，不中断调用方或广播接收器的续排逻辑。
+        }
+    }
+
+    internal fun buildNotificationOpenIntent(context: Context, shortcut: AppShortcut): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AppShortcut.EXTRA_KEY, shortcut.intentKey)
+        }
+
     fun showClassNotification(
         context: Context,
         courseName: String,
@@ -441,9 +499,8 @@ object ClassReminderScheduler {
         isStaggered: Boolean
     ) {
         ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        if (!canPostNotifications(context)) return
+        val openIntent = buildNotificationOpenIntent(context, AppShortcut.OPEN_TODAY_SCHEDULE)
         val contentPi = PendingIntent.getActivity(
             context,
             0,
@@ -456,7 +513,7 @@ object ClassReminderScheduler {
         val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_haiyu)
             .setContentTitle("即将上课：$courseName")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -479,8 +536,8 @@ object ClassReminderScheduler {
             }
             .build()
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(
+        safeNotify(
+            context,
             REMINDER_NOTIFICATION_TAG_CLASS,
             classReminderNotificationId(System.currentTimeMillis()),
             notification
@@ -494,9 +551,8 @@ object ClassReminderScheduler {
         dueDate: String
     ) {
         ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        if (!canPostNotifications(context)) return
+        val openIntent = buildNotificationOpenIntent(context, AppShortcut.OPEN_DDL_LIST)
         val contentPi = PendingIntent.getActivity(
             context,
             1,
@@ -509,7 +565,7 @@ object ClassReminderScheduler {
         }
         val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_haiyu)
             .setContentTitle("作业 DDL 临近：$title")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -532,8 +588,8 @@ object ClassReminderScheduler {
             }
             .build()
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(
+        safeNotify(
+            context,
             REMINDER_NOTIFICATION_TAG_DDL,
             ddlReminderNotificationId(System.currentTimeMillis()),
             notification
@@ -547,9 +603,8 @@ object ClassReminderScheduler {
         locSeat: String
     ) {
         ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        if (!canPostNotifications(context)) return
+        val openIntent = buildNotificationOpenIntent(context, AppShortcut.OPEN_EXAMS)
         val contentPi = PendingIntent.getActivity(
             context,
             2,
@@ -559,7 +614,7 @@ object ClassReminderScheduler {
         val body = "$examTime · $locSeat（请提前带好校园卡/身份证与文具）"
         val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_haiyu)
             .setContentTitle("即将开考：$courseName")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -582,8 +637,8 @@ object ClassReminderScheduler {
             }
             .build()
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(
+        safeNotify(
+            context,
             REMINDER_NOTIFICATION_TAG_EXAM,
             examReminderNotificationId(System.currentTimeMillis()),
             notification
@@ -596,18 +651,8 @@ object ClassReminderScheduler {
      */
     fun showDailyBriefingNotification(context: Context, briefing: DailyBriefing) {
         ensureDailyBriefingChannel(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                return
-            }
-        }
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        if (!canPostNotifications(context)) return
+        val openIntent = buildNotificationOpenIntent(context, AppShortcut.OPEN_AGENDA)
         val contentPi = PendingIntent.getActivity(
             context,
             REQUEST_CODE_DAILY_BRIEFING_CONTENT,
@@ -616,7 +661,7 @@ object ClassReminderScheduler {
         )
         val lockScreenPrivacy = isLockScreenPrivacyEnabled(context)
         val notification = NotificationCompat.Builder(context, DAILY_BRIEFING_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_haiyu)
             .setContentTitle(briefing.title)
             .setContentText(briefing.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(briefing.body))
@@ -638,15 +683,12 @@ object ClassReminderScheduler {
                 }
             }
             .build()
-        try {
-            NotificationManagerCompat.from(context).notify(
-                REMINDER_NOTIFICATION_TAG_DAILY_BRIEFING,
-                DAILY_BRIEFING_NOTIFICATION_ID,
-                notification
-            )
-        } catch (_: SecurityException) {
-            // 权限在检查与发送之间被撤回时保持安全，不中断广播接收器的续排逻辑。
-        }
+        safeNotify(
+            context,
+            REMINDER_NOTIFICATION_TAG_DAILY_BRIEFING,
+            DAILY_BRIEFING_NOTIFICATION_ID,
+            notification
+        )
     }
 
     private fun isLockScreenPrivacyEnabled(context: Context): Boolean {
@@ -676,7 +718,7 @@ object ClassReminderScheduler {
     ): Notification {
         val publicContent = lockScreenPublicContent(kind)
         return NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_haiyu)
             .setContentTitle(publicContent.title)
             .setContentText(publicContent.body)
             .setPriority(priority)
