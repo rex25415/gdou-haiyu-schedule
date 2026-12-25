@@ -1,5 +1,23 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,9 +92,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -130,8 +150,11 @@ import io.github.rex25415.haiyu.schedule.ui.syncCompletionFooter
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSlidingTabRow
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
 import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import kotlinx.coroutines.CompletableDeferred
@@ -1116,9 +1139,26 @@ fun SyncPortalScreen(
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val reducedMotion = LocalReducedMotion.current
+                                        val dotAlpha = if (sessionState == PortalSessionUiState.CHECKING && !reducedMotion) {
+                                            val pulseTransition = rememberInfiniteTransition(label = "portalStatusDotPulse")
+                                            val animated by pulseTransition.animateFloat(
+                                                initialValue = 0.35f,
+                                                targetValue = 1f,
+                                                animationSpec = infiniteRepeatable(
+                                                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                                                    repeatMode = RepeatMode.Reverse
+                                                ),
+                                                label = "portalStatusDotAlpha"
+                                            )
+                                            animated
+                                        } else {
+                                            1f
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .size(6.dp)
+                                                .alpha(dotAlpha)
                                                 .clip(CircleShape)
                                                 .background(statusDot)
                                         )
@@ -1137,12 +1177,9 @@ fun SyncPortalScreen(
                         }
 
                         Box {
-                            // 可见 36dp；IconButton 自带 minimumInteractiveComponentSize，实际触控
-                            // 命中区由 Compose 扩到 48dp（lead 基线 uiautomator dump 实测 48.0dp），
-                            // 因此保持基线可见尺寸，不放大 header 行高。
                             IconButton(
                                 onClick = { showOverflowMenu = true },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
@@ -1233,10 +1270,9 @@ fun SyncPortalScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // 与学业中心 AcademicChapterTabRow 同一套章节 tab：选中墨绿实心（暗色 primaryContainer），
-                    // 轨道即暖纸页面本身，底部一条发丝线收口；保持 48dp / selectableGroup / Tab + selected 语义。
-                    PortalEditorialChapterTabRow(
-                        options = listOf("教务同步", "查空教室"),
+                    // 与学业中心共享 Wave 1 滑动分段控件 EditorialSlidingTabRow。
+                    EditorialSlidingTabRow(
+                        tabs = listOf("教务同步", "查空教室"),
                         selectedIndex = activePortalMode,
                         onSelect = { activePortalMode = it },
                         modifier = Modifier.padding(horizontal = HaiyuEditorial.PageHorizontal)
@@ -1245,7 +1281,42 @@ fun SyncPortalScreen(
                 }
             }
 
-            if (activePortalMode == 1) {
+            val portalReducedMotion = LocalReducedMotion.current
+            val portalSlidePx = with(LocalDensity.current) { 16.dp.roundToPx() }
+            AnimatedContent(
+                targetState = activePortalMode,
+                transitionSpec = {
+                    if (portalReducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (fadeIn(
+                            animationSpec = tween(
+                                durationMillis = HaiyuMotion.DurationStandard,
+                                easing = HaiyuMotion.TideEaseOut
+                            )
+                        ) + slideInHorizontally(
+                            animationSpec = tween(
+                                durationMillis = HaiyuMotion.DurationStandard,
+                                easing = HaiyuMotion.TideEaseOut
+                            )
+                        ) { dir * portalSlidePx }) togetherWith
+                            (fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = HaiyuMotion.DurationQuick,
+                                    easing = HaiyuMotion.TideExit
+                                )
+                            ) + slideOutHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = HaiyuMotion.DurationQuick,
+                                    easing = HaiyuMotion.TideExit
+                                )
+                            ) { -dir * (portalSlidePx / 2) })
+                    }
+                },
+                label = "portalModeSwitch"
+            ) { mode ->
+            if (mode == 1) {
                 // 100% Native HTTP Empty Classroom Finder (ZERO WebView!)
                 EmptyClassroomPane(
                     settings = settings,
@@ -1566,9 +1637,20 @@ fun SyncPortalScreen(
                         )
                     }
 
-                    when (sessionState) {
+                    val reducedForState = LocalReducedMotion.current
+                    val showAuthWelcomeCard = sessionState == PortalSessionUiState.NEEDS_AUTH ||
+                        sessionState == PortalSessionUiState.NETWORK_ERROR
+                    Crossfade(
+                        targetState = showAuthWelcomeCard,
+                        animationSpec = tween(
+                            durationMillis = if (reducedForState) 0 else 220,
+                            easing = HaiyuMotion.TideEaseOut
+                        ),
+                        label = "portalSessionStateCrossfade"
+                    ) { isAuthOrError ->
+                    if (isAuthOrError) {
                         // ===== STATE 1: UNAUTHENTICATED / NETWORK ERROR (Pure focused welcome card!) =====
-                        PortalSessionUiState.NEEDS_AUTH, PortalSessionUiState.NETWORK_ERROR -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             EditorialCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(HaiyuEditorial.CardRadius)
@@ -1987,13 +2069,13 @@ fun SyncPortalScreen(
                                 }
                             }
                         }
-
+                    } else {
                         // ===== STATE 2 / 3: CHECKING 与 READY 共用同一套骨架 =====
                         // CHECKING（含认证后建连）不再空屏：顶部本机数据条之后，直接渲染与已连接态
                         // 同位置、同顺序的主卡（单行连接状态 → 只读本地概览 → 禁用行动区）与下方
                         // 禁用的官网入口、隐私脚注；进入 READY 只是原地启用并换成通道行，不发生二次跳动。
                         // 概览数字取本地 snapshot 且标注“上次保存的数据 · 只读”，绝不被解读为实时连接结果。
-                        PortalSessionUiState.CHECKING, PortalSessionUiState.READY -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             val isChecking = sessionState == PortalSessionUiState.CHECKING
                             // 主卡：18dp 纸面 + 发丝线（EditorialCard），内部改用细线分区而不是嵌套圆角色块。
                             EditorialCard(
@@ -2004,25 +2086,35 @@ fun SyncPortalScreen(
                                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    if (isChecking) {
-                                        // 连接中：单行紧凑状态（spinner + 标题 + 子说明，polite live region），
-                                        // 占据与 READY 通道行相同的位置和最小高度，保证切换时布局连续。
-                                        SyncConnectingCard(
-                                            sessionStatusHint = sessionStatusHint,
-                                            channelLabel = shortChannelLabel,
-                                            isPostAuthConnecting = isPostAuthConnecting
-                                        )
-                                    } else {
-                                        // 唯一权威的“上次同步”时间已在上方本机数据条展示，主卡不再重复；
-                                        // 这里只保留可发现、整行可点的通道切换入口。
-                                        SyncChannelSwitchRow(
-                                            channelLabel = shortChannelLabel,
-                                            enabled = !isSyncing,
-                                            onToggleChannel = { togglePrimaryChannel() }
-                                        )
+                                    Crossfade(
+                                        targetState = isChecking,
+                                        animationSpec = tween(
+                                            durationMillis = if (reducedForState) 0 else 220,
+                                            easing = HaiyuMotion.TideEaseOut
+                                        ),
+                                        label = "portalHeroHeaderCrossfade"
+                                    ) { checking ->
+                                        if (checking) {
+                                            // 连接中：单行紧凑状态（spinner + 标题 + 子说明，polite live region），
+                                            // 占据与 READY 通道行相同的位置和最小高度，保证切换时布局连续。
+                                            SyncConnectingCard(
+                                                sessionStatusHint = sessionStatusHint,
+                                                channelLabel = shortChannelLabel,
+                                                isPostAuthConnecting = isPostAuthConnecting
+                                            )
+                                        } else {
+                                            // 唯一权威的“上次同步”时间已在上方本机数据条展示，主卡不再重复；
+                                            // 这里只保留可发现、整行可点的通道切换入口。
+                                            SyncChannelSwitchRow(
+                                                channelLabel = shortChannelLabel,
+                                                enabled = !isSyncing,
+                                                onToggleChannel = { togglePrimaryChannel() },
+                                                latencyMs = sessionLatencyMs
+                                            )
+                                        }
                                     }
 
-                                    EditorialHairline()
+                                    EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
                                     // 当前学期本机数据概览：READY 时三张指标卡可点击直达课表 / 成绩 / 考试；
                                     // CHECKING 时同一份本地快照只读展示且不可点击，避免误导为实时数据。
@@ -2038,7 +2130,7 @@ fun SyncPortalScreen(
                                         readOnly = isChecking
                                     )
 
-                                    EditorialHairline()
+                                    EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
                                     // 核心操作：有课表时主按钮为「刷新课表 · 检查调课」，否则为「一键同步」；
                                     // 次行左为补充动作、右为「单项」下拉，三者统一 48dp 触控高度。
@@ -2075,23 +2167,41 @@ fun SyncPortalScreen(
                             )
                         }
                     }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
+            }
             }
         }
 
         // Floating Sync Progress Pill (sync mode only — EmptyClassroomPane renders its own inline spinner!)
         // 任务由根级 scope 托管：切回教务页时局部进度文案可能已丢失，但 isSyncing 仍为 true，
         // 这里用兜底文案保证重新进入时仍能看到“正在同步”的明确反馈。
-        if (isSyncing && activePortalMode == 0) {
+        var lastVisibleSyncText by remember { mutableStateOf("正在同步，请稍候...") }
+        val nonBlankSyncStatus = syncStatusText?.takeIf { it.isNotBlank() }
+        if (nonBlankSyncStatus != null) {
+            lastVisibleSyncText = nonBlankSyncStatus
+        }
+        val pillReducedMotion = LocalReducedMotion.current
+        AnimatedVisibility(
+            visible = isSyncing && activePortalMode == 0,
+            enter = if (pillReducedMotion) EnterTransition.None else {
+                fadeIn(tween(HaiyuMotion.DurationStandard, easing = HaiyuMotion.TideEaseOut)) +
+                    slideInVertically(tween(HaiyuMotion.DurationStandard, easing = HaiyuMotion.TideEaseOut)) { it / 2 }
+            },
+            exit = if (pillReducedMotion) ExitTransition.None else {
+                fadeOut(tween(HaiyuMotion.DurationQuick, easing = HaiyuMotion.TideExit)) +
+                    slideOutVertically(tween(HaiyuMotion.DurationQuick, easing = HaiyuMotion.TideExit)) { it / 2 }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(16.dp)
+        ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.inverseSurface,
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(16.dp)
+                tonalElevation = 6.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2104,7 +2214,7 @@ fun SyncPortalScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = syncStatusText ?: "正在同步，请稍候...",
+                        text = syncStatusText ?: lastVisibleSyncText,
                         color = MaterialTheme.colorScheme.inverseOnSurface,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
@@ -2538,80 +2648,6 @@ fun SyncPortalScreen(
                 TextButton(onClick = { onPendingSyncCompletionChanged(null) }) { Text("留在此页") }
             }
         )
-    }
-}
-
-/**
- * 教务中心顶部「教务同步 / 查空教室」章节 tab（v6 Coastal Editorial）。
- *
- * 与学业中心 `AcademicChapterTabRow` 保持同一套控件语言：纸底上无轨道色块，选中项为深松绿 solid
- * （浅色 primary/onPrimary，暗色 primaryContainer/onPrimaryContainer），未选中为 onSurfaceVariant 文本；
- * 10dp SmallRadius、每项 ≥48dp、`selectableGroup` + `Role.Tab` + `selected` 语义与原有回调全部保留。
- */
-@Composable
-private fun PortalEditorialChapterTabRow(
-    options: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val trackShape = RoundedCornerShape(HaiyuEditorial.SmallRadius + 2.dp)
-    val pillShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
-    Surface(
-        color = colorScheme.surfaceContainerLow,
-        shape = trackShape,
-        border = BorderStroke(HaiyuEditorial.Hairline, colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp)
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            options.forEachIndexed { idx, label ->
-                val selected = idx == selectedIndex
-                Surface(
-                    color = if (selected) colorScheme.primaryContainer else Color.Transparent,
-                    contentColor = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                    shape = pillShape,
-                    border = if (selected) {
-                        BorderStroke(HaiyuEditorial.Hairline, colorScheme.primary.copy(alpha = 0.35f))
-                    } else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(pillShape)
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            onClick = { onSelect(idx) }
-                        )
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

@@ -1,9 +1,17 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +34,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.School
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -48,12 +53,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +74,19 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialInsetPill
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialTonalCard
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import java.util.Locale
 
 internal fun parseScoreNumeric(score: String): Double? {
@@ -320,67 +344,60 @@ fun AcademicAnalyticsBottomSheet(
     var futureCreditsInput by remember { mutableStateOf("20") }
     var showLowScoreList by remember { mutableStateOf(false) }
 
+    val cs = MaterialTheme.colorScheme
+    val isDark = cs.isDarkSurfaceScheme()
+    val semantic = haiyuSemanticColors(isDark)
+    val reducedMotion = LocalReducedMotion.current
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        dragHandle = { EditorialDragHandle() },
+        containerColor = cs.background
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
+                .padding(horizontal = HaiyuEditorial.PageHorizontal)
+                .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Insights,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "学业全景分析报告",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+            EditorialSheetHeader(
+                overline = "学业 · 全景分析",
+                title = "学业全景分析报告",
+                trailing = {
+                    EditorialInsetPill(
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer
+                    ) {
+                        Text(
+                            text = "有效 GPA ${String.format(Locale.US, "%.2f", effectiveMetrics.gpa)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "有效 GPA ${String.format(Locale.US, "%.2f", effectiveMetrics.gpa)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
+            )
 
             // Authentic Deduplication & Passed Summary Banner
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            EditorialTonalCard(
                 shape = RoundedCornerShape(14.dp),
+                containerColor = cs.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = "已获 ${String.format(Locale.US, "%.1f", dedup.earnedCredits)} 分 · 修读 ${String.format(Locale.US, "%.1f", dedup.attemptedDistinctCredits)} 分 · 已通过 GPA\u00A0${String.format(Locale.US, "%.2f", passedMetrics.gpa)}",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                        color = cs.onSurface
                     )
                     if (dedup.duplicateCourseCount > 0) {
                         Text(
@@ -391,44 +408,72 @@ fun AcademicAnalyticsBottomSheet(
                                 }
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+                            color = cs.onSurfaceVariant
                         )
                     }
                 }
             }
 
-            // 1. GPA Trend Sparkline
+            // 1. GPA Trend Sparkline (EA-13: density-aware dp.toPx(), smooth cubic Bézier + gradient fill + dashed reference lines)
             if (termGpaSeries.size >= 2) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                EditorialCard(
+                    shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "各学期有效 GPA 走势（共 ${termGpaSeries.size} 学期）",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        val lineColor = MaterialTheme.colorScheme.primary
-                        val dotFill = MaterialTheme.colorScheme.surface
-                        val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        val minGpa = (termGpaSeries.minOf { it.second } - 0.35).coerceAtLeast(0.0)
-                        val maxGpa = (termGpaSeries.maxOf { it.second } + 0.35).coerceAtMost(5.0)
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        EditorialOverline(text = "各学期有效 GPA 走势（共 ${termGpaSeries.size} 学期）")
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val lineColor = cs.primary
+                        val dotFill = cs.surfaceContainerLowest
+                        val gridColor = cs.outlineVariant.copy(alpha = 0.55f)
+                        val minRaw = termGpaSeries.minOf { it.second }
+                        val maxRaw = termGpaSeries.maxOf { it.second }
+                        val maxIndex = termGpaSeries.indexOfFirst { it.second == maxRaw }
+                        val minGpa = (minRaw - 0.35).coerceAtLeast(0.0)
+                        val maxGpa = (maxRaw + 0.35).coerceAtMost(5.0)
                         val span = (maxGpa - minGpa).coerceAtLeast(0.5)
 
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(86.dp)
-                                .padding(vertical = 8.dp)
+                                .height(104.dp)
+                                .padding(top = 8.dp, bottom = 6.dp)
                         ) {
                             val w = size.width
                             val h = size.height
-                            drawLine(gridColor, Offset(0f, h), Offset(w, h), strokeWidth = 1.5f)
-                            drawLine(gridColor, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1f)
+                            val dashEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(4.dp.toPx(), 4.dp.toPx()),
+                                0f
+                            )
+                            // Bottom baseline
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, h),
+                                end = Offset(w, h),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                            // Reference dashed lines (3.0 / 4.0 if inside range, otherwise midpoint)
+                            val refValues = listOf(3.0, 4.0).filter { it > minGpa + 0.08 && it < maxGpa - 0.08 }
+                            if (refValues.isNotEmpty()) {
+                                refValues.forEach { ref ->
+                                    val ry = h * (1f - ((ref - minGpa) / span).toFloat().coerceIn(0f, 1f))
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(0f, ry),
+                                        end = Offset(w, ry),
+                                        strokeWidth = 1.dp.toPx(),
+                                        pathEffect = dashEffect
+                                    )
+                                }
+                            } else {
+                                drawLine(
+                                    color = gridColor,
+                                    start = Offset(0f, h * 0.5f),
+                                    end = Offset(w, h * 0.5f),
+                                    strokeWidth = 1.dp.toPx(),
+                                    pathEffect = dashEffect
+                                )
+                            }
 
                             val colW = w / termGpaSeries.size.coerceAtLeast(1)
                             val pts = termGpaSeries.mapIndexed { idx, (_, gp) ->
@@ -437,39 +482,83 @@ fun AcademicAnalyticsBottomSheet(
                                 val y = h * (1f - ratio)
                                 Offset(x, y)
                             }
-                            val path = Path().apply {
-                                pts.forEachIndexed { idx, pt ->
-                                    if (idx == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+                            val curvePath = Path().apply {
+                                moveTo(pts.first().x, pts.first().y)
+                                for (i in 0 until pts.lastIndex) {
+                                    val p0 = pts[i]
+                                    val p1 = pts[i + 1]
+                                    val midX = (p0.x + p1.x) / 2f
+                                    cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
                                 }
                             }
+                            val fillPath = Path().apply {
+                                addPath(curvePath)
+                                lineTo(pts.last().x, h)
+                                lineTo(pts.first().x, h)
+                                close()
+                            }
                             drawPath(
-                                path = path,
-                                color = lineColor,
-                                style = Stroke(width = 5f, cap = StrokeCap.Round)
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(lineColor.copy(alpha = 0.14f), Color.Transparent),
+                                    startY = 0f,
+                                    endY = h
+                                )
                             )
-                            pts.forEach { pt ->
-                                drawCircle(color = lineColor, radius = 9f, center = pt)
-                                drawCircle(color = dotFill, radius = 4.5f, center = pt)
+                            drawPath(
+                                path = curvePath,
+                                color = lineColor,
+                                style = Stroke(
+                                    width = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                            pts.forEachIndexed { idx, pt ->
+                                val isPeak = idx == maxIndex
+                                if (isPeak) {
+                                    drawCircle(
+                                        color = lineColor.copy(alpha = 0.18f),
+                                        radius = 8.dp.toPx(),
+                                        center = pt
+                                    )
+                                }
+                                drawCircle(
+                                    color = lineColor,
+                                    radius = (if (isPeak) 5.dp else 4.dp).toPx(),
+                                    center = pt
+                                )
+                                drawCircle(
+                                    color = dotFill,
+                                    radius = (if (isPeak) 2.2.dp else 2.dp).toPx(),
+                                    center = pt
+                                )
                             }
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
                         Row(modifier = Modifier.fillMaxWidth()) {
-                            termGpaSeries.forEach { (label, gp) ->
+                            termGpaSeries.forEachIndexed { idx, (label, gp) ->
+                                val isPeak = idx == maxIndex
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
                                         text = String.format(Locale.US, "%.2f", gp),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = if (isPeak) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isPeak) cs.primary else cs.onSurface,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                     Text(
                                         text = label,
-                                        fontSize = 9.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 14.sp,
+                                        color = cs.onSurfaceVariant,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
@@ -482,25 +571,22 @@ fun AcademicAnalyticsBottomSheet(
             }
 
             // 2. Graduation Credit Progress Audit + Category Badges
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            EditorialCard(
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
+                        EditorialOverline(
                             text = "毕业学分修读进度审计",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            modifier = Modifier.weight(1f)
                         )
                         Box(
                             modifier = Modifier
@@ -511,10 +597,10 @@ fun AcademicAnalyticsBottomSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "设置专业目标学分 →",
-                                fontSize = 11.5.sp,
+                                text = "设置目标 →",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = cs.primary
                             )
                         }
                     }
@@ -522,42 +608,46 @@ fun AcademicAnalyticsBottomSheet(
                     earnedMap.filter { it.third > 0.0 }.forEach { (label, earned, req) ->
                         val frac = (earned / req).toFloat().coerceIn(0f, 1f)
                         val remain = (req - earned).coerceAtLeast(0.0)
-                        Column {
-                            Row(
+                        val isMet = remain <= 0.05
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
                                     text = label,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = cs.onSurface
                                 )
                                 Text(
-                                    text = if (remain <= 0.05) {
-                                        "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分 (已达标 ✓)"
+                                    text = if (isMet) {
+                                        "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分 · 已达标 ✓"
                                     } else {
-                                        "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分 (差${String.format(Locale.US, "%.1f", remain)}分)"
+                                        "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分（差${String.format(Locale.US, "%.1f", remain)}分）"
                                     },
-                                    fontSize = 11.sp,
-                                    fontWeight = if (remain <= 0.05) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (remain <= 0.05) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.5.sp,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = if (isMet) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isMet) semantic.successAccent else cs.onSurfaceVariant
                                 )
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(7.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .height(4.5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(cs.surfaceContainerHigh)
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(frac)
-                                        .height(7.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(MaterialTheme.colorScheme.primary)
+                                        .height(4.5.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(if (isMet) semantic.successAccent else cs.primary)
                                 )
                             }
                         }
@@ -565,7 +655,7 @@ fun AcademicAnalyticsBottomSheet(
 
                     if (creditByCategory.isNotEmpty()) {
                         val zeroCreditPassedCount = dedup.passedGrades.count { it.credit <= 0.0 }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        EditorialHairline(color = cs.outlineVariant.copy(alpha = 0.5f))
                         Text(
                             text = buildString {
                                 append("含学分已获分布（去重通过 ${creditByCategory.sumOf { it.third }} 门")
@@ -573,22 +663,22 @@ fun AcademicAnalyticsBottomSheet(
                                 append("）")
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = cs.onSurfaceVariant
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             creditByCategory.forEach { (cat, cr, count) ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
-                                    shape = RoundedCornerShape(8.dp)
+                                EditorialInsetPill(
+                                    shape = RoundedCornerShape(8.dp),
+                                    containerColor = cs.surfaceContainerLow,
+                                    contentColor = cs.onSurface
                                 ) {
                                     Text(
                                         text = "$cat ${String.format(Locale.US, "%.1f", cr)}分 · ${count}门",
-                                        fontSize = 11.sp,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
@@ -600,52 +690,60 @@ fun AcademicAnalyticsBottomSheet(
 
             // 3. Level Exams Archive (CET-4/6 / NCRE)
             if (levelExams.isNotEmpty()) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                EditorialCard(
+                    shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Rounded.School,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
+                                tint = cs.primary,
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "证书与等级考试档案（共 ${levelExams.size} 项）",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            EditorialOverline(text = "证书与等级考试档案（共 ${levelExams.size} 项）")
                         }
-                        levelExams.forEach { lv ->
+                        levelExams.forEachIndexed { idx, lv ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(lv.examName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        lv.examName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onSurface
+                                    )
                                     val sub = listOfNotNull(
                                         lv.examDate.takeIf { it.isNotBlank() },
                                         lv.detail.takeIf { it.isNotBlank() }
                                     ).joinToString(" · ")
                                     if (sub.isNotBlank()) {
-                                        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant
+                                        )
                                     }
                                 }
                                 Text(
                                     text = lv.score,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = cs.primary
                                 )
+                            }
+                            if (idx < levelExams.lastIndex) {
+                                EditorialHairline(color = cs.outlineVariant.copy(alpha = 0.45f))
                             }
                         }
                     }
@@ -654,20 +752,16 @@ fun AcademicAnalyticsBottomSheet(
 
             // 4. Target GPA Reverse Calculator
             if (effectiveMetrics.totalCredits > 0.0) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                EditorialCard(
+                    shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "目标 GPA 反推测算（基于有效修读 ${String.format(Locale.US, "%.1f", effectiveMetrics.totalCredits)} 学分）",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                        EditorialOverline(
+                            text = "目标 GPA 反推测算（基于 ${String.format(Locale.US, "%.1f", effectiveMetrics.totalCredits)} 学分）"
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -678,8 +772,12 @@ fun AcademicAnalyticsBottomSheet(
                             listOf("2.0", "2.5", "3.0", "3.5", "3.8").forEach { preset ->
                                 val sel = targetGpaInput.trim() == preset
                                 Surface(
-                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    color = if (sel) cs.primary else cs.surfaceContainerLow,
                                     shape = RoundedCornerShape(8.dp),
+                                    border = if (sel) null else BorderStroke(
+                                        HaiyuEditorial.Hairline,
+                                        cs.outlineVariant.copy(alpha = 0.65f)
+                                    ),
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -695,9 +793,9 @@ fun AcademicAnalyticsBottomSheet(
                                     ) {
                                         Text(
                                             text = preset,
-                                            fontSize = 11.5.sp,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (sel) cs.onPrimary else cs.onSurfaceVariant,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -737,20 +835,53 @@ fun AcademicAnalyticsBottomSheet(
                                     plannedFutureCredits = futureCrVal
                                 )
                             }
-                            Surface(
-                                color = if (plan.achievable) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                                shape = RoundedCornerShape(10.dp),
+                            val requiredGpa = (targetVal * (effectiveMetrics.totalCredits + futureCrVal) -
+                                effectiveMetrics.gpa * effectiveMetrics.totalCredits) / futureCrVal
+                            EditorialTonalCard(
+                                shape = RoundedCornerShape(12.dp),
+                                containerColor = if (plan.achievable) {
+                                    semantic.successContainer.copy(alpha = 0.65f)
+                                } else {
+                                    semantic.examContainer.copy(alpha = 0.72f)
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = plan.summaryText,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (plan.achievable) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "所需均绩",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (plan.achievable) semantic.successOnContainer else semantic.examOnContainer,
+                                            modifier = Modifier.padding(bottom = 5.dp)
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%.2f", requiredGpa.coerceAtLeast(0.0)),
+                                            fontFamily = FontFamily.Serif,
+                                            fontSize = 28.sp,
+                                            lineHeight = 32.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                                            color = if (plan.achievable) semantic.successOnContainer else semantic.examOnContainer
+                                        )
+                                    }
+                                    Text(
+                                        text = plan.summaryText,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                        color = if (plan.achievable) {
+                                            semantic.successOnContainer.copy(alpha = 0.9f)
+                                        } else {
+                                            semantic.examOnContainer.copy(alpha = 0.9f)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -759,19 +890,19 @@ fun AcademicAnalyticsBottomSheet(
 
             // 5. Low-Score / Retake Reminder (Deduplicated: excludes courses already passed in makeup/retake!)
             if (dedup.makeupRecoveredCourses.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                EditorialTonalCard(
+                    containerColor = semantic.successContainer.copy(alpha = 0.7f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = semantic.successAccent,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -779,7 +910,7 @@ fun AcademicAnalyticsBottomSheet(
                             text = "已通过补考/重修消警 ${dedup.makeupRecoveredCourses.size} 门：${dedup.makeupRecoveredCourses.joinToString("、") { "${it.courseName}(${it.score}分)" }}",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = semantic.successOnContainer
                         )
                     }
                 }
@@ -787,8 +918,13 @@ fun AcademicAnalyticsBottomSheet(
 
             if (lowScoreCourses.isNotEmpty()) {
                 val lowCrSum = lowScoreCourses.sumOf { it.credit }
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                val healthArrowRotation by animateFloatAsState(
+                    targetValue = if (showLowScoreList) 180f else 0f,
+                    animationSpec = HaiyuMotion.accordionSpring(reducedMotion),
+                    label = "healthArrowRotation"
+                )
+                EditorialTonalCard(
+                    containerColor = cs.errorContainer.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -810,19 +946,34 @@ fun AcademicAnalyticsBottomSheet(
                                 text = "学业体检：当前待通过/重修 ${lowScoreCourses.size} 门（去重后共 ${String.format(Locale.US, "%.1f", lowCrSum)} 学分）",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                color = cs.onErrorContainer,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = if (showLowScoreList) "收起" else "展开",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = cs.error,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer { rotationZ = healthArrowRotation }
                             )
                         }
-                        if (showLowScoreList) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AnimatedVisibility(
+                            visible = showLowScoreList,
+                            enter = if (reducedMotion) EnterTransition.None else {
+                                fadeIn(HaiyuMotion.fadeSpec(HaiyuMotion.DurationQuick, reduced = false)) +
+                                    expandVertically(HaiyuMotion.accordionSpring(reduced = false))
+                            },
+                            exit = if (reducedMotion) ExitTransition.None else {
+                                fadeOut(HaiyuMotion.fadeSpec(HaiyuMotion.DurationQuick, reduced = false)) +
+                                    shrinkVertically(HaiyuMotion.accordionSpring(reduced = false))
+                            }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(top = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 lowScoreCourses.forEach { item ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -833,15 +984,18 @@ fun AcademicAnalyticsBottomSheet(
                                             text = "• ${item.courseName}",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            color = cs.onErrorContainer,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f).padding(end = 8.dp)
                                         )
                                         Text(
                                             text = "最高 ${item.score.ifBlank { "0" }} 分 · ${item.credit}学分",
-                                            fontSize = 10.5.sp,
-                                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.5.sp,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = cs.onErrorContainer.copy(alpha = 0.85f)
                                         )
                                     }
                                 }

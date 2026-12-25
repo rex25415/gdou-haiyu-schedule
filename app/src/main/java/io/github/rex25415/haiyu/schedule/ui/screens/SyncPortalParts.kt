@@ -3,6 +3,7 @@ package io.github.rex25415.haiyu.schedule.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,15 +30,18 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -47,18 +52,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialAnimatedNumber
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.pressScale
 
 /**
  * 教务中心「同步」页的低耦合、无状态 UI 部件（v6 Coastal Editorial）。
@@ -206,7 +210,8 @@ internal fun SyncChannelSwitchRow(
     channelLabel: String,
     enabled: Boolean,
     onToggleChannel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    latencyMs: Long? = null
 ) {
     val cs = MaterialTheme.colorScheme
     Row(
@@ -229,10 +234,10 @@ internal fun SyncChannelSwitchRow(
             color = cs.surfaceContainerLow,
             contentColor = cs.onSurface,
             shape = EditorialTagShape,
-            border = BorderStroke(HaiyuEditorial.Hairline, cs.outlineVariant.copy(alpha = 0.8f))
+            border = BorderStroke(HaiyuEditorial.Hairline, cs.outlineVariant.copy(alpha = 0.72f))
         ) {
             Row(
-                modifier = Modifier.padding(start = 9.dp, top = 6.dp, end = 8.dp, bottom = 6.dp),
+                modifier = Modifier.padding(start = 9.dp, top = 6.dp, end = 9.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -249,6 +254,15 @@ internal fun SyncChannelSwitchRow(
                     color = cs.onSurface,
                     maxLines = 1
                 )
+                if (latencyMs != null && latencyMs > 0L) {
+                    Text(
+                        text = "· ${latencyMs}ms",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
         Row(
@@ -299,7 +313,7 @@ internal fun SyncDataOverview(
     val hintText = when {
         readOnly && hasLocalData -> "上次保存的数据 · 只读"
         !hasLocalData -> "尚未同步"
-        else -> "点卡片可跳转查看"
+        else -> "点数字可查看明细"
     }
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -354,6 +368,7 @@ internal fun SyncDataOverview(
                 value = "$courseCount 条",
                 modifier = Modifier.weight(1f),
                 enabled = !readOnly,
+                isFirstColumn = true,
                 onClick = onOpenSchedule
             )
             MetricColumnHairline()
@@ -362,6 +377,7 @@ internal fun SyncDataOverview(
                 value = "$gradesCount 门",
                 modifier = Modifier.weight(1f),
                 enabled = !readOnly,
+                isFirstColumn = false,
                 onClick = onOpenGrades
             )
             MetricColumnHairline()
@@ -370,6 +386,7 @@ internal fun SyncDataOverview(
                 value = "$examsCount 场",
                 modifier = Modifier.weight(1f),
                 enabled = !readOnly,
+                isFirstColumn = false,
                 onClick = onOpenExams
             )
         }
@@ -382,8 +399,8 @@ private fun MetricColumnHairline() {
     Box(
         modifier = Modifier
             .width(HaiyuEditorial.Hairline)
-            .heightIn(min = 34.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            .height(42.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     )
 }
 
@@ -393,50 +410,42 @@ internal fun SyncOverviewMetricTile(
     value: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    isFirstColumn: Boolean = true,
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = EditorialTagShape
+    val interactionSource = remember { MutableInteractionSource() }
     val interaction = if (enabled) {
         Modifier
+            .pressScale(interactionSource)
             .clip(shape)
-            .clickable(role = Role.Button, onClickLabel = "查看$label", onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "查看$label",
+                onClick = onClick
+            )
     } else {
         Modifier.clip(shape)
     }
     val isLargeFont = LocalDensity.current.fontScale >= 1.3f
     val numberSize = if (isLargeFont) 26.sp else 30.sp
     val numberLineHeight = if (isLargeFont) 32.sp else 36.sp
-    val valueStyle = buildAnnotatedString {
-        val parts = value.trim().split(" ", limit = 2)
-        withStyle(
-            SpanStyle(
-                fontFamily = FontFamily.Serif,
-                fontSize = numberSize,
-                fontWeight = FontWeight.Normal,
-                letterSpacing = (-0.3).sp
-            )
-        ) {
-            append(parts.first())
-        }
-        if (parts.size > 1) {
-            withStyle(
-                SpanStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            ) {
-                append(" ")
-                append(parts[1])
-            }
-        }
-    }
+    val parts = value.trim().split(" ", limit = 2)
+    val numberText = parts.first()
+    val unitText = parts.getOrNull(1)
     Column(
         modifier = modifier
             .then(interaction)
             .heightIn(min = 64.dp)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(
+                start = if (isFirstColumn) 2.dp else 12.dp,
+                end = if (isFirstColumn) 8.dp else 6.dp,
+                top = 6.dp,
+                bottom = 6.dp
+            ),
         verticalArrangement = Arrangement.Center
     ) {
         Row(
@@ -465,16 +474,35 @@ internal fun SyncOverviewMetricTile(
                 )
             }
         }
-        Text(
-            text = valueStyle,
-            style = HaiyuEditorial.DisplayNumber.copy(
-                fontSize = numberSize,
-                lineHeight = numberLineHeight
-            ),
-            color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            EditorialAnimatedNumber(
+                text = numberText,
+                style = HaiyuEditorial.DisplayNumber.copy(
+                    fontSize = numberSize,
+                    lineHeight = numberLineHeight,
+                    letterSpacing = (-0.3).sp
+                ),
+                color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
+                fontWeight = FontWeight.Normal,
+                fontSize = numberSize
+            )
+            if (!unitText.isNullOrBlank()) {
+                Text(
+                    text = unitText,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (enabled) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(bottom = 5.dp)
+                )
+            }
+        }
     }
 }
 
@@ -497,8 +525,11 @@ internal fun SyncActionButtons(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    val cs = MaterialTheme.colorScheme
     val actionsEnabled = enabled && !isSyncing
     val buttonShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    val primaryInteraction = remember { MutableInteractionSource() }
+    val secondaryInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -508,10 +539,12 @@ internal fun SyncActionButtons(
                 onClick = onQuickRefresh,
                 enabled = actionsEnabled,
                 shape = buttonShape,
+                interactionSource = primaryInteraction,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .pressScale(primaryInteraction)
             ) {
                 Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -529,14 +562,20 @@ internal fun SyncActionButtons(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onFullSync,
                     enabled = actionsEnabled,
                     shape = buttonShape,
+                    interactionSource = secondaryInteraction,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer
+                    ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1.15f)
                         .heightIn(min = 48.dp)
+                        .pressScale(secondaryInteraction)
                 ) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(5.dp))
@@ -562,10 +601,12 @@ internal fun SyncActionButtons(
                 onClick = onFullSync,
                 enabled = actionsEnabled,
                 shape = buttonShape,
+                interactionSource = primaryInteraction,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .pressScale(primaryInteraction)
             ) {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
@@ -583,14 +624,20 @@ internal fun SyncActionButtons(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onQuickRefresh,
                     enabled = actionsEnabled,
                     shape = buttonShape,
+                    interactionSource = secondaryInteraction,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer
+                    ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1.15f)
                         .heightIn(min = 48.dp)
+                        .pressScale(secondaryInteraction)
                 ) {
                     Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -623,15 +670,27 @@ internal fun SingleSyncDropdownButton(
     onToggle: (Boolean) -> Unit,
     onSelectMode: (String) -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
     Box(modifier = modifier) {
         OutlinedButton(
             onClick = { onToggle(true) },
             enabled = enabled,
             shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+            interactionSource = interactionSource,
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = cs.surfaceContainerLowest,
+                contentColor = cs.onSurfaceVariant
+            ),
+            border = BorderStroke(
+                HaiyuEditorial.Hairline,
+                cs.outlineVariant.copy(alpha = 0.65f)
+            ),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .pressScale(interactionSource)
         ) {
             Text(
                 "单项",
@@ -760,8 +819,16 @@ internal fun SyncPrivacyFootnote(
     text: String = "仅在广海官方页面认证，本地不保存学号与密码",
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        EditorialHairline()
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(HaiyuEditorial.Hairline)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -772,14 +839,14 @@ internal fun SyncPrivacyFootnote(
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f),
                 modifier = Modifier.size(12.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 lineHeight = 16.sp,
                 textAlign = TextAlign.Center
             )
