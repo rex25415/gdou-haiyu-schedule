@@ -59,8 +59,13 @@ internal class SafetySnapshotStore(
     private val file: File,
     private val json: Json
 ) {
-    /** 仅供测试/诊断：读取并尝试解码单槽快照的次数。 */
+    /** 仅测试/诊断：读取并尝试解码单槽快照的次数。 */
     internal var envelopeReadCount: Int = 0
+        private set
+
+    /** 最近一次 [saveWithVersionToken] / [save] 成功写入的版本令牌（供协调器免二次读盘校验）。 */
+    @Volatile
+    internal var lastSavedVersionToken: String? = null
         private set
 
     private fun tmpFile(): File = File(file.parentFile, "${file.name}.tmp")
@@ -104,9 +109,11 @@ internal class SafetySnapshotStore(
                 tmp.copyTo(file, overwrite = true)
                 tmp.delete()
             }
+            val token = envelope.versionToken()
+            lastSavedVersionToken = token
             SafetySnapshotSaveResult(
                 info = envelope.toInfo(),
-                versionToken = envelope.versionToken()
+                versionToken = token
             )
         } catch (_: Throwable) {
             runCatching { tmp.delete() }

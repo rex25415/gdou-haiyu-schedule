@@ -186,9 +186,9 @@ internal class RepositoryBackupCoordinator(
                 val current = currentState()
                 val nowMs = System.currentTimeMillis()
                 if (writeUndoSlot) {
-                    safetySnapshotStore.saveWithVersionToken(current, reason, nowMs)?.let { saved ->
-                        _safetySnapshotInfo.value = saved.info
-                        lastKnownSafetyVersionToken = saved.versionToken
+                    safetySnapshotStore.save(current, reason, nowMs)?.let { info ->
+                        _safetySnapshotInfo.value = info
+                        lastKnownSafetyVersionToken = safetySnapshotStore.lastSavedVersionToken
                         safetySnapshotRevision += 1L
                     }
                 }
