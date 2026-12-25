@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -49,7 +51,7 @@ internal fun HaiyuBootShell(
     prefs: BootPrefsSnapshot,
     modifier: Modifier = Modifier
 ) {
-    HaiyuTheme(palette = prefs.themePalette, darkModeOption = prefs.darkMode) { _ ->
+    HaiyuTheme(palette = prefs.themePalette, darkModeOption = prefs.darkMode) { isDark ->
         Surface(
             modifier = modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -63,7 +65,7 @@ internal fun HaiyuBootShell(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                BrandMark()
+                BrandMark(isDark = isDark)
                 Spacer(modifier = Modifier.height(22.dp))
                 Text(
                     text = "正在准备你的课表…",
@@ -99,7 +101,7 @@ internal fun HaiyuBootErrorShell(
     onExit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    HaiyuTheme(palette = prefs.themePalette, darkModeOption = prefs.darkMode) { _ ->
+    HaiyuTheme(palette = prefs.themePalette, darkModeOption = prefs.darkMode) { isDark ->
         Surface(
             modifier = modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -113,7 +115,7 @@ internal fun HaiyuBootErrorShell(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                BrandMark()
+                BrandMark(isDark = isDark)
                 Spacer(modifier = Modifier.height(22.dp))
                 Text(
                     text = "读取本地数据失败",
@@ -159,21 +161,32 @@ internal fun HaiyuBootErrorShell(
 }
 
 @Composable
-private fun BrandMark() {
+private fun BrandMark(isDark: Boolean) {
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 2.dp,
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+        border = if (isDark) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        } else {
+            null
+        },
         modifier = Modifier.size(92.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
+            // 双层叠加自适应图标的矢量背景与前景（mipmap-anydpi 不能直接 painterResource），
+            // 避免浅色纸字撞浅底几乎隐形。
             Image(
-                // 与 AppLockOverlay 相同的矢量前景图（mipmap-anydpi 的 adaptive-icon 不能直接 painterResource）。
+                painter = painterResource(id = R.drawable.ic_launcher_background),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            Image(
                 painter = painterResource(id = R.drawable.ic_launcher_foreground),
                 contentDescription = "海屿空间应用图标",
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.matchParentSize()
             )
         }
     }

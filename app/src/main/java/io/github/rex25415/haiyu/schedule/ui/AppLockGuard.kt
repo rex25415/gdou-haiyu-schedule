@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -48,8 +49,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -478,11 +481,19 @@ fun AppLockGuard(
             // 在 content 之后注册：锁定期间后注册的 BackHandler 优先消费返回键，
             // 避免底层页面的 BackHandler（关闭弹窗/返回上一页）抢先生效。
             BackHandler { /* 保持锁定，仅允许显式重新验证或退出应用 */ }
-            AppLockOverlay(
-                onRetry = { currentRequestCredential() },
-                onExit = onExitApp,
-                retryEnabled = !promptInFlightMirror,
-                modifier = Modifier.fillMaxSize()
+            // 主窗口底层仅铺纯色背景并消费触摸，阻断内容闪烁且消除双重 AppLockOverlay 绘制；
+            // 完整锁屏 UI 只渲染在顶层不可取消的全屏 Dialog 中。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
             )
             // 已有的 ModalBottomSheet / AlertDialog 是独立窗口，仅靠 Activity 内容里的 Box 盖不住；
             // 锁定时再叠一个全屏且不可取消的 Dialog，确保弹窗内容也不会在锁屏遮罩上露出。
@@ -544,21 +555,31 @@ private fun AppLockOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
+                val isDark = MaterialTheme.colorScheme.isDarkSurfaceScheme()
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 2.dp,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    border = if (isDark) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    } else {
+                        null
+                    },
                     modifier = Modifier.size(92.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
+                        // 双层叠加自适应图标的矢量背景与前景，避免浅色模式下纸字撞纸底隐形。
                         Image(
-                            // mipmap-anydpi 的 ic_launcher 是 adaptive-icon XML，painterResource 不支持；
-                            // 这里用矢量前景图（纯 VectorDrawable），在 API 26+ 稳定可绘制。
+                            painter = painterResource(id = R.drawable.ic_launcher_background),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Image(
                             painter = painterResource(id = R.drawable.ic_launcher_foreground),
                             contentDescription = "海屿空间应用图标",
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.matchParentSize()
                         )
                     }
                 }
