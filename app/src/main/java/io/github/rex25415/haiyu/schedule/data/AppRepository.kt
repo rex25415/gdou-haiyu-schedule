@@ -154,7 +154,10 @@ class AppRepository internal constructor(
      *
      * 不会在持久化 IO 线程上自等死锁：[PersistQueue.flushBlocking] 检测当前线程，drain 内直接返回，executor 线程上就地执行。
      */
-    fun flushBlocking(timeoutMs: Long = 2000L): Boolean = persistQueue.flushBlocking(timeoutMs)
+    fun flushBlocking(
+        timeoutMs: Long = 2000L,
+        waitForRetry: Boolean = true
+    ): Boolean = persistQueue.flushBlocking(timeoutMs, waitForRetry)
 
     /** 在批量覆盖前留一份当前状态（撤销/数据时光机入口）；实现见 RepositoryBackupCoordinator。 */
     private fun saveSafetySnapshot(reason: String, forceAutoBackup: Boolean = false) {
@@ -229,10 +232,24 @@ class AppRepository internal constructor(
         transferCoordinator.exportEncryptedBackupAndShare(context, password)
 
     /**
+     * 预检并缓存规范化后的全量备份（R6）：不修改状态、不落盘，结果可直接交给 [importPreparedFullBackup]。
+     */
+    internal fun prepareFullBackupJson(rawJson: String): Result<PreparedFullBackup> =
+        transferCoordinator.prepareFullBackupJson(rawJson)
+
+    /**
      * 只读解析备份内容摘要：不修改状态、不落盘，供 UI 在让用户确认覆盖前展示“备份里有什么”。
      */
     fun inspectFullBackupJson(rawJson: String): Result<BackupContentSummary> =
         transferCoordinator.inspectFullBackupJson(rawJson)
+
+    /**
+     * 使用 [prepareFullBackupJson] 已解码规范化的结果直接恢复，不再二次解码或规范化（R6）。
+     */
+    internal fun importPreparedFullBackup(
+        prepared: PreparedFullBackup,
+        allowSettingsOnlyOverwrite: Boolean = false
+    ): Result<String> = transferCoordinator.importPreparedFullBackup(prepared, allowSettingsOnlyOverwrite)
 
     /**
      * 恢复全量备份。默认拒绝“仅含个性化设置”的备份去覆盖有学业数据的本机（会把课表/成绩/考试/作业清空）；
@@ -929,17 +946,22 @@ internal fun applySyncedExamsSnapshot(
     suppressExamHistoryForTermSwitch: Boolean = false
 ): AppDataSnapshot {
     val manual = current.exams.filter { it.isManual }
-    val pinnedKeys = current.exams
-        .filter { !it.isManual && it.isPinned }
+    val existingNonManual = current.exams.filter { !it.isManual }
+    val pinnedKeys = existingNonManual
+        .filter { it.isPinned }
         .map { "${it.courseName.trim()}|${it.examTimeRaw.trim()}" }
         .toSet()
-    val pinnedNames = current.exams
-        .filter { !it.isManual && it.isPinned }
+    val oldNameCounts = existingNonManual.groupingBy { it.courseName.trim() }.eachCount()
+    val newNameCounts = exams.groupingBy { it.courseName.trim() }.eachCount()
+    val uniquePinnedNames = existingNonManual
+        .filter { it.isPinned && oldNameCounts[it.courseName.trim()] == 1 }
         .map { it.courseName.trim() }
+        .filter { newNameCounts[it] == 1 }
         .toSet()
     val merged = exams.map { ex ->
-        val wasPinned = "${ex.courseName.trim()}|${ex.examTimeRaw.trim()}" in pinnedKeys ||
-            ex.courseName.trim() in pinnedNames
+        val name = ex.courseName.trim()
+        val exactKey = "$name|${ex.examTimeRaw.trim()}"
+        val wasPinned = exactKey in pinnedKeys || name in uniquePinnedNames
         if (wasPinned) ex.copy(isPinned = true) else ex
     }
     val nextExams = merged + manual

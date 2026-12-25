@@ -58,6 +58,15 @@ internal class PersistQueue(
     /** 最近一次通过 [onErrorChanged] 回调的错误文案；与 AppRepository 的 persistError 保持一致。 */
     private var currentError: String? = null
 
+    /** 已完成的 persist 尝试次数（成功或失败均递增），用于 waitForRetry = false 时识别首写失败。 */
+    private var completedAttemptCount = 0L
+
+    /** 最近一次已完成 persist 尝试是否成功。 */
+    private var lastAttemptSucceeded = true
+
+    /** drain 当前是否正处于失败后的退避睡眠窗口内。 */
+    private var inRetryBackoff = false
+
     /** 是否有尚未确认落盘的快照（含写失败后保留待重试的快照）。 */
     fun hasPendingSnapshot(): Boolean {
         lock.lock()
@@ -131,6 +140,8 @@ internal class PersistQueue(
     /**
      * 等待当前排队/待重试的快照落盘，最多等待 [timeoutMs] 毫秒。
      *
+     * @param waitForRetry true（默认）时等待本轮有界退避重试或超时；false（主线程 onStop 快捷路径）时
+     * 若当前已处于退避睡眠、或本轮首次写入失败，立即返回 false 并保留 pending 交 IO 线程继续退避。
      * @return true 表示调用返回时已无待写快照（已成功落盘）；false 表示超时，或写盘仍失败且快照保留待重试。
      * 若调用时没有待写内容，立即返回 true。若上一轮重试已耗尽，会先重新触发一轮尝试再等待。
      *
@@ -139,17 +150,26 @@ internal class PersistQueue(
      * - 在注入的 executor 线程（例如单线程 ioExecutor 上的其它任务）内调用：若没有 drain 在跑，或 drain 只是排队还没开始，
      *   就地接管执行这一轮 drain 后再返回，不等待一个被自己阻塞的任务。
      */
-    fun flushBlocking(timeoutMs: Long = DEFAULT_PERSIST_FLUSH_TIMEOUT_MS): Boolean {
+    fun flushBlocking(
+        timeoutMs: Long = DEFAULT_PERSIST_FLUSH_TIMEOUT_MS,
+        waitForRetry: Boolean = true
+    ): Boolean {
         val self = Thread.currentThread()
         val onExecutorThread = isExecutorThread()
         var launch = false
         var runInline = false
+        var startCompletedAttempts = 0L
         lock.lock()
         try {
             if (pendingSnapshot == null) return true
             triggerEpoch++
+            startCompletedAttempts = completedAttemptCount
             if (drainThread === self) {
                 // 正在 drain 的回调里自等会死锁：不阻塞，如实返回仍有待写内容。
+                return false
+            }
+            if (!waitForRetry && draining && inRetryBackoff) {
+                // 后台 IO 线程已在上一轮失败后的退避窗口里：主线程不等待退避，交由后台继续重试与 onStart 补写。
                 return false
             }
             if (!draining) {
@@ -176,6 +196,9 @@ internal class PersistQueue(
                 if (drainThread === self) return false
                 // 本轮 drain 已收尾（成功会清空 pending；失败会保留 pending 且不再自动重排，等待只白等到超时）。
                 if (!draining) return false
+                if (!waitForRetry && (inRetryBackoff || (completedAttemptCount > startCompletedAttempts && !lastAttemptSucceeded))) {
+                    return false
+                }
                 val remainingNanos = deadlineNanos - System.nanoTime()
                 if (remainingNanos <= 0L) return false
                 try {
@@ -268,8 +291,11 @@ internal class PersistQueue(
                 if (ok) {
                     lock.lock()
                     try {
+                        completedAttemptCount++
+                        lastAttemptSucceeded = true
                         // 只有没有更新快照覆盖时才清 pending；写盘期间到达的新快照需要再写一轮。
                         if (pendingSnapshot === toWrite) pendingSnapshot = null
+                        idleCondition.signalAll()
                     } finally {
                         lock.unlock()
                     }
@@ -278,17 +304,35 @@ internal class PersistQueue(
                     lastAttemptFailed = false
                     continue
                 }
+                lock.lock()
+                try {
+                    completedAttemptCount++
+                    lastAttemptSucceeded = false
+                    if (retryIndex < retryDelaysMs.size) {
+                        inRetryBackoff = true
+                    }
+                    idleCondition.signalAll()
+                } finally {
+                    lock.unlock()
+                }
                 setError(PERSIST_FAILURE_MESSAGE)
                 lastAttemptFailed = true
                 if (retryIndex < retryDelaysMs.size) {
                     val delayMs = retryDelaysMs[retryIndex]
                     retryIndex++
-                    if (delayMs > 0L) {
-                        try {
+                    try {
+                        if (delayMs > 0L) {
                             sleeper(delayMs)
-                        } catch (e: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            break
+                        }
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    } finally {
+                        lock.lock()
+                        try {
+                            inRetryBackoff = false
+                        } finally {
+                            lock.unlock()
                         }
                     }
                     continue
@@ -300,6 +344,7 @@ internal class PersistQueue(
             var relaunch = false
             lock.lock()
             try {
+                inRetryBackoff = false
                 drainThread = null
                 draining = false
                 val hasPending = pendingSnapshot != null
