@@ -45,7 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.rex25415.haiyu.schedule.BuildConfig
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
@@ -82,6 +82,9 @@ import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppSignatureVerifier
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo
+import io.github.rex25415.haiyu.schedule.update.SignatureVerificationResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
@@ -149,37 +152,39 @@ fun SettingsScreen(
     onOpenAutoBackup: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val signatureInfo = remember { AppSignatureVerifier.verifyCurrentApp(context) }
-    var exactAlarmGranted by remember { mutableStateOf(ClassReminderScheduler.canScheduleExactAlarms(context)) }
-    var notificationsEnabled by remember {
-        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
-    }
+    // K-23：证书 SHA-256 验签与 5 项系统权限/安全 IPC 移到 Dispatchers.IO，不在组合期同步阻塞主线程。
+    var signatureInfo by remember { mutableStateOf(cachedAppSignatureResult) }
+    var exactAlarmGranted by remember { mutableStateOf(true) }
+    var notificationsEnabled by remember { mutableStateOf(true) }
     // F4：应用级通知开关只说明「海屿空间」整体能不能发通知；用户还可能在系统设置里单独关闭
-    // 「上课、考试与作业 DDL 提醒」或「每日课程简报」通知类别，所以 ON_RESUME 时同时读取两个频道的
+    // 「上课、考试与作业 DDL 提醒」或「每日课程简报」通知类别，所以 RESUMED 时异步读取两个频道的
     // importance（频道尚未创建时 getNotificationChannel 返回 null，按「不阻止」处理）。
-    var classReminderChannelImportance by remember {
-        mutableStateOf(readNotificationChannelImportance(context, ClassReminderScheduler.CHANNEL_ID))
-    }
-    var dailyBriefingChannelImportance by remember {
-        mutableStateOf(readNotificationChannelImportance(context, DAILY_BRIEFING_CHANNEL_ID))
-    }
+    var classReminderChannelImportance by remember { mutableStateOf<Int?>(null) }
+    var dailyBriefingChannelImportance by remember { mutableStateOf<Int?>(null) }
     // 折叠摘要要如实反映应用锁是否真的在保护：设备没有安全锁屏时应用锁处于 fail-open（不拦截）。
-    var deviceLockSecure by remember { mutableStateOf(isDeviceSecureNow(context)) }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                exactAlarmGranted = ClassReminderScheduler.canScheduleExactAlarms(context)
-                notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
-                classReminderChannelImportance =
-                    readNotificationChannelImportance(context, ClassReminderScheduler.CHANNEL_ID)
-                dailyBriefingChannelImportance =
-                    readNotificationChannelImportance(context, DAILY_BRIEFING_CHANNEL_ID)
-                deviceLockSecure = isDeviceSecureNow(context)
+    var deviceLockSecure by remember { mutableStateOf(true) }
+    LaunchedEffect(appContext) {
+        if (signatureInfo == null) {
+            val verified = withContext(Dispatchers.IO) {
+                AppSignatureVerifier.verifyCurrentApp(appContext)
             }
+            cachedAppSignatureResult = verified
+            signatureInfo = verified
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(lifecycleOwner, appContext) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val state = withContext(Dispatchers.IO) {
+                readSettingsSystemState(appContext)
+            }
+            exactAlarmGranted = state.exactAlarmGranted
+            notificationsEnabled = state.notificationsEnabled
+            classReminderChannelImportance = state.classReminderChannelImportance
+            dailyBriefingChannelImportance = state.dailyBriefingChannelImportance
+            deviceLockSecure = state.deviceLockSecure
+        }
     }
 
     val settings = snapshot.settings
@@ -224,7 +229,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(
                 start = HaiyuEditorial.PageHorizontal,
                 end = HaiyuEditorial.PageHorizontal,
-                top = 14.dp,
+                top = 8.dp,
                 bottom = 24.dp
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -569,19 +574,36 @@ fun SettingsScreen(
     }
 
     if (showWidgetsBackupSheet) {
+        // U-02 / F6：所有触发根层 Snackbar 或外部弹窗/选择器的入口统一先收起 Sheet，避免窗口叠层遮挡。
         WidgetsBackupWorkbenchSheet(
-            onRefreshWidget = onRefreshWidget,
-            onExportIcs = onExportIcs,
-            onExportFullBackup = onExportFullBackup,
-            onExportEncryptedBackup = onExportEncryptedBackup,
+            onRefreshWidget = {
+                showWidgetsBackupSheet = false
+                onRefreshWidget()
+            },
+            onExportIcs = {
+                showWidgetsBackupSheet = false
+                onExportIcs()
+            },
+            onExportFullBackup = {
+                showWidgetsBackupSheet = false
+                onExportFullBackup()
+            },
+            onExportEncryptedBackup = {
+                showWidgetsBackupSheet = false
+                onExportEncryptedBackup()
+            },
             onLaunchBackupRestore = {
+                showWidgetsBackupSheet = false
                 backupRestorePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
             onLoadDemoData = {
                 showWidgetsBackupSheet = false
                 showLoadDemoConfirm = true
             },
-            onRequestClearData = { showClearConfirm = true },
+            onRequestClearData = {
+                showWidgetsBackupSheet = false
+                showClearConfirm = true
+            },
             undoSnapshotSummary = safetySnapshotSummary,
             onUndoLastBulkAction = {
                 showWidgetsBackupSheet = false
@@ -597,21 +619,27 @@ fun SettingsScreen(
     }
 
     if (showAboutUpdateSheet) {
-        AboutUpdateWorkbenchSheet(
-            settings = settings,
-            signatureInfo = signatureInfo,
-            availableUpdate = availableUpdate,
-            isCheckingUpdate = isCheckingUpdate,
-            updateStatusSummary = updateStatusSummary,
-            onCheckForUpdates = onCheckForUpdates,
-            onOpenUpdateDialog = onOpenUpdateDialog,
-            onOpenShareApp = { showShareAppDialog = true },
-            onOpenFeedback = onOpenFeedback,
-            onOpenGitHubRepo = onOpenGitHubRepo,
-            onUpdateSettings = onUpdateSettings,
-            onLogoutJwSession = onLogoutJwSession,
-            onDismiss = { showAboutUpdateSheet = false }
-        )
+        val resolvedSig = signatureInfo
+        if (resolvedSig != null) {
+            AboutUpdateWorkbenchSheet(
+                settings = settings,
+                signatureInfo = resolvedSig,
+                availableUpdate = availableUpdate,
+                isCheckingUpdate = isCheckingUpdate,
+                updateStatusSummary = updateStatusSummary,
+                onCheckForUpdates = onCheckForUpdates,
+                onOpenUpdateDialog = {
+                    showAboutUpdateSheet = false
+                    onOpenUpdateDialog()
+                },
+                onOpenShareApp = { showShareAppDialog = true },
+                onOpenFeedback = onOpenFeedback,
+                onOpenGitHubRepo = onOpenGitHubRepo,
+                onUpdateSettings = onUpdateSettings,
+                onLogoutJwSession = onLogoutJwSession,
+                onDismiss = { showAboutUpdateSheet = false }
+            )
+        }
     }
 
     if (showDatePicker) {
@@ -772,6 +800,26 @@ fun SettingsScreen(
         )
     }
 }
+
+/** K-23：进程内缓存安装包签名验签结果，避免每次切回设置 Tab 重复执行 PackageManager IPC 与 SHA-256。 */
+@Volatile
+private var cachedAppSignatureResult: SignatureVerificationResult? = null
+
+private data class SettingsSystemState(
+    val exactAlarmGranted: Boolean,
+    val notificationsEnabled: Boolean,
+    val classReminderChannelImportance: Int?,
+    val dailyBriefingChannelImportance: Int?,
+    val deviceLockSecure: Boolean
+)
+
+private fun readSettingsSystemState(context: Context): SettingsSystemState = SettingsSystemState(
+    exactAlarmGranted = ClassReminderScheduler.canScheduleExactAlarms(context),
+    notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled(),
+    classReminderChannelImportance = readNotificationChannelImportance(context, ClassReminderScheduler.CHANNEL_ID),
+    dailyBriefingChannelImportance = readNotificationChannelImportance(context, DAILY_BRIEFING_CHANNEL_ID),
+    deviceLockSecure = isDeviceSecureNow(context)
+)
 
 /**
  * 读取某个通知频道当前的 importance（API 26+）；频道尚未创建、或个别 ROM 读取异常时返回 null，
