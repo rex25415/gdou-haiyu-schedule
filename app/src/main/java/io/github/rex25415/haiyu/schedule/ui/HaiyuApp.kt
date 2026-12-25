@@ -924,7 +924,7 @@ fun HaiyuApp(
                                         emptyRoomRequestSeq = nextId
                                         val req = jointFreeSlotToEmptyRoomRequest(
                                             campus = snapshot.settings.campus,
-                                            weekNumber = week,
+                                            week = week,
                                             dayOfWeek = day,
                                             blockIndex = blockIndex,
                                             totalWeeks = snapshot.settings.totalWeeks,
