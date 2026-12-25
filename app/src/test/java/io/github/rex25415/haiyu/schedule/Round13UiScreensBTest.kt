@@ -201,9 +201,12 @@ class Round13UiScreensBTest {
         assertTrue("K-12 CampusServices uses collectAsStateWithLifecycle", campus.contains("collectAsStateWithLifecycle()"))
         assertFalse(
             "U-06 no 40dp clickable Surface/Box left in CampusServicesBottomSheet",
-            Regex("""\.heightIn\(min = 40\.dp\)\s*\.clip\([^)]+\)\s*\.clickable\(""").containsMatchIn(campus)
+            Regex("""\.heightIn\(min = 40\.dp\)\s*\.clip\(RoundedCornerShape\([^)]+\)\)\s*\.clickable\(""").containsMatchIn(campus)
         )
-        assertTrue("U-06 4 clickable targets raised to 48dp in CampusServicesBottomSheet", Regex("""\.heightIn\(min = 48\.dp\)\s*\.clip\([^)]+\)\s*\.clickable\(""").findAll(campus).count() >= 4)
+        assertTrue(
+            "U-06 4 clickable targets raised to 48dp in CampusServicesBottomSheet",
+            Regex("""\.heightIn\(min = 48\.dp\)\s*\.clip\(RoundedCornerShape\([^)]+\)\)\s*\.clickable\(""").findAll(campus).count() >= 4
+        )
         assertTrue("K-12 Toolbox uses collectAsStateWithLifecycle", toolbox.contains("collectAsStateWithLifecycle()"))
         assertTrue("K-02 Toolbox CSV export off main", toolbox.contains("withContext(Dispatchers.IO)"))
         assertTrue("K-02 Grades CSV export off main", grades.contains("withContext(Dispatchers.IO)"))
