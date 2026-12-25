@@ -2,6 +2,7 @@ package io.github.rex25415.haiyu.schedule.data
 
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import io.github.rex25415.haiyu.schedule.reminder.isCountdownOnlyExam
 import java.time.LocalDate
@@ -172,7 +173,13 @@ object AgendaBuilder {
             val window = GdouTimeRules.parseExamTimeWindow(exam.examTimeRaw) ?: continue
             if (window.first != date) continue
             val startMinute = window.second.hour * 60 + window.second.minute
-            val endMinute = window.third.hour * 60 + window.third.minute
+            val rawEndMinute = window.third.hour * 60 + window.third.minute
+            // 跨零点考试结束时刻折算到当日 1440+ 分钟，避免误判已结束；展示文本仍保持 HH:mm-HH:mm。
+            val endMinute = if (GdouTimeRules.examEndDate(window.first, window.second, window.third).isAfter(window.first)) {
+                rawEndMinute + 24 * 60
+            } else {
+                rawEndMinute
+            }
             val extra = buildList {
                 if (exam.seatNumber.isNotBlank()) add("${exam.seatNumber.trim()}号座")
                 val type = exam.examType.trim()
@@ -188,7 +195,7 @@ object AgendaBuilder {
                 subtitle = extra,
                 startMinute = startMinute,
                 endMinute = endMinute,
-                timeText = formatMinuteRange(startMinute, endMinute),
+                timeText = formatMinuteRange(startMinute, rawEndMinute),
                 isPast = isPastToday(date, today, nowMinutes, endMinute)
             )
         }
@@ -201,11 +208,7 @@ object AgendaBuilder {
     ) {
         for (task in snapshot.tasks) {
             if (task.isDone) continue
-            val dueDate = try {
-                LocalDate.parse(task.dueDate.trim())
-            } catch (_: Exception) {
-                null
-            } ?: continue
+            val dueDate = parseTaskDueDate(task.dueDate) ?: continue
             // 当前只构建「今天及未来」视图；逾期未完成 DDL 不混入，首页已有逾期提醒。
             if (dueDate != date) continue
             val extra = buildList {
