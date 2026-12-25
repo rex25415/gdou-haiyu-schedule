@@ -1,6 +1,9 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +38,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Info
@@ -71,6 +74,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -102,7 +106,9 @@ import io.github.rex25415.haiyu.schedule.ui.screens.isLargeFontScale
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
 import java.util.Locale
 
 internal enum class GradeNatureFilter(val label: String) {
@@ -229,11 +235,44 @@ internal fun AcademicGradesPane(
             }
         }
     }
-    if (shouldHideGradesForPrivacy(privacyShieldEnabled, gradesRevealed)) {
+    val reducedMotion = LocalReducedMotion.current
+    val isHiddenNow = shouldHideGradesForPrivacy(privacyShieldEnabled, gradesRevealed)
+    var wasHidden by remember { mutableStateOf(isHiddenNow) }
+    val revealProgress = remember { Animatable(if (isHiddenNow) 0f else 1f) }
+    val revealOffsetPx = with(LocalDensity.current) { 8.dp.toPx() }
+    LaunchedEffect(isHiddenNow, reducedMotion) {
+        if (isHiddenNow) {
+            // 隐藏/ON_STOP/切 Tab 必须保持 0ms 瞬切，绝不残留任何成绩帧。
+            wasHidden = true
+            revealProgress.snapTo(0f)
+        } else if (wasHidden) {
+            wasHidden = false
+            if (reducedMotion) {
+                revealProgress.snapTo(1f)
+            } else {
+                revealProgress.snapTo(0f)
+                revealProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = HaiyuMotion.DurationMedium,
+                        easing = HaiyuMotion.TideEaseOut
+                    )
+                )
+            }
+        } else {
+            revealProgress.snapTo(1f)
+        }
+    }
+    if (isHiddenNow) {
         // 整个成绩面板（Hero、工具栏、列表、等级考/实践、分析入口、详情与备注）都在此门禁之后，
         // 隐藏期间不会进入任何成绩状态/弹层/分析报告分支。
         GradesPrivacyShieldCard(onReveal = onRevealGrades)
         return
+    }
+    val revealModifier = Modifier.graphicsLayer {
+        val p = revealProgress.value
+        alpha = p
+        translationY = (1f - p) * revealOffsetPx
     }
 
     if (grades.isEmpty() && levelExams.isEmpty() && practiceCourses.isEmpty()) {
@@ -350,7 +389,9 @@ internal fun AcademicGradesPane(
             bottom = 84.dp
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .then(revealModifier)
     ) {
         if (privacyShieldEnabled && gradesRevealed) {
             item(key = "grades_privacy_revealed_bar") {
@@ -461,33 +502,43 @@ internal fun AcademicGradesPane(
                             }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        // 学业分析报告：无底、无描边的轻量文字链接，48dp 点击区，原入口与 onClickLabel 保留。
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        // 学业分析报告：轻纸边半透明胶囊（保持 48dp 命中与原入口/onClickLabel）。
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button, onClickLabel = "查看学业分析报告") {
                                     showAnalyticsSheet = true
                                 }
-                                .padding(horizontal = 4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Insights,
-                                contentDescription = null,
-                                tint = heroFg.copy(alpha = 0.92f),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "学业分析报告 ↗",
-                                color = heroFg,
-                                fontSize = 11.5.sp,
-                                lineHeight = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Surface(
+                                color = heroFg.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, heroFg.copy(alpha = 0.22f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Insights,
+                                        contentDescription = null,
+                                        tint = heroFg.copy(alpha = 0.92f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "学业分析报告 ↗",
+                                        color = heroFg,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(2.dp))
@@ -495,9 +546,21 @@ internal fun AcademicGradesPane(
                         Text(
                             text = String.format(Locale.US, "%.2f", metrics.gpa),
                             color = heroFg,
-                            style = HaiyuEditorial.DisplayNumber,
+                            style = HaiyuEditorial.DisplayNumber.copy(fontFeatureSettings = "tnum"),
                             maxLines = 1,
                             softWrap = false
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "/ 5.0",
+                            color = heroFg.copy(alpha = 0.58f),
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(bottom = 8.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         // 口径 / 性质用小字 + 主色圆点随 GPA 反映；FlowRow 保证窄屏或放大字号时换行而不裁切。
@@ -930,6 +993,62 @@ internal fun AcademicGradesPane(
             }
         }
 
+        if (filtered.isEmpty() && grades.isNotEmpty()) {
+            item(key = "grades_empty_filtered") {
+                val activeFilters = buildList {
+                    if (selectedTerm != "全部学期") add(selectedTerm)
+                    if (selectedNatureFilter != GradeNatureFilter.ALL) add(selectedNatureFilter.label)
+                    if (searchQuery.isNotBlank()) add("「${searchQuery.trim().take(16)}」")
+                }.joinToString(" · ")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 34.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    HaiyuTideMark(
+                        modifier = Modifier
+                            .width(56.dp)
+                            .height(19.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        alpha = 0.5f,
+                        strokeWidth = 1.2.dp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "当前筛选下没有成绩记录",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (activeFilters.isNotBlank()) {
+                            "当前条件：$activeFilters。可以清除筛选后查看全部成绩。"
+                        } else {
+                            "换个关键词或筛选条件再试试。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = {
+                            searchQuery = ""
+                            showSearchField = false
+                            selectedNatureFilter = GradeNatureFilter.ALL
+                            selectedTerm = "全部学期"
+                        },
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("清除搜索与筛选", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
         groupedByTerm.forEach { (termKey, termGrades) ->
             val isCollapsed = termKey in collapsedTerms
             item(key = "header_$termKey") {
@@ -1006,11 +1125,18 @@ internal fun AcademicGradesPane(
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
+                        val arrowRotation by animateFloatAsState(
+                            targetValue = if (isCollapsed) 0f else 180f,
+                            animationSpec = HaiyuMotion.accordionSpring(reducedMotion),
+                            label = "gradeTermArrow_$termKey"
+                        )
                         Icon(
-                            imageVector = if (isCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                            imageVector = Icons.Rounded.ExpandMore,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = arrowRotation }
                         )
                     }
                 }
@@ -1048,9 +1174,6 @@ internal fun AcademicGradesPane(
                             .clickable(role = Role.Button, onClickLabel = "查看成绩详情") { selectedGradeDetail = grade }
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            if (isFirstRow) {
-                                EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1145,20 +1268,42 @@ internal fun AcademicGradesPane(
                                     }
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = grade.score.ifBlank { "--" },
-                                        fontSize = 24.sp,
-                                        lineHeight = 27.sp,
-                                        fontFamily = FontFamily.Serif,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scoreColor,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                val dotColor = when {
+                                    numeric != null && numeric >= 90 -> MaterialTheme.colorScheme.primary
+                                    numeric != null && numeric < 60 && supersededInfo?.isBestPassed != true -> MaterialTheme.colorScheme.error
+                                    else -> null
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    modifier = Modifier.widthIn(min = 56.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (dotColor != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor.copy(alpha = 0.85f))
+                                            )
+                                        }
+                                        Text(
+                                            text = grade.score.ifBlank { "--" },
+                                            fontSize = 24.sp,
+                                            lineHeight = 27.sp,
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                            color = scoreColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                     Text(
                                         text = "绩点 ${String.format(Locale.US, "%.2f", grade.gradePoint)}",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         lineHeight = 15.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -1179,10 +1324,12 @@ internal fun AcademicGradesPane(
                                     }
                                 }
                             }
-                            EditorialHairline(
-                                modifier = Modifier.padding(horizontal = if (isLastRow) 0.dp else 14.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                            )
+                            if (!isLastRow) {
+                                EditorialHairline(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                )
+                            }
                         }
                     }
                 }
@@ -1609,6 +1756,7 @@ private fun StatSmallColumn(
             color = fgColor,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
             fontSize = if (largeFont) 15.sp else 19.sp,
             lineHeight = if (largeFont) 20.sp else 23.sp,
             maxLines = 1,

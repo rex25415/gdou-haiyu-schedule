@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialColophon
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 
@@ -81,96 +83,118 @@ internal fun GradesPrivacyShieldCard(
     onReveal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = HaiyuEditorial.PageHorizontal,
-                end = HaiyuEditorial.PageHorizontal,
-                top = 36.dp,
-                bottom = 24.dp
-            ),
-        verticalArrangement = Arrangement.Top,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        EditorialCard(
-            shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+    val cs = MaterialTheme.colorScheme
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // 黄金比例偏上居中落位（保留 verticalArrangement = Arrangement.Top 契约），
+        // 避免下半屏大面积纯空暖纸；小屏 / 大字号下回落到 28dp 并支持纵向滚动。
+        val topSpace = (maxHeight * 0.14f).coerceIn(28.dp, 96.dp)
+        Column(
             modifier = Modifier
-                .widthIn(max = 480.dp)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = HaiyuEditorial.PageHorizontal,
+                    end = HaiyuEditorial.PageHorizontal,
+                    top = topSpace,
+                    bottom = 24.dp
+                ),
+            verticalArrangement = Arrangement.Top,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
+            EditorialCard(
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+                border = BorderStroke(
+                    HaiyuEditorial.Hairline,
+                    cs.outlineVariant.copy(alpha = 0.72f)
+                ),
                 modifier = Modifier
+                    .widthIn(max = 480.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                HaiyuTideMark(
-                    modifier = Modifier.width(72.dp).height(25.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    alpha = 0.55f,
-                    strokeWidth = 1.3.dp
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "成绩已隐藏",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    // 重新隐藏后遮罩卡取代成绩内容：作为标题 + 断言式播报，读屏无需移动焦点即可听到「成绩已隐藏」。
-                    modifier = Modifier.semantics {
-                        heading()
-                        liveRegion = LiveRegionMode.Assertive
-                    }
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "已开启成绩隐私遮罩：GPA、加权均分、学分统计、成绩明细、等级考/实践记录与学业分析报告均已隐藏。",
-                    style = MaterialTheme.typography.bodySmall,
-                    lineHeight = 19.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(20.dp))
-                Button(
-                    onClick = onReveal,
-                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Visibility,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                    // 单一极细描边藏书票锁章，避免双图标竖向堆叠。
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerLow,
+                        border = BorderStroke(
+                            HaiyuEditorial.Hairline,
+                            cs.outlineVariant.copy(alpha = 0.78f)
+                        ),
+                        modifier = Modifier.size(50.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "成绩已隐藏",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = cs.onSurface,
+                        textAlign = TextAlign.Center,
+                        // 重新隐藏后遮罩卡取代成绩内容：作为标题 + 断言式播报，读屏无需移动焦点即可听到「成绩已隐藏」。
+                        modifier = Modifier.semantics {
+                            heading()
+                            liveRegion = LiveRegionMode.Assertive
+                        }
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("本次显示", fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // 轻巧刊花分隔线置于标题与正文之间。
+                    HaiyuTideMark(
+                        modifier = Modifier
+                            .width(44.dp)
+                            .height(15.dp),
+                        color = cs.primary,
+                        alpha = 0.42f,
+                        strokeWidth = 1.2.dp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "已开启成绩隐私遮罩：GPA、加权均分、学分统计、成绩明细、等级考/实践记录与学业分析报告均已隐藏。",
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 19.sp,
+                        color = cs.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Button(
+                        onClick = onReveal,
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("本次显示", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "离开成绩页、切到后台或重新打开后会再次自动隐藏。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "离开成绩页、切到后台或重新打开后会再次自动隐藏。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
             }
+            Spacer(modifier = Modifier.height(16.dp))
+            EditorialColophon(
+                text = "本地离线保存 · 隐私保护已开启"
+            )
         }
     }
 }

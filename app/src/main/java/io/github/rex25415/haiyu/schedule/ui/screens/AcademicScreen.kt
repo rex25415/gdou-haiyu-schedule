@@ -78,6 +78,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.AppDataSnapshot
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GradeItem
@@ -96,6 +97,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.gradesTabTitle
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialPageTitleBlock
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSlidingTabRow
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
@@ -213,6 +215,9 @@ fun AcademicScreen(
     }
 
     val pendingTaskCount = remember(snapshot.tasks) { snapshot.tasks.count { !it.isDone } }
+    val pendingExams = remember(snapshot.exams, nowDateTime) {
+        pendingExamsCount(snapshot.exams, nowDateTime.withSecond(0).withNano(0))
+    }
     val courseNames = remember(snapshot.courses) { snapshot.courses.map { it.name }.distinct() }
 
     Box(
@@ -293,15 +298,15 @@ fun AcademicScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                AcademicChapterTabRow(
-                    options = listOf(
+                EditorialSlidingTabRow(
+                    tabs = listOf(
                         if (pendingTaskCount > 0) "作业($pendingTaskCount)" else "作业 DDL",
                         gradesTabTitle(
                             privacyShieldEnabled = privacyShieldEnabled,
                             gradesRevealed = gradesRevealedForVisit,
                             gradeCount = snapshot.grades.size
                         ),
-                        "考试(${snapshot.exams.size})"
+                        examsTabTitle(pendingExams)
                     ),
                     selectedIndex = tabIndex,
                     onSelect = { idx ->
@@ -488,74 +493,17 @@ fun AcademicScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AcademicChapterTabRow(
-    options: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val trackShape = RoundedCornerShape(HaiyuEditorial.SmallRadius + 2.dp)
-    val pillShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
-    // V-14：补浅底发丝轨道与纸感选中块，不再用突兀的实心墨绿矩形直接裸贴在暖纸底上。
-    Surface(
-        color = colorScheme.surfaceContainerLow,
-        shape = trackShape,
-        border = BorderStroke(HaiyuEditorial.Hairline, colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp)
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            options.forEachIndexed { idx, label ->
-                val selected = idx == selectedIndex
-                Surface(
-                    color = if (selected) colorScheme.primaryContainer else Color.Transparent,
-                    contentColor = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                    shape = pillShape,
-                    border = if (selected) {
-                        BorderStroke(HaiyuEditorial.Hairline, colorScheme.primary.copy(alpha = 0.35f))
-                    } else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(pillShape)
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            onClick = { onSelect(idx) }
-                        )
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
+/** 统计待考场次（含未公布时间与进行中；仅已结束的不计入），与考试页汇总口径一致。 */
+internal fun pendingExamsCount(exams: List<ExamItem>, now: LocalDateTime): Int =
+    exams.count { exam ->
+        val window = GdouTimeRules.parseExamTimeWindow(exam.examTimeRaw)
+        val endDateTime = window?.let { LocalDateTime.of(it.first, it.third) }
+        endDateTime == null || !endDateTime.isBefore(now)
     }
-}
+
+/** 考试 Tab 标题：与作业 Tab 口径一致，仅待考 > 0 时带数字。 */
+internal fun examsTabTitle(pendingCount: Int): String =
+    if (pendingCount > 0) "考试($pendingCount)" else "考试"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

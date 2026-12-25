@@ -1,5 +1,11 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -77,8 +83,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -108,12 +117,18 @@ import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.DarkModeOption
 import io.github.rex25415.haiyu.schedule.model.EmptyClassroomItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialAnimatedNumber
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialInsetPill
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTheme
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -138,7 +153,7 @@ private enum class RoomSizeFilter(val label: String) {
 // hairline. Only the single main CTA stays solid primary and never competes with another solid fill.
 private val EmptyChipShape = RoundedCornerShape(10.dp)
 private val EmptyChipVisualHeight = 36.dp
-private val EmptyChipTouchHeight = 44.dp
+private val EmptyChipTouchHeight = 48.dp
 private val EmptyTabularStyle = TextStyle(fontFeatureSettings = "tnum")
 
 private enum class EmptyChipTone {
@@ -355,17 +370,15 @@ private fun EmptyHeaderPill(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyFilterSummaryRow(
-    summary: String,
+    primarySummary: String,
+    secondarySummary: String,
     trailingAction: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val summaryTokens = remember(summary) {
-        summary.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
-    }
     Column(modifier = modifier.fillMaxWidth()) {
-        EditorialHairline()
+        EditorialHairline(color = cs.outlineVariant.copy(alpha = 0.55f))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -396,30 +409,24 @@ private fun EmptyFilterSummaryRow(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        // EA-07：两行语义化摘要，消除折行后末尾残留悬空点号 `·`。
                         Text(
-                            text = "当前筛选",
-                            style = HaiyuEditorial.Overline.copy(letterSpacing = 1.0.sp),
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1
+                            text = primarySummary,
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        // V-23：按「 · 」拆分词元用 FlowRow 整体换行，避免「仅自习/教室」被从中间硬断行。
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(0.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            summaryTokens.forEachIndexed { idx, token ->
-                                Text(
-                                    text = if (idx < summaryTokens.lastIndex) "$token · " else token,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = cs.onSurface,
-                                    softWrap = false,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Text(
+                            text = secondarySummary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -445,25 +452,27 @@ private fun EmptyFilterSummaryRow(
                 trailingAction()
             }
         }
-        EditorialHairline()
+        EditorialHairline(color = cs.outlineVariant.copy(alpha = 0.55f))
     }
 }
 
 /**
- * A single classroom tile inside a building card. The 44dp touch box is centred around the 36dp
- * visual tag. v6：房号用 serif（编辑体“桌号”层级），座数退为右侧弱化的 sans 小数字（不再用
- * primaryContainer 色块）；常去 / 同楼层仍以淡 primary / 淡 secondary 底 + primary 细线区分。
+ * A single classroom tile inside a building card. The 48dp touch box is centred around the 36dp
+ * visual tag. v6：房号用 serif（编辑体“桌号”层级），座数退为右侧弱化的 sans 小数字 + 3 点容量微层次；
+ * 默认字号下最小宽 96dp 以保持整齐账本对齐，1.3×+ 放大字号回落自由 FlowRow。
  */
 @Composable
 private fun EmptyRoomCell(
     roomName: String,
     seatsBadge: String?,
+    seatCount: Int?,
     isFavorite: Boolean,
     isSameFloor: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
+    val isLargeFont = LocalDensity.current.fontScale >= 1.3f
     val shape = EmptyChipShape
     val containerColor = when {
         isFavorite -> cs.primaryContainer.copy(alpha = 0.55f)
@@ -474,6 +483,12 @@ private fun EmptyRoomCell(
         cs.primary.copy(alpha = 0.72f)
     } else {
         cs.outlineVariant.copy(alpha = 0.75f)
+    }
+    val capacityLevel = when {
+        seatCount == null || seatCount <= 0 -> 0
+        seatCount <= 60 -> 1
+        seatCount < 100 -> 2
+        else -> 3
     }
     Box(
         modifier = modifier
@@ -487,11 +502,14 @@ private fun EmptyRoomCell(
             contentColor = cs.onSurface,
             shape = shape,
             border = BorderStroke(HaiyuEditorial.Hairline, borderColor),
-            modifier = Modifier.heightIn(min = EmptyChipVisualHeight)
+            modifier = Modifier
+                .then(if (!isLargeFont) Modifier.widthIn(min = 96.dp) else Modifier)
+                .heightIn(min = EmptyChipVisualHeight)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
                 if (isFavorite) {
                     Icon(
@@ -522,13 +540,35 @@ private fun EmptyRoomCell(
                 )
                 if (!seatsBadge.isNullOrBlank()) {
                     Spacer(modifier = Modifier.width(5.dp))
+                    if (capacityLevel > 0) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(3) { dotIdx ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(3.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (dotIdx < capacityLevel) {
+                                                cs.primary.copy(alpha = 0.25f + capacityLevel * 0.13f)
+                                            } else {
+                                                cs.outlineVariant.copy(alpha = 0.42f)
+                                            }
+                                        )
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
                     Text(
                         text = seatsBadge,
                         style = EmptyTabularStyle,
                         fontSize = 11.sp,
                         lineHeight = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = cs.onSurfaceVariant,
+                        fontWeight = if (capacityLevel == 3) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (capacityLevel == 3) cs.onSurface else cs.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false
@@ -587,12 +627,31 @@ private fun EmptyStateCard(
 }
 
 /**
- * Static, animation-free placeholder shown under the loading card while the first query is in
- * flight, so a slow (tens of seconds) request no longer leaves most of the screen blank.
+ * Warm-paper breathing skeleton shown under the loading card while the first query is in flight;
+ * respects [LocalReducedMotion] so reduced-motion users see calm static blocks.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyLoadingSkeleton() {
+    val cs = MaterialTheme.colorScheme
+    val reduced = LocalReducedMotion.current
+    val pulseFraction = if (reduced) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "emptySkeletonPulse")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "emptySkeletonAlpha"
+        )
+        value
+    }
+    val blockColor = lerp(cs.surfaceContainerLow, cs.surfaceContainerHigh.copy(alpha = 0.72f), pulseFraction)
+    val headerColor = lerp(cs.surfaceContainerHigh.copy(alpha = 0.85f), cs.surfaceContainerLow, pulseFraction * 0.5f)
     EditorialCard(
         shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
         modifier = Modifier.fillMaxWidth()
@@ -606,7 +665,7 @@ private fun EmptyLoadingSkeleton() {
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .background(headerColor)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
@@ -614,7 +673,7 @@ private fun EmptyLoadingSkeleton() {
                         .width(84.dp)
                         .height(16.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .background(headerColor)
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 Box(
@@ -622,7 +681,7 @@ private fun EmptyLoadingSkeleton() {
                         .width(42.dp)
                         .height(18.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .background(blockColor)
                 )
             }
             FlowRow(
@@ -636,7 +695,7 @@ private fun EmptyLoadingSkeleton() {
                             .width(w)
                             .height(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .background(blockColor)
                     )
                 }
             }
@@ -1282,13 +1341,25 @@ fun EmptyClassroomPane(
                     val summarySlotLabel = slotPresets.firstOrNull {
                         it.startSection == queryStartSec && it.endSection == queryEndSec
                     }?.label ?: "${queryStartSec}-${queryEndSec}节"
+                    // 保持纯函数 emptyRoomFilterSummary(...) 与既有顺序契约；摘要行 UI 按两行语义呈现，避免折行悬空点号。
+                    val summaryCampusShort = queryCampus.label.removeSuffix("校区")
+                    val summaryDayLabel = GdouTimeRules.dayOfWeekLabel(queryDay)
+                    val summaryFloorText = floorFilter?.let { floorLabel(it) }
+                    val summaryPrimaryLine = "$summaryCampusShort · 第${queryWeek}周 $summaryDayLabel · $summarySlotLabel"
+                    val summaryBuildingWithFloor = if (summaryFloorText != null) {
+                        "$summaryBuildingLabel $summaryFloorText"
+                    } else {
+                        summaryBuildingLabel
+                    }
+                    val summarySecondaryLine = "$summaryBuildingWithFloor · ${if (onlySelfStudy) "仅自习教室" else "自习+专业室"} · ${sizeFilter.label}"
+                    // Keep helper referenced for exact parity with filter sheet summary contract.
                     val filterSummary = emptyRoomFilterSummary(
-                        campusLabel = queryCampus.label.removeSuffix("校区"),
+                        campusLabel = summaryCampusShort,
                         weekNumber = queryWeek,
-                        dayLabel = GdouTimeRules.dayOfWeekLabel(queryDay),
+                        dayLabel = summaryDayLabel,
                         slotLabel = summarySlotLabel,
                         buildingLabel = summaryBuildingLabel,
-                        floorLabel = floorFilter?.let { floorLabel(it) },
+                        floorLabel = summaryFloorText,
                         onlySelfStudy = onlySelfStudy,
                         sizeLabel = sizeFilter.label
                     )
@@ -1360,31 +1431,38 @@ fun EmptyClassroomPane(
                         }
                     }
 
-                    // 摘要行常驻（加载 / 失败 / 有结果）：收起状态即全部筛选的可读概览，
-                    // 嵌入教务中心时「此刻」收进摘要行右侧，节省近 100dp 首屏高度。
+                    // 摘要行常驻（加载 / 失败 / 有结果）：两行语义化摘要消除折行悬空 `·`。
                     EmptyFilterSummaryRow(
-                        summary = filterSummary,
+                        primarySummary = summaryPrimaryLine,
+                        secondarySummary = summarySecondaryLine,
                         trailingAction = if (showHeader) null else alignNowAction,
                         onClick = {
                             // 先收起键盘再弹 Sheet，避免搜索框焦点让 IME 留在 Sheet 下方挤压面板。
                             focusManager.clearFocus()
                             showFilterSheet = true
-                        }
+                        },
+                        modifier = Modifier.semantics { contentDescription = "当前筛选：$filterSummary" }
                     )
 
-                    // 有结果时「刷新当前时段空教室」是维持性操作，降为 tonal（primaryContainer/onPrimaryContainer）
-                    // 让结果数字保持页面最响；仅首次空态 / 无结果的主引导「立即查询空闲教室」保留深松绿 solid。
-                    // 两种形态都不改标签、回调、48dp 与禁用语义，暗色下均为主题对比角色。
+                    // EA-06：首次查询期间（results == null && isQuerying），主按钮退回安静暖纸描边 + 纯文案
+                    // 「正在查询…」，只保留下方状态卡里唯一一处进度转圈，彻底消除双 spinner 竞争。
                     val hasResultSnapshot = results != null
-                    val queryCtaColors = if (hasResultSnapshot) {
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    val cs = MaterialTheme.colorScheme
+                    val isInitialQuerying = !hasResultSnapshot && isQuerying
+                    val queryCtaColors = when {
+                        isInitialQuerying -> ButtonDefaults.buttonColors(
+                            containerColor = cs.surfaceContainerLow,
+                            contentColor = cs.onSurfaceVariant,
+                            disabledContainerColor = cs.surfaceContainerLow,
+                            disabledContentColor = cs.onSurfaceVariant
                         )
-                    } else {
-                        ButtonDefaults.buttonColors()
+                        hasResultSnapshot -> ButtonDefaults.buttonColors(
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                            disabledContainerColor = cs.primaryContainer.copy(alpha = 0.72f),
+                            disabledContentColor = cs.onPrimaryContainer
+                        )
+                        else -> ButtonDefaults.buttonColors()
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1397,48 +1475,40 @@ fun EmptyClassroomPane(
                             },
                             enabled = !isQuerying,
                             shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                            border = if (isInitialQuerying) {
+                                BorderStroke(HaiyuEditorial.Hairline, cs.outlineVariant.copy(alpha = 0.72f))
+                            } else {
+                                null
+                            },
                             colors = queryCtaColors,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                         ) {
-                            if (isQuerying) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = if (hasResultSnapshot) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "查询中…",
-                                    fontSize = 14.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (hasResultSnapshot) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    textAlign = TextAlign.Center
-                                )
-                            } else {
-                                Text(
-                                    text = if (results == null) "立即查询空闲教室" else "刷新当前时段空教室",
-                                    fontSize = 14.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
+                            Text(
+                                text = when {
+                                    isInitialQuerying -> "正在查询…"
+                                    isQuerying -> "正在刷新…"
+                                    results == null -> "立即查询空闲教室"
+                                    else -> "刷新当前时段空教室"
+                                },
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
                         }
                         OutlinedButton(
                             onClick = onOpenOriginalWeb,
                             shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = cs.onSurfaceVariant
+                            ),
+                            border = BorderStroke(
+                                HaiyuEditorial.Hairline,
+                                cs.outlineVariant.copy(alpha = 0.65f)
+                            ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
@@ -1813,37 +1883,31 @@ fun EmptyClassroomPane(
                     }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(
-                                    SpanStyle(
-                                        fontFamily = FontFamily.Serif,
-                                        fontSize = 38.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        letterSpacing = (-0.6).sp
-                                    )
-                                ) {
-                                    append("${filteredRooms.size}")
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                ) {
-                                    append(" 间空教室")
-                                }
-                            },
-                            style = HaiyuEditorial.DisplayNumber.copy(
-                                fontSize = 38.sp,
-                                lineHeight = 44.sp,
-                                letterSpacing = (-0.6).sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            EditorialAnimatedNumber(
+                                text = "${filteredRooms.size}",
+                                style = HaiyuEditorial.DisplayNumber.copy(
+                                    fontSize = 38.sp,
+                                    lineHeight = 44.sp,
+                                    letterSpacing = (-0.6).sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 38.sp
+                            )
+                            Text(
+                                text = "间空教室",
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 7.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = resultMeta,
@@ -1851,6 +1915,15 @@ fun EmptyClassroomPane(
                             lineHeight = 15.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (filteredRooms.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "点教室查看今日 1-10 节时间轴或收藏 · 星标=常去 · 箭头=同楼层 · 1-3点=容量",
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                            )
+                        }
                     }
 
                     if (totalVenueCount > 0) {
@@ -2184,12 +2257,72 @@ fun EmptyClassroomPane(
                                     }
                                 }
                                 if (isExpanded) {
+                                    val priorityRooms = rooms.filter { room ->
+                                        val isFav = isRoomFavorited(settings.favoriteClassrooms, queryCampus, buildingName, room.roomName)
+                                        val isSame = targetFloor != null &&
+                                            floorBucket(GdouTimeRules.extractRoomFloor(room.roomName, buildingName)) == targetFloor
+                                        isFav || isSame
+                                    }
+                                    val otherRooms = if (priorityRooms.isNotEmpty() && priorityRooms.size < rooms.size) {
+                                        rooms.filterNot { it in priorityRooms }
+                                    } else {
+                                        emptyList()
+                                    }
+                                    if (otherRooms.isNotEmpty()) {
+                                        Text(
+                                            text = "常去 / 同楼层",
+                                            style = HaiyuEditorial.Overline.copy(letterSpacing = 0.8.sp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                            modifier = Modifier.padding(start = 2.dp, top = 2.dp)
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.Top,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            priorityRooms.forEach { room ->
+                                                val shortRoomName = room.roomName
+                                                    .removePrefix(buildingName)
+                                                    .removePrefix(buildingName.removeSuffix("楼"))
+                                                    .trimStart('-', '—', ' ')
+                                                    .ifBlank { room.roomName }
+                                                val isFavRoom = isRoomFavorited(settings.favoriteClassrooms, queryCampus, buildingName, room.roomName)
+                                                val isSameFloorAsClass = targetFloor != null &&
+                                                    floorBucket(GdouTimeRules.extractRoomFloor(room.roomName, buildingName)) == targetFloor
+                                                EmptyRoomCell(
+                                                    roomName = shortRoomName,
+                                                    seatsBadge = seatBadgeText(room.seats),
+                                                    seatCount = room.seats.trim().toIntOrNull(),
+                                                    isFavorite = isFavRoom,
+                                                    isSameFloor = isSameFloorAsClass,
+                                                    onClick = {
+                                                        onInspectRoomDay(
+                                                            queryCampus,
+                                                            queryWeek,
+                                                            queryDay,
+                                                            buildingName,
+                                                            room.roomName,
+                                                            room.seats,
+                                                            room.roomType
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "其他教室",
+                                            style = HaiyuEditorial.Overline.copy(letterSpacing = 0.8.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                                            modifier = Modifier.padding(start = 2.dp, top = 2.dp)
+                                        )
+                                    }
+                                    val mainRooms = if (otherRooms.isNotEmpty()) otherRooms else rooms
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.Top,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        rooms.forEach { room ->
+                                        mainRooms.forEach { room ->
                                             val shortRoomName = room.roomName
                                                 .removePrefix(buildingName)
                                                 .removePrefix(buildingName.removeSuffix("楼"))
@@ -2201,6 +2334,7 @@ fun EmptyClassroomPane(
                                             EmptyRoomCell(
                                                 roomName = shortRoomName,
                                                 seatsBadge = seatBadgeText(room.seats),
+                                                seatCount = room.seats.trim().toIntOrNull(),
                                                 isFavorite = isFavRoom,
                                                 isSameFloor = isSameFloorAsClass,
                                                 onClick = {
@@ -2217,13 +2351,6 @@ fun EmptyClassroomPane(
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = "点教室查看今日 1-10 节时间轴或收藏 · 星标=常去 · 箭头=课表同楼层",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 2.dp)
-                                    )
                                 }
                             }
                         }
@@ -2252,10 +2379,30 @@ fun EmptyClassroomPane(
     // - 楼栋 / 类别 / 座数 / 楼层：只做本地即时过滤，不额外请求教务；
     // - 底部粘性 CTA 只负责收起 Sheet，回到始终可见的结果计数与首组楼栋（不重置筛选）。
     if (showFilterSheet) {
+        val sheetCs = MaterialTheme.colorScheme
+        val isNonDefaultFilter = queryCampus != defaults.campus ||
+            queryWeek != defaults.week ||
+            queryDay != defaults.dayOfWeek ||
+            queryStartSec != initialSlot.first ||
+            queryEndSec != initialSlot.second ||
+            queryBuilding.isNotBlank() ||
+            !onlySelfStudy ||
+            sizeFilter != RoomSizeFilter.ALL ||
+            floorFilter != null
+        val otherBuildingCount = remember(sizeFilteredRooms, buildingChoices) {
+            val presetKeywords = buildingChoices.drop(1).map { it.first }
+            sizeFilteredRooms?.count { r ->
+                presetKeywords.none { kw ->
+                    r.building.contains(kw, ignoreCase = true) || r.roomName.contains(kw, ignoreCase = true)
+                }
+            } ?: 0
+        }
         ModalBottomSheet(
             onDismissRequest = { closeFilterSheet() },
             sheetState = filterSheetState,
-            containerColor = MaterialTheme.colorScheme.background
+            shape = EditorialSheetShape,
+            dragHandle = { EditorialDragHandle() },
+            containerColor = sheetCs.background
         ) {
             Column(
                 modifier = Modifier
@@ -2263,35 +2410,76 @@ fun EmptyClassroomPane(
                     .fillMaxHeight(0.9f)
                     .navigationBarsPadding()
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    // 紧凑标题行（serif 标题 + overline）+ 一条随状态变化的短说明，替代原来的两段说明，
-                    // 让首屏能露出「教室类别」首行选项；提示含义（重查 / 即时过滤 / 楼栋数字 / 查询中 /
-                    // 先选后查）仍在，纯函数 emptyRoomFilterHint 与粘性 CTA、全部筛选组保持原样。
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "筛选空教室",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { heading() }
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        EditorialOverline(
-                            text = "空教室 · 筛选",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    // EA-09：统一 EditorialSheetHeader；右侧偏离默认时展示「重置筛选」，否则展示当前间数。
+                    EditorialSheetHeader(
+                        overline = "空教室筛选",
+                        title = "筛选空教室",
+                        trailing = {
+                            if (isNonDefaultFilter) {
+                                TextButton(
+                                    onClick = {
+                                        val needRequery = queryCampus != defaults.campus ||
+                                            queryWeek != defaults.week ||
+                                            queryDay != defaults.dayOfWeek ||
+                                            queryStartSec != initialSlot.first ||
+                                            queryEndSec != initialSlot.second
+                                        queryCampus = defaults.campus
+                                        queryWeek = defaults.week
+                                        queryDay = defaults.dayOfWeek
+                                        queryStartSec = initialSlot.first
+                                        queryEndSec = initialSlot.second
+                                        queryBuilding = ""
+                                        onlySelfStudy = true
+                                        sizeFilter = RoomSizeFilter.ALL
+                                        floorFilter = null
+                                        if (needRequery && isLoggedIntoJw) {
+                                            triggerFullCampusQuery(
+                                                targetCampus = defaults.campus,
+                                                weekNum = defaults.week,
+                                                dayNum = defaults.dayOfWeek,
+                                                s1 = initialSlot.first,
+                                                s2 = initialSlot.second
+                                            )
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        text = "重置筛选",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = sheetCs.primary
+                                    )
+                                }
+                            } else {
+                                EditorialInsetPill(
+                                    containerColor = sheetCs.surfaceContainerLow,
+                                    contentColor = sheetCs.onSurfaceVariant
+                                ) {
+                                    Text(
+                                        text = if (filteredRooms != null) "当前 ${filteredRooms.size} 间" else "待查询",
+                                        style = EmptyTabularStyle,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    )
                     Text(
                         text = when {
                             isQuerying -> "正在从教务系统拉取该时段的空教室，请稍候… 切换校区/周次/星期/节次会重新查询，其余筛选即时生效。"
@@ -2299,8 +2487,8 @@ fun EmptyClassroomPane(
                             else -> "切换校区/周次/星期/节次会重新查询；楼栋、类别、座数、楼层即时生效。楼栋旁数字为当前空房数。"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 17.sp
+                        color = sheetCs.onSurfaceVariant,
+                        lineHeight = 16.sp
                     )
 
                     // ---- 校区 / 周次 / 星期 ----
@@ -2492,26 +2680,29 @@ fun EmptyClassroomPane(
                                         }
                                     }
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 42.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    if (sel) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                    }
                                     Text(
                                         text = GdouTimeRules.dayOfWeekLabel(d).removePrefix("周"),
-                                        fontSize = 12.sp,
+                                        fontSize = 12.5.sp,
                                         lineHeight = 16.sp,
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                         textAlign = TextAlign.Center
                                     )
+                                    if (sel) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 5.dp)
+                                                .size(width = 12.dp, height = 2.dp)
+                                                .clip(RoundedCornerShape(1.dp))
+                                                .background(MaterialTheme.colorScheme.onPrimary)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2594,6 +2785,15 @@ fun EmptyClassroomPane(
                             modifier = Modifier.padding(horizontal = 2.dp)
                         )
                     }
+                    if (results != null && otherBuildingCount > 0) {
+                        Text(
+                            text = "另有 $otherBuildingCount 间归入其他场地（已计入「全部楼栋」）。",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+                    }
 
                     // ---- 类别 / 座数 / 楼层（沿用原条件：有结果时才出现）----
                     if (totalVenueCount > 0) {
@@ -2668,7 +2868,20 @@ fun EmptyClassroomPane(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+                    // EA-08：滚动区域底缘 18dp 渐隐遮罩，提示下方可继续滚动且不阻挡点击。
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, sheetCs.background)
+                                )
+                            )
+                    )
                 }
 
                 // 粘性底部操作区：始终可见；只收起 Sheet，不再有“整屏都是筛选、看不到结果”的状态。

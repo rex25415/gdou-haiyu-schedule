@@ -66,7 +66,7 @@ internal fun EmptyFilterSectionLabel(
     text: String,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.padding(top = 4.dp)) {
+    Column(modifier = modifier.padding(top = 8.dp)) {
         Text(
             text = text,
             style = HaiyuEditorial.Overline,
@@ -76,6 +76,6 @@ internal fun EmptyFilterSectionLabel(
             modifier = Modifier.semantics { heading() }
         )
         Spacer(modifier = Modifier.height(3.dp))
-        EditorialHairline()
+        EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f))
     }
 }
