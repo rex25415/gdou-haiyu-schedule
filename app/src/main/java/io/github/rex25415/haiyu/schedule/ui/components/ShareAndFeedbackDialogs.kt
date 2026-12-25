@@ -51,12 +51,41 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.QrCodeEncoder
+
+internal const val SHARE_DIALOG_STACK_FONT_SCALE = 1.2f
+
+@Composable
+private fun AdaptiveDialogButtonPair(
+    stackVertically: Boolean,
+    first: @Composable (Modifier) -> Unit,
+    second: @Composable (Modifier) -> Unit
+) {
+    if (stackVertically) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            first(Modifier.fillMaxWidth())
+            second(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            first(Modifier.weight(1f))
+            second(Modifier.weight(1f))
+        }
+    }
+}
 
 /**
  * 分享「海屿空间」给同学的轻量分享弹窗（面对面扫码、直接传安装包、系统分享与网址复制）：
@@ -72,6 +101,7 @@ fun ShareAppDialog(
     onCopyDirectApkUrl: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val stackButtonPairs = LocalDensity.current.fontScale >= SHARE_DIALOG_STACK_FONT_SCALE
     val qrMatrix = remember {
         QrCodeEncoder.encodeByteModeM(AppUpdateManager.DOWNLOAD_PAGE_URL)
     }
@@ -150,8 +180,8 @@ fun ShareAppDialog(
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    softWrap = false,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -166,7 +196,13 @@ fun ShareAppDialog(
                 ) {
                     Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("直接传安装包（.apk）给同学", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text(
+                        "直接传安装包（.apk）给同学",
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
                 }
 
                 FilledTonalButton(
@@ -176,34 +212,54 @@ fun ShareAppDialog(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("发推荐文案与网址（QQ / 微信）", fontSize = 12.5.sp, maxLines = 1, softWrap = false)
+                    Text(
+                        "发推荐文案与网址（QQ / 微信）",
+                        fontSize = 12.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = onCopyShareText,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("复制推荐文案", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                AdaptiveDialogButtonPair(
+                    stackVertically = stackButtonPairs,
+                    first = { mod ->
+                        OutlinedButton(
+                            onClick = onCopyShareText,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = mod,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                "复制推荐文案",
+                                fontSize = 11.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    },
+                    second = { mod ->
+                        OutlinedButton(
+                            onClick = onCopyDownloadPageUrl,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = mod,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                "复制下载网址",
+                                fontSize = 11.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onCopyDownloadPageUrl,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("复制下载网址", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                    }
-                }
+                )
 
                 OutlinedButton(
                     onClick = onCopyDirectApkUrl,
@@ -216,8 +272,9 @@ fun ShareAppDialog(
                     Text(
                         text = "复制 v$targetVersionName 国内加速 APK 直链",
                         fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
 
@@ -272,6 +329,7 @@ fun FeedbackGuideDialog(
         }
     }
 
+    val stackButtonPairs = LocalDensity.current.fontScale >= SHARE_DIALOG_STACK_FONT_SCALE
     val hasSurvey = surveyUrl.isNotBlank()
     val hasQqGroup = qqGroupNumber.isNotBlank()
     val hasEmail = feedbackEmail.isNotBlank()
@@ -361,79 +419,119 @@ fun FeedbackGuideDialog(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
                                 lineHeight = 15.sp
                             )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Button(
-                                    onClick = onJoinQqGroup,
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.weight(1.08f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("打开 QQ 加群", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        onCopyQqGroup()
-                                        copiedQq = true
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.weight(0.96f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    if (copiedQq) {
-                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("已复制群号", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                    } else {
-                                        Text("复制群号", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            AdaptiveDialogButtonPair(
+                                stackVertically = stackButtonPairs,
+                                first = { mod ->
+                                    Button(
+                                        onClick = onJoinQqGroup,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = mod,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            "打开 QQ 加群",
+                                            fontSize = 12.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                },
+                                second = { mod ->
+                                    OutlinedButton(
+                                        onClick = {
+                                            onCopyQqGroup()
+                                            copiedQq = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = mod,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        if (copiedQq) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                "已复制群号",
+                                                fontSize = 12.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        } else {
+                                            Text(
+                                                "复制群号",
+                                                fontSize = 12.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
                                     }
                                 }
-                            }
+                            )
                         }
                     }
                 }
 
                 // 3. GitHub Issues 双入口（报告异常自动预填环境与校区，省去来回粘贴！）
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (hasSurvey || hasQqGroup) {
+                AdaptiveDialogButtonPair(
+                    stackVertically = stackButtonPairs,
+                    first = { mod ->
+                        if (hasSurvey || hasQqGroup) {
+                            FilledTonalButton(
+                                onClick = onOpenBugReport,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = mod,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    "报异常(自动填)",
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            Button(
+                                onClick = onOpenBugReport,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = mod,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    "报告异常(自动填)",
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    },
+                    second = { mod ->
                         FilledTonalButton(
-                            onClick = onOpenBugReport,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1.08f),
+                            onClick = onOpenFeatureRequest,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = mod,
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("报异常(自动填)", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                        }
-                    } else {
-                        Button(
-                            onClick = onOpenBugReport,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1.15f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("报告异常(自动填)", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            Text(
+                                "提功能建议",
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
-                    FilledTonalButton(
-                        onClick = onOpenFeatureRequest,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(0.95f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("提功能建议", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
+                )
 
                 // 4. 项目专用公开邮箱（配置后自动展示）
                 if (hasEmail) {
@@ -444,7 +542,13 @@ fun FeedbackGuideDialog(
                     ) {
                         Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("发邮件反馈（自动填好模板）", fontSize = 12.5.sp, maxLines = 1, softWrap = false)
+                        Text(
+                            "发邮件反馈（自动填好模板）",
+                            fontSize = 12.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
 
@@ -466,8 +570,9 @@ fun FeedbackGuideDialog(
                     Text(
                         text = if (copiedTemplate) "已复制反馈模板，可直接粘贴发送" else "复制脱敏反馈模板（群聊/填表通用）",
                         fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
 
@@ -492,25 +597,39 @@ fun FeedbackGuideDialog(
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = onCopyIssuesUrl,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("复制反馈网址", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                AdaptiveDialogButtonPair(
+                    stackVertically = stackButtonPairs,
+                    first = { mod ->
+                        OutlinedButton(
+                            onClick = onCopyIssuesUrl,
+                            modifier = mod,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                "复制反馈网址",
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    },
+                    second = { mod ->
+                        OutlinedButton(
+                            onClick = onOpenGitHubRepo,
+                            modifier = mod,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                "查看开源主页",
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onOpenGitHubRepo,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("查看开源主页", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
+                )
             }
         },
         confirmButton = {
