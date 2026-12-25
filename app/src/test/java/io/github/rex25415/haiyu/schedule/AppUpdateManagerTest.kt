@@ -200,8 +200,13 @@ class AppUpdateManagerTest {
             expectedSha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         )
         val verifiedRoutes = AppUpdateManager.buildDownloadRoutes(verifiedRelease)
-        assertEquals(4, verifiedRoutes.size)
+        assertEquals(5, verifiedRoutes.size)
         assertTrue(verifiedRoutes.all { it.requiresSha256 })
+        assertTrue(verifiedRoutes[0].url.startsWith("https://gh-proxy.com/https://github.com/"))
+        assertTrue(verifiedRoutes[1].url.startsWith("https://edgeone.gh-proxy.org/https://github.com/"))
+        assertTrue(verifiedRoutes[2].url.startsWith("https://gh.ddlc.top/https://github.com/"))
+        assertTrue(verifiedRoutes[3].url.startsWith("https://ghproxy.net/https://github.com/"))
+        assertFalse(verifiedRoutes.any { it.url.contains("ghfast.top") })
         assertEquals("GitHub 官方源", verifiedRoutes.last().label)
 
         val noShaRelease = verifiedRelease.copy(expectedSha256 = null)
@@ -221,8 +226,14 @@ class AppUpdateManagerTest {
         assertFalse(AppUpdateManager.isTrustedReleaseDownloadUrl(officialUrl.replace("github.com", "github.com.evil.example")))
 
         assertEquals("https://gh-proxy.com/", AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh-proxy.com"))
+        assertEquals("https://edgeone.gh-proxy.org/", AppUpdateManager.normalizeTrustedMirrorPrefix("https://edgeone.gh-proxy.org"))
+        assertEquals("https://gh-proxy.org/", AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh-proxy.org/"))
+        assertEquals("https://cdn.gh-proxy.org/", AppUpdateManager.normalizeTrustedMirrorPrefix("https://cdn.gh-proxy.org"))
+        assertEquals("https://gh.ddlc.top/", AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh.ddlc.top"))
         assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("http://gh-proxy.com/"))
         assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh-proxy.com.evil.example/"))
+        assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("https://edgeone.gh-proxy.org.evil.example/"))
+        assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("http://gh.ddlc.top/"))
         assertEquals(null, AppUpdateManager.normalizeTrustedMirrorPrefix("https://gh-proxy.com/some/path/"))
 
         val baseRelease = AppReleaseInfo(

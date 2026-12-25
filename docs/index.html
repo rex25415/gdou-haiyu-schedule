@@ -371,16 +371,16 @@
 
       <a id="dlPrimary" class="dl-primary" href="https://gh-proxy.com/https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.10.0/HaiyuSchedule-GDOU-v3.10.0.apk">
         <span>立即下载安卓版</span>
-        <span class="dl-sub">国内加速线路 1（ghfast）· 推荐</span>
+        <span class="dl-sub">国内加速线路 1（gh-proxy）· 推荐</span>
       </a>
       <div id="dlAssist" class="dl-assist">
-      <strong>正在启动下载（<span id="dlAssistSize">约 2.34 MB</span>）</strong>：若 3 秒内未开始，请点下方「国内加速线路 2」；安装若遇手机常规“未知来源风险提示”，对照下方 SHA-256 一致后选「允许本次安装」即可。
+      <strong>正在启动下载（<span id="dlAssistSize">约 2.42 MB</span>）</strong>：若 3 秒内未开始，请点下方「国内加速线路 2」；安装若遇手机常规“未知来源风险提示”，对照下方 SHA-256 一致后选「允许本次安装」即可。
       </div>
       <div class="dl-meta" id="dlMeta">包名 io.github.rex25415.haiyu.schedule · 海屿开源统一发布签名 · 内置运行时签名验真</div>
 
       <div class="alt-links">
-        <a id="dlMirror2" class="alt-btn" href="https://ghfast.top/https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.10.0/HaiyuSchedule-GDOU-v3.10.0.apk">国内加速线路 2</a>
-        <a id="dlMirror3" class="alt-btn" href="https://ghproxy.net/https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.10.0/HaiyuSchedule-GDOU-v3.10.0.apk">国内加速线路 3</a>
+        <a id="dlMirror2" class="alt-btn" href="https://edgeone.gh-proxy.org/https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.10.0/HaiyuSchedule-GDOU-v3.10.0.apk">国内加速线路 2</a>
+        <a id="dlMirror3" class="alt-btn" href="https://gh.ddlc.top/https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.10.0/HaiyuSchedule-GDOU-v3.10.0.apk">国内加速线路 3</a>
         <a id="dlOfficial" class="alt-btn" href="https://github.com/rex25415/gdou-haiyu-schedule/releases/download/v3.10.0/HaiyuSchedule-GDOU-v3.10.0.apk">GitHub 官方直链</a>
         <a id="dlRelease" class="alt-btn" href="https://github.com/rex25415/gdou-haiyu-schedule/releases/latest">更新日志与源码</a>
         <a id="copyQqHero" class="alt-btn" href="javascript:void(0)" title="点击一键复制海屿空间交流群号">💬 QQ 交流群：1137896636</a>
@@ -725,16 +725,45 @@
         bodyEl.innerHTML = html;
       }
 
-      function applyRelease(tag, official, sizeBytes, htmlUrl, sha256, releaseNotes) {
+      function applyRelease(tag, official, sizeBytes, htmlUrl, sha256, releaseNotes, mirrorPrefixes) {
         if (!tag || !official) return;
         var mb = sizeBytes ? (sizeBytes / (1024 * 1024)).toFixed(2) + " MB" : "约 2.42 MB";
         document.getElementById("verBadge").textContent = tag + " 正式版";
         document.getElementById("sizeBadge").textContent = "包体 " + mb;
         var assistSize = document.getElementById("dlAssistSize");
         if (assistSize) assistSize.textContent = "约 " + mb.replace(/^约\s*/, "");
-        document.getElementById("dlPrimary").href = "https://ghfast.top/" + official;
-        document.getElementById("dlMirror2").href = "https://gh-proxy.com/" + official;
-        document.getElementById("dlMirror3").href = "https://ghproxy.net/" + official;
+        var defaults = [
+          "https://gh-proxy.com/",
+          "https://edgeone.gh-proxy.org/",
+          "https://gh.ddlc.top/"
+        ];
+        var trustedHosts = {
+          "gh-proxy.com": true,
+          "edgeone.gh-proxy.org": true,
+          "gh-proxy.org": true,
+          "cdn.gh-proxy.org": true,
+          "gh.ddlc.top": true,
+          "ghproxy.net": true
+        };
+        var picked = [];
+        if (Array.isArray(mirrorPrefixes)) {
+          mirrorPrefixes.forEach(function (raw) {
+            if (typeof raw !== "string") return;
+            try {
+              var u = new URL(raw);
+              if (u.protocol === "https:" && u.pathname === "/" && trustedHosts[u.hostname.toLowerCase()]) {
+                var norm = "https://" + u.hostname.toLowerCase() + "/";
+                if (picked.indexOf(norm) === -1) picked.push(norm);
+              }
+            } catch (e) {}
+          });
+        }
+        defaults.forEach(function (d) {
+          if (picked.indexOf(d) === -1) picked.push(d);
+        });
+        document.getElementById("dlPrimary").href = picked[0] + official;
+        document.getElementById("dlMirror2").href = picked[1] + official;
+        document.getElementById("dlMirror3").href = picked[2] + official;
         document.getElementById("dlOfficial").href = official;
         if (htmlUrl) document.getElementById("dlRelease").href = htmlUrl;
         if (sha256) document.getElementById("shaBox").textContent = sha256;
@@ -746,7 +775,7 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (m) {
           if (m && m.tagName && m.apkDownloadUrl) {
-            applyRelease(m.tagName, m.apkDownloadUrl, m.apkSizeBytes, m.htmlUrl, m.expectedSha256, m.releaseNotes);
+            applyRelease(m.tagName, m.apkDownloadUrl, m.apkSizeBytes, m.htmlUrl, m.expectedSha256, m.releaseNotes, m.mirrorPrefixes);
             return;
           }
           return fetch("https://api.github.com/repos/rex25415/gdou-haiyu-schedule/releases/latest", {
@@ -759,7 +788,7 @@
               var apk = assets.find(function (a) { return a && /\.apk$/i.test(a.name || ""); });
               if (!apk || !apk.browser_download_url) return;
               var sha = (apk.digest && apk.digest.indexOf("sha256:") === 0) ? apk.digest.slice(7) : null;
-              applyRelease(data.tag_name, apk.browser_download_url, apk.size, data.html_url, sha, null);
+              applyRelease(data.tag_name, apk.browser_download_url, apk.size, data.html_url, sha, null, null);
             });
         })
         .catch(function () {});

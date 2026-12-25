@@ -94,6 +94,7 @@ private fun AdaptiveDialogButtonPair(
 fun ShareAppDialog(
     targetVersionName: String,
     directMirrorApkUrl: String,
+    apkSizeBadgeText: String = "相机直扫 · 约 2.4 MB",
     onShareApkFile: () -> Unit = {},
     onSystemShare: () -> Unit,
     onCopyShareText: () -> Unit,
@@ -102,6 +103,13 @@ fun ShareAppDialog(
     onDismiss: () -> Unit
 ) {
     val stackButtonPairs = LocalDensity.current.fontScale >= SHARE_DIALOG_STACK_FONT_SCALE
+    var inlineCopiedHint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(inlineCopiedHint) {
+        if (inlineCopiedHint != null) {
+            kotlinx.coroutines.delay(1800L)
+            inlineCopiedHint = null
+        }
+    }
     val qrMatrix = remember {
         QrCodeEncoder.encodeByteModeM(AppUpdateManager.DOWNLOAD_PAGE_URL)
     }
@@ -176,7 +184,7 @@ fun ShareAppDialog(
                                 shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
-                                    text = "相机直扫 · 约 2 MB",
+                                    text = apkSizeBadgeText,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -225,7 +233,10 @@ fun ShareAppDialog(
                     stackVertically = stackButtonPairs,
                     first = { mod ->
                         OutlinedButton(
-                            onClick = onCopyShareText,
+                            onClick = {
+                                onCopyShareText()
+                                inlineCopiedHint = "已复制推荐文案"
+                            },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = mod,
                             shape = RoundedCornerShape(12.dp)
@@ -243,7 +254,10 @@ fun ShareAppDialog(
                     },
                     second = { mod ->
                         OutlinedButton(
-                            onClick = onCopyDownloadPageUrl,
+                            onClick = {
+                                onCopyDownloadPageUrl()
+                                inlineCopiedHint = "已复制下载页网址"
+                            },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = mod,
                             shape = RoundedCornerShape(12.dp)
@@ -262,7 +276,10 @@ fun ShareAppDialog(
                 )
 
                 OutlinedButton(
-                    onClick = onCopyDirectApkUrl,
+                    onClick = {
+                        onCopyDirectApkUrl()
+                        inlineCopiedHint = "已复制国内加速 APK 直链"
+                    },
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -278,8 +295,36 @@ fun ShareAppDialog(
                     )
                 }
 
+                inlineCopiedHint?.let { hint ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = hint,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
                 Text(
-                    text = "最省事：直接传安装包（QQ/互传秒收）或相机扫码；微信会拦截 github 网页且常无右上角菜单，请提醒对方复制网址到手机浏览器打开（直链默认走 ${directMirrorApkUrl.substringBefore("https://github.com/")}）。",
+                    text = "最省事：直接传安装包或相机扫码；微信会拦截 github 网页且常无右上角菜单，请提醒对方复制网址到手机浏览器打开（直链默认走 ${directMirrorApkUrl.substringBefore("https://github.com/")}）。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 15.sp

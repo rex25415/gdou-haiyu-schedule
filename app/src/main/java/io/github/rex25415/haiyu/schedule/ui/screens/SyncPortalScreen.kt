@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -210,6 +211,7 @@ fun SyncPortalScreen(
     onShowMessage: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenCampusServices: () -> Unit = {},
     onOpenShareCode: () -> Unit = {},
+    onOpenShareApp: (() -> Unit)? = null,
     onOpenFeedback: (String?) -> Unit = {},
     onSyncFinishedJumpSchedule: () -> Unit,
     onSyncFinishedJumpAcademic: (Int) -> Unit = {},
@@ -1194,6 +1196,16 @@ fun SyncPortalScreen(
                                         showOffCampusGuide = true
                                     }
                                 )
+                                if (onOpenShareApp != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("分享海屿空间给同学") },
+                                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onOpenShareApp()
+                                        }
+                                    )
+                                }
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = {

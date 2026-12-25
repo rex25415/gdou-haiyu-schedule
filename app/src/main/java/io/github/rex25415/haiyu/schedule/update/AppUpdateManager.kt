@@ -115,7 +115,16 @@ object AppUpdateManager {
     private const val RAW_LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/docs/latest.json"
     private const val PAGES_LATEST_MANIFEST_URL = "${DOWNLOAD_PAGE_URL}latest.json"
     private val RELEASE_DOWNLOAD_PATH_PREFIX = "/$REPO_OWNER/$REPO_NAME/releases/download/"
-    private val TRUSTED_MIRROR_HOSTS = setOf("gh-proxy.com", "ghfast.top", "ghproxy.net")
+    private val TRUSTED_MIRROR_HOSTS = setOf(
+        "gh-proxy.com",
+        "edgeone.gh-proxy.org",
+        "gh-proxy.org",
+        "cdn.gh-proxy.org",
+        "gh.ddlc.top",
+        "ghproxy.net",
+        // 保留旧域供历史清单/测试兼容解析，不再作为默认首选线路（2026-12-25 本机实测 SSL 握手失败）
+        "ghfast.top"
+    )
     private const val MAX_METADATA_BYTES = 1024 * 1024 // 1 MiB
     private val ALLOWED_API_HOSTS = setOf("api.github.com")
     private val ALLOWED_MANIFEST_HOSTS = setOf("$REPO_OWNER.github.io", "github.com") + TRUSTED_MIRROR_HOSTS
@@ -180,17 +189,22 @@ object AppUpdateManager {
         return bos.toString(Charsets.UTF_8.name())
     }
 
-    // 经实测可用的 HTTPS 国内加速前缀（仅在具备 SHA-256 官方摘要时启用，校验不通过立即丢弃并回落官方源）
+    // 经本机实测（2026-12-25，v3.10.0 APK 2.54MB 全量 SHA-256 校验通过）优选并跨独立运营方分散的 HTTPS 加速前缀；
+    // 仅在具备官方 SHA-256 摘要时启用，校验不通过立即丢弃并回落下一线路 / GitHub 官方源。
+    // 注：原首选 ghfast.top 本机实测 SSL 握手失败，已移出默认线路。
     private val VERIFIED_MIRROR_PREFIXES = listOf(
         "国内加速线路 1" to "https://gh-proxy.com/",
-        "国内加速线路 2" to "https://ghfast.top/",
-        "国内加速线路 3" to "https://ghproxy.net/"
+        "国内加速线路 2" to "https://edgeone.gh-proxy.org/",
+        "国内加速线路 3" to "https://gh.ddlc.top/",
+        "国内加速线路 4" to "https://ghproxy.net/"
     )
 
+    // 清单回退按实测延迟排序（gh.ddlc.top 对 raw 返回 429，故不放入清单回退；ghfast.top SSL 失败已移出）
     private val MANIFEST_FALLBACK_URLS = listOf(
         PAGES_LATEST_MANIFEST_URL,
-        "https://gh-proxy.com/$RAW_LATEST_MANIFEST_URL",
-        "https://ghfast.top/$RAW_LATEST_MANIFEST_URL"
+        "https://gh-proxy.org/$RAW_LATEST_MANIFEST_URL",
+        "https://cdn.gh-proxy.org/$RAW_LATEST_MANIFEST_URL",
+        "https://gh-proxy.com/$RAW_LATEST_MANIFEST_URL"
     )
 
     const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L // 12 hours

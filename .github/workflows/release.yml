@@ -266,7 +266,8 @@ jobs:
               raw_notes = (
                   f"💬 致各位海大同学：海屿空间 {tag} 已通过云端自动化测试并完成统一签名构建，覆盖安装自动保留全部课表与设置！\n\n"
                   "- 体验细节优化与已知问题修复\n"
-                  "- 全部单元测试与 Android Lint 检查通过"
+                  "- 全部单元测试与 Android Lint 检查通过\n"
+                  "- 觉得好用欢迎通过「分享给同学」推荐给身边的海大同学；遇到问题或有建议也欢迎随时通过「反馈与诊断」或 GitHub Issues 告诉我们～"
               )
 
           notes_md = "\n".join([
@@ -294,7 +295,8 @@ jobs:
               existing = json.loads(latest_path.read_text(encoding="utf-8")) if latest_path.exists() else {}
               mirrors = existing.get("mirrorPrefixes") or [
                   "https://gh-proxy.com/",
-                  "https://ghfast.top/",
+                  "https://edgeone.gh-proxy.org/",
+                  "https://gh.ddlc.top/",
                   "https://ghproxy.net/",
               ]
               manifest = {
@@ -317,9 +319,10 @@ jobs:
               html = re.sub(r'(<span class="badge" id="verBadge">)[^<]*(</span>)', rf'\g<1>{tag} 正式版\g<2>', html)
               html = re.sub(r'(<span class="badge" id="sizeBadge">)[^<]*(</span>)', rf'\g<1>包体 {apk_mb} MB\g<2>', html)
               html = re.sub(r'id="dlPrimary"[^>]*href="[^"]+"', f'id="dlPrimary" class="dl-primary" href="https://gh-proxy.com/{official_url}"', html)
-              html = re.sub(r'id="dlMirror2"[^>]*href="[^"]+"', f'id="dlMirror2" class="alt-btn" href="https://ghfast.top/{official_url}"', html)
-              html = re.sub(r'id="dlMirror3"[^>]*href="[^"]+"', f'id="dlMirror3" class="alt-btn" href="https://ghproxy.net/{official_url}"', html)
+              html = re.sub(r'id="dlMirror2"[^>]*href="[^"]+"', f'id="dlMirror2" class="alt-btn" href="https://edgeone.gh-proxy.org/{official_url}"', html)
+              html = re.sub(r'id="dlMirror3"[^>]*href="[^"]+"', f'id="dlMirror3" class="alt-btn" href="https://gh.ddlc.top/{official_url}"', html)
               html = re.sub(r'id="dlOfficial"[^>]*href="[^"]+"', f'id="dlOfficial" class="alt-btn" href="{official_url}"', html)
+              html = re.sub(r'(<span id="dlAssistSize">)[^<]*(</span>)', rf'\g<1>约 {apk_mb} MB\g<2>', html)
               html = re.sub(r'(<div class="hash-box" id="shaBox">)[^<]*(</div>)', rf'\g<1>{apk_sha}\g<2>', html)
               html = re.sub(r'"约 \d+\.\d+ MB"', f'"约 {apk_mb} MB"', html)
               index_path.write_text(html, encoding="utf-8")

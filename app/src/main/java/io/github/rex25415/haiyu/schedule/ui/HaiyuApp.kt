@@ -65,6 +65,8 @@ import io.github.rex25415.haiyu.schedule.ui.components.AppUpdateDialog
 import io.github.rex25415.haiyu.schedule.ui.components.AutoBackupSheet
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyRoomLaunchRequest
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
+import io.github.rex25415.haiyu.schedule.ui.components.ShareAppDialog
+import io.github.rex25415.haiyu.schedule.ui.components.courseDetailToEmptyRoomRequest
 import io.github.rex25415.haiyu.schedule.ui.components.jointFreeSlotToEmptyRoomRequest
 import io.github.rex25415.haiyu.schedule.ui.screens.AcademicScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.ExternalAuthTrigger
@@ -178,6 +180,7 @@ fun HaiyuApp(
     var updateStatusSummary by remember { mutableStateOf<String?>(null) }
     var showCampusServicesSheet by remember { mutableStateOf(false) }
     var showGlobalShareCodeDialog by remember { mutableStateOf(false) }
+    var showGlobalShareAppDialog by remember { mutableStateOf(false) }
     var showGlobalFeedbackDialog by remember { mutableStateOf(false) }
     var feedbackSyncContext by remember { mutableStateOf<String?>(null) }
     var pendingNoticeForTask by remember { mutableStateOf<CampusNoticeItem?>(null) }
@@ -846,6 +849,7 @@ fun HaiyuApp(
                                     },
                                     onOpenCampusServices = { showCampusServicesSheet = true },
                                     onOpenShareCode = { showGlobalShareCodeDialog = true },
+                                    onOpenShareApp = { showGlobalShareAppDialog = true },
                                     onOpenFeedback = { extraBrief ->
                                         feedbackSyncContext = ui.feedbackContext(extraBrief)
                                         showGlobalFeedbackDialog = true
@@ -943,6 +947,32 @@ fun HaiyuApp(
                                             currentTab = 1
                                         }
                                     },
+                                    onFindEmptyRoomForCourse = { course, week ->
+                                        val nextId = emptyRoomRequestSeq + 1
+                                        emptyRoomRequestSeq = nextId
+                                        val req = courseDetailToEmptyRoomRequest(
+                                            campus = snapshot.settings.campus,
+                                            location = course.location,
+                                            week = week,
+                                            dayOfWeek = course.dayOfWeek,
+                                            courseStartSection = course.startSection,
+                                            courseEndSection = course.endSection,
+                                            totalWeeks = snapshot.settings.totalWeeks,
+                                            requestId = nextId
+                                        )
+                                        if (req != null) {
+                                            pendingEmptyRoomRequest = req
+                                            syncRequestedMode = 1
+                                            syncModeNonce++
+                                            currentTab = 1
+                                        } else {
+                                            showToast("暂未识别该课程教学楼，已为你打开空教室查询")
+                                            syncRequestedMode = 1
+                                            syncModeNonce++
+                                            currentTab = 1
+                                        }
+                                    },
+                                    onShareApp = { showGlobalShareAppDialog = true },
                                     openAgendaNonce = scheduleOpenAgendaNonce,
                                     onConsumeOpenAgendaNonce = { scheduleOpenAgendaNonce = 0 },
                                     onExportTimetableCsv = { ui.exportTimetableCsvAsync() },
@@ -1136,6 +1166,35 @@ fun HaiyuApp(
             )
         }
 
+        if (showGlobalShareAppDialog) {
+            val targetVer = availableUpdate?.versionName ?: BuildConfig.VERSION_NAME
+            val directMirrorUrl = remember(targetVer, availableUpdate) {
+                AppUpdateManager.buildMirrorApkUrl(targetVer, availableUpdate?.apkDownloadUrl)
+            }
+            val sizeBadge = remember(availableUpdate) {
+                val bytes = availableUpdate?.apkSizeBytes ?: 0L
+                val formatted = if (bytes > 0L) AppUpdateManager.formatBytes(bytes) else "约 2.4 MB"
+                "相机直扫 · $formatted"
+            }
+            ShareAppDialog(
+                targetVersionName = targetVer,
+                directMirrorApkUrl = directMirrorUrl,
+                apkSizeBadgeText = sizeBadge,
+                onShareApkFile = {
+                    showGlobalShareAppDialog = false
+                    ui.shareInstalledApkOrToast()
+                },
+                onSystemShare = {
+                    showGlobalShareAppDialog = false
+                    ui.systemShareApp()
+                },
+                onCopyShareText = { ui.copyShareAppText() },
+                onCopyDownloadPageUrl = { ui.copyDownloadPageLink() },
+                onCopyDirectApkUrl = { ui.copyDirectApkLink(directMirrorUrl) },
+                onDismiss = { showGlobalShareAppDialog = false }
+            )
+        }
+
         if (showEncryptedExportDialog) {
             HaiyuEncryptedExportDialog(
                 errorMessage = encryptedExportError,
@@ -1234,7 +1293,12 @@ fun HaiyuApp(
                     availableUpdate = null
                     updateStatusSummary = null
                 },
-                onShowMessage = { showToast(it) }
+                onShowMessage = { showToast(it) },
+                onShareApp = { showGlobalShareAppDialog = true },
+                onOpenFeedback = {
+                    feedbackSyncContext = ui.settingsFeedbackContext()
+                    showGlobalFeedbackDialog = true
+                }
             )
         }
 

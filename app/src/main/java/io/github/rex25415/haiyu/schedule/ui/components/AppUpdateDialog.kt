@@ -14,8 +14,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -58,7 +60,9 @@ fun AppUpdateDialog(
     release: AppReleaseInfo,
     onDismiss: () -> Unit,
     onIgnoreVersion: (String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onShareApp: (() -> Unit)? = null,
+    onOpenFeedback: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -297,6 +301,46 @@ fun AppUpdateDialog(
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text("忽略此版本", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                if (!isDownloading && (onShareApp != null || onOpenFeedback != null)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "觉得好用？",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (onShareApp != null) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onShareApp()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("分享给同学", fontSize = 12.sp)
+                            }
+                        }
+                        if (onOpenFeedback != null) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenFeedback()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("反馈建议", fontSize = 12.sp)
+                            }
                         }
                     }
                 }

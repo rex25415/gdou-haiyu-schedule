@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -85,6 +86,7 @@ internal fun ScheduleCourseDetailSheet(
     onToggleTaskDone: (String) -> Unit,
     onRequestSingleWeekShift: () -> Unit,
     onRequestQuickTask: () -> Unit,
+    onFindEmptyRoomNearby: (() -> Unit)? = null,
     onRequestDelete: () -> Unit,
     onRequestEdit: () -> Unit
 ) {
@@ -624,6 +626,19 @@ internal fun ScheduleCourseDetailSheet(
                     Icon(Icons.AutoMirrored.Rounded.Assignment, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(5.dp))
                     Text("记作业 DDL", fontSize = 12.5.sp)
+                }
+            }
+
+            if (onFindEmptyRoomNearby != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onFindEmptyRoomNearby,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.MeetingRoom, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("查同教学楼空教室", fontSize = 12.5.sp)
                 }
             }
 

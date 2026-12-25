@@ -157,6 +157,8 @@ fun ScheduleScreen(
     onApplyHolidayShift: (sourceWeek: Int, sourceDay: Int, targetWeek: Int, targetDay: Int, move: Boolean) -> Unit,
     onOpenEmptyClassroom: () -> Unit = {},
     onOpenEmptyRoom: ((week: Int, day: Int, blockIndex: Int) -> Unit)? = null,
+    onFindEmptyRoomForCourse: ((CourseItem, Int) -> Unit)? = null,
+    onShareApp: (() -> Unit)? = null,
     openAgendaNonce: Int = 0,
     onConsumeOpenAgendaNonce: () -> Unit = {},
     onExportTimetableCsv: (() -> Unit)? = null,
@@ -787,6 +789,15 @@ fun ScheduleScreen(
                 quickTaskPrefillCourse = currentDetail.name
                 detailCourse = null
             },
+            onFindEmptyRoomNearby = if (
+                onFindEmptyRoomForCourse != null &&
+                GdouTimeRules.extractBuildingAndFloor(currentDetail.location, settings.campus) != null
+            ) {
+                {
+                    detailCourse = null
+                    onFindEmptyRoomForCourse(currentDetail, selectedWeek)
+                }
+            } else null,
             onRequestDelete = {
                 pendingDeleteCourse = currentDetail
                 detailCourse = null
@@ -870,6 +881,7 @@ fun ScheduleScreen(
             onOpenPracticeCourses = { showPracticeCoursesDialog = true },
             onCopyWeekText = { onCopyWeekScheduleText(selectedWeek) },
             onExportTimetableCsv = onExportTimetableCsv,
+            onShareApp = onShareApp,
             onDismiss = { showToolsMenu = false }
         )
     }

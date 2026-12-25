@@ -114,7 +114,8 @@ fun ScheduleToolboxBottomSheet(
     onOpenPracticeCourses: () -> Unit,
     onCopyWeekText: () -> Unit,
     onDismiss: () -> Unit,
-    onExportTimetableCsv: (() -> Unit)? = null
+    onExportTimetableCsv: (() -> Unit)? = null,
+    onShareApp: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
@@ -316,6 +317,15 @@ fun ScheduleToolboxBottomSheet(
                         subtitle = if (isExportingCsv) "正在生成 CSV…" else "含周次、教师与备注 · Excel / WPS 可直接打开",
                         onClick = { exportTimetableCsv() }
                     )
+                    if (onShareApp != null) {
+                        EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
+                        ToolboxIndexRow(
+                            index = "04",
+                            title = "分享海屿空间给同学",
+                            subtitle = "扫码直达下载页，或直接传安装包 (.apk)",
+                            onClick = { onDismiss(); onShareApp() }
+                        )
+                    }
                 }
             }
         }

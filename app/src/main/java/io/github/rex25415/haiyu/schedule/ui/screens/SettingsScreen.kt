@@ -774,9 +774,15 @@ fun SettingsScreen(
         val directMirrorUrl = remember(targetVer, availableUpdate) {
             AppUpdateManager.buildMirrorApkUrl(targetVer, availableUpdate?.apkDownloadUrl)
         }
+        val sizeBadge = remember(availableUpdate) {
+            val bytes = availableUpdate?.apkSizeBytes ?: 0L
+            val formatted = if (bytes > 0L) AppUpdateManager.formatBytes(bytes) else "约 2.4 MB"
+            "相机直扫 · $formatted"
+        }
         ShareAppDialog(
             targetVersionName = targetVer,
             directMirrorApkUrl = directMirrorUrl,
+            apkSizeBadgeText = sizeBadge,
             onShareApkFile = {
                 showShareAppDialog = false
                 onShareApkFile()

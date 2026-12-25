@@ -2,10 +2,12 @@ package io.github.rex25415.haiyu.schedule
 
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyRoomDefaultSelection
+import io.github.rex25415.haiyu.schedule.ui.components.courseDetailToEmptyRoomRequest
 import io.github.rex25415.haiyu.schedule.ui.components.emptyRoomDefaultsFor
 import io.github.rex25415.haiyu.schedule.ui.components.realignEmptyRoomDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 
@@ -196,5 +198,110 @@ class EmptyRoomDefaultsTest {
             selection(GdouCampus.YANGJIANG, 3, 2),
             realignEmptyRoomDefaults(selection(GdouCampus.YANGJIANG, 3, 1), previous, next)
         )
+    }
+
+    // -----------------------------------------------------------------------
+    // P-10：课程详情一键跳转同教学楼空教室
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun courseDetailToEmptyRoomMapsCampusBuildingsAndAdvancesNextSlot() {
+        val huguang = courseDetailToEmptyRoomRequest(
+            campus = GdouCampus.HUGUANG,
+            location = "广学楼201",
+            week = 6,
+            dayOfWeek = 3,
+            courseStartSection = 1,
+            courseEndSection = 2,
+            totalWeeks = 19,
+            requestId = 10
+        )
+        assertEquals("广学楼", huguang?.buildingKeyword)
+        assertEquals(GdouCampus.HUGUANG, huguang?.campus)
+        assertEquals(6, huguang?.weekNumber)
+        assertEquals(3, huguang?.dayOfWeek)
+        assertEquals(3, huguang?.startSection)
+        assertEquals(4, huguang?.endSection)
+        assertEquals(10, huguang?.requestId)
+
+        val haibin = courseDetailToEmptyRoomRequest(
+            campus = GdouCampus.HAIBIN,
+            location = "实305",
+            week = 2,
+            dayOfWeek = 1,
+            courseStartSection = 3,
+            courseEndSection = 4,
+            totalWeeks = 19,
+            requestId = 11
+        )
+        assertEquals("实验楼", haibin?.buildingKeyword)
+        assertEquals(5, haibin?.startSection)
+        assertEquals(6, haibin?.endSection)
+
+        val yangjiang = courseDetailToEmptyRoomRequest(
+            campus = GdouCampus.YANGJIANG,
+            location = "铭德楼A203",
+            week = 4,
+            dayOfWeek = 5,
+            courseStartSection = 5,
+            courseEndSection = 6,
+            totalWeeks = 19,
+            requestId = 12
+        )
+        assertEquals("铭德楼", yangjiang?.buildingKeyword)
+        assertEquals(7, yangjiang?.startSection)
+        assertEquals(8, yangjiang?.endSection)
+
+        val yihai = courseDetailToEmptyRoomRequest(
+            campus = GdouCampus.HUGUANG,
+            location = "艺海楼B301",
+            week = 4,
+            dayOfWeek = 2,
+            courseStartSection = 7,
+            courseEndSection = 8,
+            totalWeeks = 19,
+            requestId = 13
+        )
+        assertEquals("艺海楼", yihai?.buildingKeyword)
+        assertEquals(9, yihai?.startSection)
+        assertEquals(10, yihai?.endSection)
+    }
+
+    @Test
+    fun courseDetailToEmptyRoomHandlesLateSlotAndRejectsInvalidInputs() {
+        val late = courseDetailToEmptyRoomRequest(
+            campus = GdouCampus.HUGUANG,
+            location = "钟海楼02018",
+            week = 5,
+            dayOfWeek = 4,
+            courseStartSection = 9,
+            courseEndSection = 10,
+            totalWeeks = 19,
+            requestId = 20
+        )
+        assertEquals(9, late?.startSection)
+        assertEquals(10, late?.endSection)
+
+        val veryLate = courseDetailToEmptyRoomRequest(
+            campus = GdouCampus.HUGUANG,
+            location = "钟海楼02018",
+            week = 5,
+            dayOfWeek = 4,
+            courseStartSection = 11,
+            courseEndSection = 12,
+            totalWeeks = 19,
+            requestId = 21
+        )
+        assertEquals(11, veryLate?.startSection)
+        assertEquals(12, veryLate?.endSection)
+
+        // 无法识别教学楼或参数越界时返回 null
+        assertNull(courseDetailToEmptyRoomRequest(GdouCampus.HUGUANG, "操场", 5, 4, 1, 2, 19, 22))
+        assertNull(courseDetailToEmptyRoomRequest(GdouCampus.HUGUANG, " ", 5, 4, 1, 2, 19, 23))
+        assertNull(courseDetailToEmptyRoomRequest(GdouCampus.HUGUANG, "广学楼201", 0, 4, 1, 2, 19, 24))
+        assertNull(courseDetailToEmptyRoomRequest(GdouCampus.HUGUANG, "广学楼201", 20, 4, 1, 2, 19, 25))
+        assertNull(courseDetailToEmptyRoomRequest(GdouCampus.HUGUANG, "广学楼201", 5, 8, 1, 2, 19, 26))
+        assertNull(courseDetailToEmptyRoomRequest(GdouCampus.HUGUANG, "广学楼201", 5, 4, 1, 2, 0, 27))
+        assertNull(courseDetailToEmptyRoomRequest(GdouCampus.HUGUANG, "广学楼201", 5, 4, 1, 2, 19, 0))
     }
 }

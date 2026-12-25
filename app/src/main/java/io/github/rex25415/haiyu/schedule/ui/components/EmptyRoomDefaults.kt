@@ -120,3 +120,42 @@ internal fun planEmptyRoomLaunchAction(
         else -> EmptyRoomLaunchAction.NONE
     }
 }
+
+/**
+ * P-10：从课程详情一键跳转到「同教学楼空教室查询」。
+ * 自动选取该课程当前或紧邻下一大节（晚课 9–12 节回落本课时段），并校验教学楼可识别且参数合法。
+ */
+fun courseDetailToEmptyRoomRequest(
+    campus: GdouCampus,
+    location: String,
+    week: Int,
+    dayOfWeek: Int,
+    courseStartSection: Int,
+    courseEndSection: Int,
+    totalWeeks: Int,
+    requestId: Int
+): EmptyRoomLaunchRequest? {
+    if (requestId <= 0 || totalWeeks < 1) return null
+    if (week !in 1..totalWeeks || dayOfWeek !in 1..7) return null
+    val building = GdouTimeRules.extractBuildingAndFloor(location, campus)?.first?.trim().orEmpty()
+    if (building.isEmpty()) return null
+    val safeStart = courseStartSection.coerceIn(1, 12)
+    val safeEnd = courseEndSection.coerceIn(safeStart, 12)
+    val targetStart = when {
+        safeEnd <= 2 -> 3
+        safeEnd <= 4 -> 5
+        safeEnd <= 6 -> 7
+        safeEnd <= 8 -> 9
+        else -> safeStart
+    }
+    val targetEnd = (targetStart + 1).coerceAtMost(12)
+    return EmptyRoomLaunchRequest(
+        campus = campus,
+        weekNumber = week,
+        dayOfWeek = dayOfWeek,
+        startSection = targetStart,
+        endSection = targetEnd,
+        buildingKeyword = building,
+        requestId = requestId
+    )
+}
