@@ -160,7 +160,11 @@ internal fun ScheduleWeekPickerDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.height(weekPickerGridHeightDp(fontScale).dp)
                 ) {
-                    items(totalWeeks) { idx ->
+                    items(
+                        count = totalWeeks,
+                        key = { idx -> idx + 1 },
+                        contentType = { "week_cell" }
+                    ) { idx ->
                         val w = idx + 1
                         val isSelected = w == selectedWeek
                         val isNow = w == actualCurrentWeek
@@ -178,15 +182,15 @@ internal fun ScheduleWeekPickerDialog(
                         val numberColor = when {
                             isSelected -> onPrimary
                             isNow -> primary
-                            isEmptyWeek -> subdued.copy(alpha = 0.62f)
+                            isEmptyWeek -> subdued.copy(alpha = 0.88f)
                             else -> onPaper
                         }
                         val subLabelColor = when {
                             isSelected -> onPrimary.copy(alpha = 0.9f)
                             isNow -> primary
                             hasExam -> examColor
-                            isEmptyWeek -> subdued.copy(alpha = 0.6f)
-                            else -> subdued.copy(alpha = 0.86f)
+                            isEmptyWeek -> subdued.copy(alpha = 0.88f)
+                            else -> subdued.copy(alpha = 0.92f)
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),

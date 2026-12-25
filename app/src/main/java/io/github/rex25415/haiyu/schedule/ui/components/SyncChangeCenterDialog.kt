@@ -121,11 +121,12 @@ fun SyncChangeCenterDialog(
                 ) {
                     itemsIndexed(
                         items = sortedEvents,
-                        key = { index, event -> "${event.id}-${event.epochMs}-$index" }
+                        key = { _, event -> "${event.id}-${event.epochMs}" },
+                        contentType = { _, _ -> "sync_event" }
                     ) { index, event ->
                         SyncHistoryEventCard(event = event, isLatest = index == 0)
                     }
-                    item {
+                    item(key = "sync_history_footer", contentType = "sync_footer") {
                         Text(
                             text = "共 $totalChanges 条变更明细 · 仅保留最近 $MAX_SYNC_HISTORY_EVENTS 条有变化的同步记录" +
                                 "（最多 $MAX_SYNC_HISTORY_CHANGES 条明细）",

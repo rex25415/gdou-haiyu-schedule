@@ -152,11 +152,12 @@ private fun ArchiveListContent(
             ) {
                 itemsIndexed(
                     items = archives,
-                    key = { index, archive -> "${archive.id}-${archive.savedAtMs}-$index" }
+                    key = { _, archive -> "${archive.id}-${archive.savedAtMs}" },
+                    contentType = { _, _ -> "archive_card" }
                 ) { index, archive ->
                     ArchiveCard(archive = archive, isLatest = index == 0, onSelect = onSelect)
                 }
-                item {
+                item(key = "archive_list_footer", contentType = "archive_footer") {
                     Text(
                         text = "仅保留最近 $MAX_ARCHIVED_TIMETABLES 个学期 · 切换学期并成功同步新学期课表时自动留存，" +
                             "档案为只读快照，不会覆盖当前学期",
@@ -292,7 +293,7 @@ private fun ArchiveCard(
                                 fontSize = 9.sp,
                                 lineHeight = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.surface,
+                                color = MaterialTheme.colorScheme.onSecondary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                             )
                         }
@@ -427,9 +428,11 @@ private fun ArchiveDetailContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (coursesByDay.isNotEmpty()) {
-                    item { ArchiveSectionHeader("课程安排", "按星期分组 · 共 ${sortedCourses.size} 门") }
+                    item(key = "section_courses", contentType = "section_header") {
+                        ArchiveSectionHeader("课程安排", "按星期分组 · 共 ${sortedCourses.size} 门")
+                    }
                     coursesByDay.forEach { (day, dayCourses) ->
-                        item {
+                        item(key = "day_$day", contentType = "day_header") {
                             Text(
                                 text = GdouTimeRules.dayOfWeekLabel(day),
                                 style = MaterialTheme.typography.labelMedium,
@@ -438,18 +441,34 @@ private fun ArchiveDetailContent(
                                 modifier = Modifier.padding(top = 2.dp, start = 2.dp)
                             )
                         }
-                        items(dayCourses) { course -> ArchiveCourseRow(course) }
+                        items(
+                            items = dayCourses,
+                            key = { course -> "course_${course.id}" },
+                            contentType = { "course_row" }
+                        ) { course -> ArchiveCourseRow(course) }
                     }
                 }
                 if (archive.practiceCourses.isNotEmpty()) {
-                    item { ArchiveSectionHeader("实践环节", "共 ${archive.practiceCourses.size} 项") }
-                    items(archive.practiceCourses) { practice -> ArchivePracticeRow(practice) }
+                    item(key = "section_practice", contentType = "section_header") {
+                        ArchiveSectionHeader("实践环节", "共 ${archive.practiceCourses.size} 项")
+                    }
+                    items(
+                        items = archive.practiceCourses,
+                        key = { practice -> "practice_${practice.id}" },
+                        contentType = { "practice_row" }
+                    ) { practice -> ArchivePracticeRow(practice) }
                 }
                 if (sortedExams.isNotEmpty()) {
-                    item { ArchiveSectionHeader("考试安排", "共 ${sortedExams.size} 场") }
-                    items(sortedExams) { exam -> ArchiveExamRow(exam) }
+                    item(key = "section_exams", contentType = "section_header") {
+                        ArchiveSectionHeader("考试安排", "共 ${sortedExams.size} 场")
+                    }
+                    items(
+                        items = sortedExams,
+                        key = { exam -> "exam_${exam.id}" },
+                        contentType = { "exam_row" }
+                    ) { exam -> ArchiveExamRow(exam) }
                 }
-                item {
+                item(key = "archive_detail_footer", contentType = "footer") {
                     Text(
                         text = "历史档案为只读快照：课程已包含当时的单周调课/调休结果，不会随之后的新学期同步而改变，也无法直接覆盖当前学期。",
                         style = MaterialTheme.typography.labelSmall,
