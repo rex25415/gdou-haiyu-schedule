@@ -174,7 +174,7 @@ internal fun ScheduleCourseDetailSheet(
                                 ) {
                                     Icon(
                                         imageVector = if (copiedInline) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                        contentDescription = "复制本课信息",
+                                        contentDescription = null,
                                         tint = if (copiedInline) (if (isDark) Color(0xFF0A1614) else Color.White) else detailPalette.onContainer.copy(alpha = 0.85f),
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -370,11 +370,7 @@ internal fun ScheduleCourseDetailSheet(
                     if (currentDetail.examMethod.isNotBlank()) add("考核：${currentDetail.examMethod}")
                     if (currentDetail.totalHours.isNotBlank()) add("${currentDetail.totalHours}学时")
                     if (currentDetail.classGroup.isNotBlank()) {
-                        val compactGroup = currentDetail.classGroup
-                            .replace(Regex("""^[（(]\d{4}-\d{4}-\d[)）]-?"""), "")
-                            .trim()
-                            .ifBlank { currentDetail.classGroup }
-                        add("教学班：$compactGroup")
+                        add("教学班：${compactClassGroupLabel(currentDetail.classGroup)}")
                     }
                 }
             }
@@ -566,7 +562,7 @@ internal fun ScheduleCourseDetailSheet(
                         Text(
                             text = "点右上角随手记下老师考勤要求、平时分占比或考试范围",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 

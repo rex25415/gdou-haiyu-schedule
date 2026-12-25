@@ -85,6 +85,8 @@ private data class WeekDayCellData(
  *   等宽 `HH:mm` 约 31dp 不换行，1.15× 封顶下仍在公式扩宽后的列宽内。
  * - 大课间“午/晚”8.5→9.5sp、alpha 0.68→0.85f（纸底/课间带合成后 ≥4.7:1）。
  */
+internal val WEEK_GRID_CONFLICT_COLOR: Color = Color(0xFFC23A12)
+
 internal const val WEEK_GRID_TIME_END_ALPHA = 0.90f
 internal const val WEEK_GRID_BREAK_LABEL_ALPHA = 0.85f
 internal const val WEEK_GRID_BREAK_LABEL_FONT_SIZE_SP = 9.5f
@@ -197,6 +199,13 @@ internal fun WeekGridScheduleView(
 ) {
     val dayCount = if (showWeekend || hasAnyWeekendCourse) 7 else 5
     val slots = remember(campus, maxGridSection) { GdouTimeRules.slotsForCampus(campus, maxGridSection) }
+    val slotRanges = remember(slots) {
+        slots.map { slot ->
+            val st = GdouTimeRules.parseLocalTime(slot.startTime)
+            val et = GdouTimeRules.parseLocalTime(slot.endTime)
+            Triple(slot.number, st.hour * 60 + st.minute, et.hour * 60 + et.minute)
+        }
+    }
     val weekDates = remember(startDateStr, selectedWeek) {
         GdouTimeRules.getWeekDates(startDateStr, selectedWeek)
     }
@@ -326,6 +335,8 @@ internal fun WeekGridScheduleView(
         // Scrollable Grid Body
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val viewportHeightDp = maxHeight.value
+            val colWidth = ((maxWidth - timeColumnWidth - 3.dp) / dayCount).coerceAtLeast(0.dp)
+            val canSideBySide = colWidth >= 96.dp
             val rowHeight = if (rowDensity == GridRowDensity.COMPACT && viewportHeightDp > 200f) {
                 val availableForSlots = viewportHeightDp - breakGap.value * totalBreaks - 4f
                 (availableForSlots / slots.size.coerceAtLeast(1)).coerceIn(33f, 48f).dp
@@ -348,13 +359,8 @@ internal fun WeekGridScheduleView(
             }
 
             // Compute exact Y offset for today's live time indicator line (only during school hours)
-            val nowLineYDp: Dp? = remember(weekContainsToday, nowMinuteOfDay, slots, rowHeight, breakGap) {
-                if (!weekContainsToday || nowMinuteOfDay < 0 || slots.isEmpty()) return@remember null
-                val slotRanges = slots.map { slot ->
-                    val st = GdouTimeRules.parseLocalTime(slot.startTime)
-                    val et = GdouTimeRules.parseLocalTime(slot.endTime)
-                    Triple(slot.number, st.hour * 60 + st.minute, et.hour * 60 + et.minute)
-                }
+            val nowLineYDp: Dp? = remember(weekContainsToday, nowMinuteOfDay, slotRanges, rowHeight, breakGap) {
+                if (!weekContainsToday || nowMinuteOfDay < 0 || slotRanges.isEmpty()) return@remember null
                 val firstStart = slotRanges.first().second
                 val lastEnd = slotRanges.last().third
                 if (nowMinuteOfDay < firstStart - 15 || nowMinuteOfDay > lastEnd + 15) return@remember null
@@ -403,7 +409,7 @@ internal fun WeekGridScheduleView(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(end = 3.dp, bottom = if (rowDensity == GridRowDensity.COMPACT) 4.dp else 20.dp)
+                    .padding(end = 3.dp, bottom = if (rowDensity == GridRowDensity.COMPACT) 12.dp else 32.dp)
             ) {
                 Column(modifier = Modifier.width(timeColumnWidth)) {
                     slots.forEach { slot ->
@@ -502,7 +508,7 @@ internal fun WeekGridScheduleView(
                     val outWeekCourses = dayData.outWeekCourses
                     val activeClusters = dayData.activeClusters
 
-                    BoxWithConstraints(
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(totalGridHeight)
@@ -545,23 +551,28 @@ internal fun WeekGridScheduleView(
                                     end = Offset(0.6f, size.height),
                                     strokeWidth = strokePx
                                 )
+                                // 当前时间贯穿线画在课块层之下（drawBehind），避免 1.3× 大字号下横穿房号文字。
+                                if (isTodayCol && nowLineYDp != null) {
+                                    val lineY = nowLineYDp.toPx().coerceIn(2f, size.height - 2f)
+                                    drawLine(
+                                        color = nowIndicatorColor.copy(alpha = 0.85f),
+                                        start = Offset(0f, lineY),
+                                        end = Offset(size.width, lineY),
+                                        strokeWidth = 1.5.dp.toPx()
+                                    )
+                                }
                             }
                             .then(
                                 if (isTodayCol && nowLineYDp != null) {
                                     Modifier.drawWithContent {
                                         drawContent()
+                                        // 左缘小圆点锚定当前时刻（不侵入课块文字区域），满课列也能迅速定位。
                                         val lineY = nowLineYDp.toPx().coerceIn(2f, size.height - 2f)
-                                        val dotRadius = 3.dp.toPx()
-                                        drawLine(
-                                            color = nowIndicatorColor.copy(alpha = 0.88f),
-                                            start = Offset(dotRadius, lineY),
-                                            end = Offset(size.width, lineY),
-                                            strokeWidth = 1.5.dp.toPx()
-                                        )
+                                        val dotRadius = 2.5.dp.toPx()
                                         drawCircle(
                                             color = nowIndicatorColor,
                                             radius = dotRadius,
-                                            center = Offset(dotRadius, lineY)
+                                            center = Offset(dotRadius * 0.6f, lineY)
                                         )
                                     }
                                 } else {
@@ -569,8 +580,6 @@ internal fun WeekGridScheduleView(
                                 }
                             )
                     ) {
-                        val colWidth = maxWidth
-                        val canSideBySide = colWidth >= 96.dp
 
                         Column(modifier = Modifier.fillMaxSize()) {
                             slots.forEach { slot ->
@@ -699,7 +708,7 @@ internal fun WeekGridScheduleView(
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = secondaryPalette.container.copy(alpha = cardAlpha),
-                                        border = BorderStroke(1.dp, Color(0xFFD94A1E).copy(alpha = 0.72f)),
+                                        border = BorderStroke(1.dp, WEEK_GRID_CONFLICT_COLOR.copy(alpha = 0.72f)),
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding(start = 3.5.dp, top = 3.5.dp)
@@ -757,10 +766,15 @@ internal fun WeekGridScheduleView(
                                     )
                                     .semantics { contentDescription = examA11y }
                             ) {
+                                val examVerticalPad = when (rowDensity) {
+                                    GridRowDensity.COMPACT -> 3.dp
+                                    GridRowDensity.STANDARD -> 5.dp
+                                    GridRowDensity.COMFORTABLE -> 6.dp
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(horizontal = 3.5.dp, vertical = 4.5.dp),
+                                        .padding(horizontal = 3.5.dp, vertical = examVerticalPad),
                                     verticalArrangement = Arrangement.Top
                                 ) {
                                     // Round 12：1.3× 周网格曾把「考试 10:10」硬裁成「考试 10:1」；
@@ -856,9 +870,9 @@ private fun WeekGridCourseCard(
     }
     val cardClickLabel = if (isConflict) "查看时间冲突" else "查看课程详情"
     val verticalCardPad = when (rowDensity) {
-        GridRowDensity.COMPACT -> 2.5.dp
-        GridRowDensity.STANDARD -> 4.dp
-        GridRowDensity.COMFORTABLE -> 5.dp
+        GridRowDensity.COMPACT -> 3.dp
+        GridRowDensity.STANDARD -> 5.dp
+        GridRowDensity.COMFORTABLE -> 6.dp
     }
     val titleFontSize = when (rowDensity) {
         GridRowDensity.COMPACT -> if (dayCount == 5) 10.8.sp else 9.8.sp
@@ -884,7 +898,7 @@ private fun WeekGridCourseCard(
     val bgColor = palette.container.copy(alpha = cardAlpha)
     val textColor = palette.onContainer
     val borderStroke = if (isConflict) {
-        BorderStroke(1.2.dp, Color(0xFFD94A1E))
+        BorderStroke(1.2.dp, WEEK_GRID_CONFLICT_COLOR)
     } else {
         BorderStroke(0.8.dp, palette.accent.copy(alpha = if (isDark) 0.38f else 0.26f))
     }
@@ -931,7 +945,7 @@ private fun WeekGridCourseCard(
         ) {
             if (conflictCount > 1) {
                 Surface(
-                    color = Color(0xFFD94A1E),
+                    color = WEEK_GRID_CONFLICT_COLOR,
                     shape = RoundedCornerShape(5.dp)
                 ) {
                     val badgeLabel = when {
@@ -971,7 +985,7 @@ private fun WeekGridCourseCard(
                 Spacer(modifier = Modifier.height(if (rowDensity == GridRowDensity.COMPACT) 1.dp else 2.dp))
             } else if (showInlineConflictTag) {
                 Surface(
-                    color = Color(0xFFD94A1E),
+                    color = WEEK_GRID_CONFLICT_COLOR,
                     shape = RoundedCornerShape(5.dp)
                 ) {
                     Text(
@@ -1086,9 +1100,9 @@ private fun WeekGridOutOfWeekCourseCard(
         GridRowDensity.COMFORTABLE -> if (dayCount == 5) 16.sp else 14.5.sp
     }
     val verticalPad = when (rowDensity) {
-        GridRowDensity.COMPACT -> 2.5.dp
-        GridRowDensity.STANDARD -> 4.dp
-        GridRowDensity.COMFORTABLE -> 5.dp
+        GridRowDensity.COMPACT -> 3.dp
+        GridRowDensity.STANDARD -> 5.dp
+        GridRowDensity.COMFORTABLE -> 6.dp
     }
     // Neutral dashed outline: ~2.0:1 (Mint light) / ~2.5:1 (Mint dark) against the grid surface.
     val outlineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)

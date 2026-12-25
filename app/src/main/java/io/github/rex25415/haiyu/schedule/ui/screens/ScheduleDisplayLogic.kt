@@ -174,9 +174,11 @@ internal fun examCountdownLabel(daysLeft: Long): String = when {
     else -> "距开考还有 $daysLeft 天"
 }
 
+private val CLASS_GROUP_TERM_PREFIX_REGEX = Regex("""^[（(]\d{4}-\d{4}-\d[)）]-?""")
+
 /** 课程详情里的教学班号：去掉教务返回的「(2024-2025-1)-」前缀，仅用于展示。 */
 internal fun compactClassGroupLabel(raw: String): String = raw
-    .replace(Regex("""^[（(]\d{4}-\d{4}-\d[)）]-?"""), "")
+    .replace(CLASS_GROUP_TERM_PREFIX_REGEX, "")
     .trim()
     .ifBlank { raw }
 

@@ -251,7 +251,7 @@ fun BellScheduleReferenceDialog(
                                 text = staggeredNote,
                                 fontSize = 11.sp,
                                 fontWeight = if (isStaggered) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isStaggered) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                color = if (isStaggered) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = if (isStaggered) 6.dp else 0.dp, vertical = 2.dp)
                             )
                         }
