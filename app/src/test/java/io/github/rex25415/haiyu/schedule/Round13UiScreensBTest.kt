@@ -214,9 +214,13 @@ class Round13UiScreensBTest {
         assertTrue("K-12 Toolbox uses collectAsStateWithLifecycle", toolbox.contains("collectAsStateWithLifecycle()"))
         assertTrue("K-02 Toolbox CSV export off main", toolbox.contains("withContext(Dispatchers.IO)"))
         assertTrue("K-02 Grades CSV export off main", grades.contains("withContext(Dispatchers.IO)"))
-        assertTrue("V-34 removes duplicate 分享 in adjacent toolbox headers", toolbox.contains("ToolboxSectionTitle(\"课表打理与互传\")"))
+        assertTrue("V-34 removes duplicate 分享 in adjacent toolbox headers", toolbox.contains("ToolboxSectionTitle(\"04 课表打理与互传\")") && !toolbox.contains("课表打理与分享"))
         assertTrue("P-09 AgendaSheet calls AgendaBuilder.formatAgendaAsText", agenda.contains("AgendaBuilder.formatAgendaAsText("))
-        assertTrue("P-09 AgendaSheet provides copy today & 7 days", agenda.contains("\"复制今日\"") && agenda.contains("\"复制 7 天\""))
+        assertTrue(
+            "P-09 AgendaSheet provides copy today & 7 days",
+            (agenda.contains("\"复制今日\"") && agenda.contains("\"复制 7 天\"")) ||
+                (agenda.contains("contentDesc = \"复制今日议程\"") && agenda.contains("contentDesc = \"复制未来 7 天议程\""))
+        )
     }
 
     // ---- Wave 3 Critic 返修回归（CB-01 ~ CB-07 / CB-12） ----

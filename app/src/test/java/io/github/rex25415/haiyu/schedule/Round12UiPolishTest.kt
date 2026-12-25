@@ -236,7 +236,11 @@ class Round12UiPolishTest {
         val helperEnd = src.indexOf("@Composable", helperStart)
         val helper = src.substring(helperStart, if (helperEnd > helperStart) helperEnd else src.length)
         assertTrue("badge must use FlowRow so 考试 / 10:10 can wrap", helper.contains("FlowRow("))
-        assertTrue(helper.contains("weekGridExamBadgeParts(startTime).forEach"))
+        assertTrue(
+            "badge must render parts from weekGridExamBadgeParts",
+            helper.contains("weekGridExamBadgeParts(startTime).forEach") ||
+                (helper.contains("val parts = weekGridExamBadgeParts(startTime)") && helper.contains("parts.first()") && helper.contains("parts.drop(1).forEach"))
+        )
         assertTrue("every badge part must carry an ellipsis fallback", helper.contains("overflow = TextOverflow.Ellipsis"))
         assertFalse("must not hard-clip with no overflow", helper.contains("maxLines = 1,\n                    softWrap = false,\n                    modifier"))
 

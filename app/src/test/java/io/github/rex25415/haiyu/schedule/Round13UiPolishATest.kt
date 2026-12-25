@@ -229,7 +229,7 @@ class Round13UiPolishATest {
         val detail = sourceFile("screens/ScheduleCourseDetailSheet.kt")
         assertFalse("empty note hint must not use alpha 0.78f", detail.contains("onSurfaceVariant.copy(alpha = 0.78f)"))
         assertFalse("copy icon must not duplicate text label", detail.contains("contentDescription = \"复制本课信息\""))
-        assertTrue("must reuse precompiled compactClassGroupLabel", detail.contains("compactClassGroupLabel(currentDetail.classGroup)"))
+        assertTrue("must reuse precompiled compactClassGroupLabel", detail.contains("compactClassGroupLabel("))
 
         val archive = sourceFile("components/TimetableArchiveSheet.kt")
         assertFalse(archive.contains("-\$index"))

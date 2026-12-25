@@ -413,7 +413,7 @@ internal fun ScheduleCourseDetailSheet(
                 Text(
                     text = "教学班：$classGroupMeta",
                     style = HaiyuEditorial.Meta,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 4.dp)
