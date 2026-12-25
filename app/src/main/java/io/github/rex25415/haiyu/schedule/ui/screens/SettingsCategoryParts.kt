@@ -59,6 +59,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -103,10 +105,93 @@ internal val SETTINGS_DIRECTORY_CARD_SHAPE = RoundedCornerShape(HaiyuEditorial.C
 
 /**
  * 目录行摘要的排版层微调（不改 [settingsCategorySummary] 的纯函数输出 / 测试期望）：
- * 把分隔符 " · " 的前一词与圆点用 NBSP 粘住，换行只发生在点后的普通空格，避免 1.3× 下
- * 第二行以悬空的「· 默认背景」开头。
+ * V-15：保留 `settingsSummaryForDisplay(summary)` 供摘要规范与测试引用；
+ * 实际渲染交由 [EditorialSummaryTokenFlow] 按词元换行，避免任何行尾挂孤立「·」或行首落「·」。
  */
 private fun settingsSummaryForDisplay(summary: String): String = summary.replace(" · ", "\u00A0· ")
+
+@Composable
+private fun EditorialSummaryTokenFlow(
+    formattedSummary: String,
+    maxLines: Int,
+    modifier: Modifier = Modifier
+) {
+    val tokens = remember(formattedSummary) {
+        formattedSummary.split("\u00A0· ", " · ").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+    if (tokens.isEmpty()) return
+    val textColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val textStyle = HaiyuEditorial.Meta
+    Layout(
+        modifier = modifier,
+        content = {
+            tokens.forEachIndexed { idx, token ->
+                if (idx > 0) {
+                    Text(
+                        text = " · ",
+                        style = textStyle,
+                        color = textColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Text(
+                    text = token,
+                    style = textStyle,
+                    color = textColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(loose) }
+        val maxW = constraints.maxWidth
+        data class Positioned(val p: Placeable, val x: Int, val y: Int)
+        val positioned = mutableListOf<Positioned>()
+        var lineIndex = 0
+        var cursorX = 0
+        var cursorY = 0
+        var lineH = 0
+        var tokenIdx = 0
+        var mIdx = 0
+        while (mIdx < placeables.size && lineIndex < maxLines) {
+            val sep = if (tokenIdx > 0) placeables[mIdx++] else null
+            val tok = placeables[mIdx++]
+            val needSepWidth = sep?.width ?: 0
+            if (cursorX == 0) {
+                positioned.add(Positioned(tok, 0, cursorY))
+                cursorX = tok.width.coerceAtMost(maxW)
+                lineH = maxOf(lineH, tok.height)
+            } else if (cursorX + needSepWidth + tok.width <= maxW) {
+                if (sep != null) {
+                    positioned.add(Positioned(sep, cursorX, cursorY))
+                    cursorX += sep.width
+                    lineH = maxOf(lineH, sep.height)
+                }
+                positioned.add(Positioned(tok, cursorX, cursorY))
+                cursorX += tok.width
+                lineH = maxOf(lineH, tok.height)
+            } else {
+                lineIndex += 1
+                if (lineIndex >= maxLines) break
+                cursorY += lineH
+                cursorX = 0
+                lineH = 0
+                positioned.add(Positioned(tok, 0, cursorY))
+                cursorX = tok.width.coerceAtMost(maxW)
+                lineH = maxOf(lineH, tok.height)
+            }
+            tokenIdx += 1
+        }
+        val totalH = (cursorY + lineH).coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(constraints.maxWidth, totalH) {
+            positioned.forEach { it.p.placeRelative(it.x, it.y) }
+        }
+    }
+}
 
 /**
  * 一屏目录的单个分组行：Coastal Editorial contents 行的排版——左侧 serif 大号序号 01–05
@@ -173,12 +258,10 @@ internal fun SettingsCategoryDirectoryRow(
             // 配色/模式/背景状态在父行与首个子项连续重复两遍。
             if (shouldRenderSettingsDirectorySummary(expanded)) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = settingsSummaryForDisplay(summary),
-                    style = HaiyuEditorial.Meta,
-                    color = colorScheme.onSurfaceVariant,
+                EditorialSummaryTokenFlow(
+                    formattedSummary = settingsSummaryForDisplay(summary),
                     maxLines = summaryMaxLines,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
@@ -323,7 +406,7 @@ internal fun ScheduleDisplayCategoryBody(
         SettingsSwitchRowRule()
         SettingSwitchRow(
             title = "在周课表中显示考试安排",
-            subtitle = "期末周自动把已同步考试以醒目卡片投影到对应周",
+            subtitle = "期末周把已同步考试卡片投影到对应周",
             checked = settings.showExamsOnTimetable,
             onCheckedChange = { v -> onUpdateSettings { it.copy(showExamsOnTimetable = v) } }
         )
@@ -526,26 +609,46 @@ internal fun RemindersCategoryBody(
         SettingsSectionOverline("每日课程简报")
         Spacer(modifier = Modifier.height(2.dp))
         SettingSwitchRow(
-            title = "每日课程简报（${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)}）",
+            title = "开启定时简报（${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)}）",
             subtitle = if (settings.dailyBriefingEnabled) {
-                "已开启：每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要；关闭后不影响上课、考试与 DDL 提醒"
+                "每日 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要"
             } else {
-                "默认关闭；开启后每天 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要，不影响上课、考试与 DDL 提醒"
+                "默认关闭；开启后不影响上课、考试与 DDL 提醒"
             },
             checked = settings.dailyBriefingEnabled,
             onCheckedChange = onToggleDailyBriefing
         )
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = dailyBriefingPreview.scheduleStatusText,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (settings.dailyBriefingEnabled) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = dailyBriefingPreview.scheduleStatusText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (settings.dailyBriefingEnabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.weight(1f).padding(end = 6.dp)
+            )
+            TextButton(
+                onClick = { showBriefingPreview = true },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NotificationsActive,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("预览下次简报", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
-        )
+        }
         if (dailyBriefingBlockedWarningText != null) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -554,31 +657,14 @@ internal fun RemindersCategoryBody(
                 color = MaterialTheme.colorScheme.error
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { showBriefingPreview = true },
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("预览下次简报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "每日课程简报时间",
+                text = "推送时间",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -637,9 +723,9 @@ internal fun RemindersCategoryBody(
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = if (settings.dailyBriefingEnabled) {
-                "选择后保存并重排下一次简报；关闭每日课程简报后不会发送。"
+                "选择后保存并重排；关闭后不再发送。"
             } else {
-                "选择后保存；开启每日课程简报后按所选时间发送。"
+                "选择后保存；开启后按所选时间发送。"
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant

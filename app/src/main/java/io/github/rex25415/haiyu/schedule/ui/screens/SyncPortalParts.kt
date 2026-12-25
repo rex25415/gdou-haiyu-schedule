@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -250,12 +249,6 @@ internal fun SyncChannelSwitchRow(
                     color = cs.onSurface,
                     maxLines = 1
                 )
-                Icon(
-                    imageVector = Icons.Rounded.SwapHoriz,
-                    contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(15.dp)
-                )
             }
         }
         Row(
@@ -263,7 +256,7 @@ internal fun SyncChannelSwitchRow(
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = "点此切换通道",
+                text = "切换通道",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = cs.primary,
@@ -366,7 +359,7 @@ internal fun SyncDataOverview(
             MetricColumnHairline()
             SyncOverviewMetricTile(
                 label = "成绩",
-                value = "$gradesCount 条",
+                value = "$gradesCount 门",
                 modifier = Modifier.weight(1f),
                 enabled = !readOnly,
                 onClick = onOpenGrades

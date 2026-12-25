@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -245,35 +246,39 @@ fun AcademicScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.align(Alignment.CenterVertically)
                     ) {
-                        TextButton(
-                            onClick = {
-                                when (tabIndex) {
-                                    0 -> {
-                                        editingTask = null
-                                        showAddTaskDialog = true
+                        // U-17（V-13）：成绩遮罩锁定态隐藏「+ 模拟算分」，保持「整页成绩已锁定」的一致心智。
+                        val hideGradesAddButton = tabIndex == 1 && privacyShieldEnabled && !gradesRevealedForVisit
+                        if (!hideGradesAddButton) {
+                            TextButton(
+                                onClick = {
+                                    when (tabIndex) {
+                                        0 -> {
+                                            editingTask = null
+                                            showAddTaskDialog = true
+                                        }
+                                        1 -> showAddGradeDialog = true
+                                        else -> {
+                                            editingExam = null
+                                            showAddExamDialog = true
+                                        }
                                     }
-                                    1 -> showAddGradeDialog = true
-                                    else -> {
-                                        editingExam = null
-                                        showAddExamDialog = true
-                                    }
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text(
-                                when (tabIndex) {
-                                    0 -> "记 DDL"
-                                    1 -> "模拟算分"
-                                    else -> "加倒计时"
                                 },
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    when (tabIndex) {
+                                        0 -> "记 DDL"
+                                        1 -> "模拟算分"
+                                        else -> "加倒计时"
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                         TextButton(
                             onClick = onJumpToSync,
@@ -303,10 +308,7 @@ fun AcademicScreen(
                         onSubTabChanged(idx)
                     }
                 )
-                EditorialHairline(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                )
+                Spacer(modifier = Modifier.height(6.dp))
             }
 
             subTabStateHolder.SaveableStateProvider(key = tabIndex) {
@@ -493,49 +495,60 @@ private fun AcademicChapterTabRow(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val darkSurface = colorScheme.isDarkSurfaceScheme()
-    val selectedContainer = if (darkSurface) colorScheme.primaryContainer else colorScheme.primary
-    val selectedContent = if (darkSurface) colorScheme.onPrimaryContainer else colorScheme.onPrimary
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val trackShape = RoundedCornerShape(HaiyuEditorial.SmallRadius + 2.dp)
+    val pillShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    // V-14：补浅底发丝轨道与纸感选中块，不再用突兀的实心墨绿矩形直接裸贴在暖纸底上。
+    Surface(
+        color = colorScheme.surfaceContainerLow,
+        shape = trackShape,
+        border = BorderStroke(HaiyuEditorial.Hairline, colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = modifier.fillMaxWidth()
     ) {
-        options.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            Surface(
-                color = if (selected) selectedContainer else Color.Transparent,
-                contentColor = if (selected) selectedContent else colorScheme.onSurfaceVariant,
-                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
-                    .selectable(
-                        selected = selected,
-                        role = Role.Tab,
-                        onClick = { onSelect(idx) }
-                    )
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEachIndexed { idx, label ->
+                val selected = idx == selectedIndex
+                Surface(
+                    color = if (selected) colorScheme.primaryContainer else Color.Transparent,
+                    contentColor = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                    shape = pillShape,
+                    border = if (selected) {
+                        BorderStroke(HaiyuEditorial.Hairline, colorScheme.primary.copy(alpha = 0.35f))
+                    } else null,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelect(idx) }
+                        )
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) selectedContent else colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                    }
                 }
             }
         }

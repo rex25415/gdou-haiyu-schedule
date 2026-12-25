@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -80,6 +81,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -349,72 +352,97 @@ private fun EmptyHeaderPill(
  * （≥48dp 触控），保留 TalkBack 的 “打开筛选面板” 动作；在加载 / 失败 / 有结果各态常驻，
  * 打开 Sheet 永不遮住结果列表与计数。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyFilterSummaryRow(
     summary: String,
+    trailingAction: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
+    val summaryTokens = remember(summary) {
+        summary.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         EditorialHairline()
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "打开筛选面板",
-                    onClick = onClick
-                )
-                .padding(horizontal = 2.dp, vertical = 9.dp),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "当前筛选",
-                        style = HaiyuEditorial.Overline.copy(letterSpacing = 1.0.sp),
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "打开筛选面板",
+                        onClick = onClick
                     )
+                    .padding(horizontal = 2.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "当前筛选",
+                            style = HaiyuEditorial.Overline.copy(letterSpacing = 1.0.sp),
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        // V-23：按「 · 」拆分词元用 FlowRow 整体换行，避免「仅自习/教室」被从中间硬断行。
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(0.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            summaryTokens.forEachIndexed { idx, token ->
+                                Text(
+                                    text = if (idx < summaryTokens.lastIndex) "$token · " else token,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = cs.onSurface,
+                                    softWrap = false,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = summary,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = cs.onSurface
+                        text = "修改筛选",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Spacer(modifier = Modifier.width(1.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "修改筛选",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = cs.primary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Spacer(modifier = Modifier.width(1.dp))
-                Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(18.dp)
-                )
+            }
+            if (trailingAction != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                trailingAction()
             }
         }
         EditorialHairline()
@@ -790,7 +818,12 @@ fun EmptyClassroomPane(
      * F4：重新认证成功后，由父级递增该代次以续作一次「同一查询条件」的空教室查询（默认 0 = 无续查）。
      * 仅当已登录、当前没有查询在途时触发；仍走既有 triggerFullCampusQuery → onExecuteQuery → UiRequestGate，单飞不变。
      */
-    retryNonce: Int = 0
+    retryNonce: Int = 0,
+    /** U-14（V-22）：嵌入教务中心时设为 false，避免「教务中心」+「空教室查询」双眉标双大标题叠放。 */
+    showHeader: Boolean = true,
+    /** P-01（Top 2）：外部传入的一次性预填查询请求（先于默认首查消费）。 */
+    launchRequest: EmptyRoomLaunchRequest? = null,
+    onLaunchRequestConsumed: (Int) -> Unit = {}
 ) {
     // 顺手 2：默认日期 / 周次 / 校区随真实日期对齐。today 在 ON_RESUME 时刷新（跨天、跨周从后台回来即生效）；
     // actualWeek 的计算以 today + 学期起点 + 总周数为键，不再只算一次。
@@ -856,6 +889,8 @@ fun EmptyClassroomPane(
     var collapsedPinnedBuildings by remember(results) { mutableStateOf(setOf<String>()) }
     var showAllBuildings by remember(results, queryCampus) { mutableStateOf(false) }
     var hasAutoQueriedOnEntry by remember { mutableStateOf(false) }
+    // P-01：已消费的外部预填请求 ID，保证同一个 requestId 仅预填/触发一次。
+    var lastAppliedLaunchRequestId by remember { mutableIntStateOf(0) }
     // F4：已处理过的续查代次，保证同一个 retryNonce 只触发一次续查。
     var lastHandledRetryNonce by remember { mutableIntStateOf(0) }
     // 全部筛选组（校区/周次/星期/节次/楼栋/类别/座数/楼层）收进独立的底部 Sheet；
@@ -948,6 +983,33 @@ fun EmptyClassroomPane(
                 s1,
                 s2,
                 ""
+            )
+        }
+    }
+
+    // P-01：外部共同空课/课程详情一键跳转请求优先于默认首查生效。
+    LaunchedEffect(launchRequest?.requestId, isLoggedIntoJw) {
+        val req = launchRequest ?: return@LaunchedEffect
+        if (!shouldApplyEmptyRoomLaunchRequest(req, lastAppliedLaunchRequestId)) return@LaunchedEffect
+        lastAppliedLaunchRequestId = req.requestId
+        queryCampus = req.campus
+        queryWeek = req.weekNumber.coerceIn(1, settings.totalWeeks.coerceAtLeast(1))
+        queryDay = req.dayOfWeek.coerceIn(1, 7)
+        queryStartSec = req.startSection.coerceIn(1, 12)
+        queryEndSec = req.endSection.coerceIn(queryStartSec, 12)
+        queryBuilding = req.buildingKeyword
+        floorFilter = null
+        sizeFilter = RoomSizeFilter.ALL
+        roomFilterQuery = ""
+        hasAutoQueriedOnEntry = isLoggedIntoJw
+        onLaunchRequestConsumed(req.requestId)
+        if (isLoggedIntoJw) {
+            triggerFullCampusQuery(
+                targetCampus = req.campus,
+                weekNum = queryWeek,
+                dayNum = queryDay,
+                s1 = queryStartSec,
+                s2 = queryEndSec
             )
         }
     }
@@ -1195,40 +1257,7 @@ fun EmptyClassroomPane(
                         sizeLabel = sizeFilter.label
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                HaiyuTideMark(
-                                    modifier = Modifier
-                                        .width(24.dp)
-                                        .height(9.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    alpha = 0.9f,
-                                    strokeWidth = 1.1.dp
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "海屿空间 · 校园",
-                                    style = HaiyuEditorial.Wordmark,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "空教室查询",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.semantics { heading() }
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
+                    val alignNowAction: @Composable () -> Unit = {
                         EmptyHeaderPill(
                             text = "此刻",
                             leadingIcon = Icons.Rounded.AccessTime,
@@ -1256,10 +1285,50 @@ fun EmptyClassroomPane(
                         )
                     }
 
+                    if (showHeader) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    HaiyuTideMark(
+                                        modifier = Modifier
+                                            .width(24.dp)
+                                            .height(9.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        alpha = 0.9f,
+                                        strokeWidth = 1.1.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "海屿空间 · 校园",
+                                        style = HaiyuEditorial.Wordmark,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "空教室查询",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.semantics { heading() }
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            alignNowAction()
+                        }
+                    }
+
                     // 摘要行常驻（加载 / 失败 / 有结果）：收起状态即全部筛选的可读概览，
-                    // 点按只打开底部 Sheet，不改变任何筛选值或查询语义。
+                    // 嵌入教务中心时「此刻」收进摘要行右侧，节省近 100dp 首屏高度。
                     EmptyFilterSummaryRow(
                         summary = filterSummary,
+                        trailingAction = if (showHeader) null else alignNowAction,
                         onClick = {
                             // 先收起键盘再弹 Sheet，避免搜索框焦点让 IME 留在 Sheet 下方挤压面板。
                             focusManager.clearFocus()
@@ -2278,10 +2347,15 @@ fun EmptyClassroomPane(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
-                                        .width(44.dp)
-                                        .heightIn(min = EmptyChipTouchHeight)
+                                        .widthIn(min = 48.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(EmptyChipShape)
-                                        .clickable(enabled = queryWeek > 1, role = Role.Button) {
+                                        .semantics { contentDescription = "上一周" }
+                                        .clickable(
+                                            enabled = queryWeek > 1,
+                                            role = Role.Button,
+                                            onClickLabel = "上一周"
+                                        ) {
                                             if (queryWeek > 1) {
                                                 val nextW = queryWeek - 1
                                                 queryWeek = nextW
@@ -2300,7 +2374,8 @@ fun EmptyClassroomPane(
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                        }
+                                        },
+                                        modifier = Modifier.clearAndSetSemantics {}
                                     )
                                 }
                                 Text(
@@ -2314,10 +2389,15 @@ fun EmptyClassroomPane(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .width(44.dp)
-                                        .heightIn(min = EmptyChipTouchHeight)
+                                        .widthIn(min = 48.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(EmptyChipShape)
-                                        .clickable(enabled = queryWeek < settings.totalWeeks, role = Role.Button) {
+                                        .semantics { contentDescription = "下一周" }
+                                        .clickable(
+                                            enabled = queryWeek < settings.totalWeeks,
+                                            role = Role.Button,
+                                            onClickLabel = "下一周"
+                                        ) {
                                             if (queryWeek < settings.totalWeeks) {
                                                 val nextW = queryWeek + 1
                                                 queryWeek = nextW
@@ -2336,7 +2416,8 @@ fun EmptyClassroomPane(
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                        }
+                                        },
+                                        modifier = Modifier.clearAndSetSemantics {}
                                     )
                                 }
                             }

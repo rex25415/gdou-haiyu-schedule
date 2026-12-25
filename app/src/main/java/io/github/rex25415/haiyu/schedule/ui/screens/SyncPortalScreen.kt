@@ -115,6 +115,7 @@ import io.github.rex25415.haiyu.schedule.sync.TermOptionsPayload
 import io.github.rex25415.haiyu.schedule.sync.formatSyncFreshness
 import io.github.rex25415.haiyu.schedule.sync.hasSyncFreshnessRecord
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyClassroomPane
+import io.github.rex25415.haiyu.schedule.ui.components.EmptyRoomLaunchRequest
 import io.github.rex25415.haiyu.schedule.ui.components.OffCampusGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
 import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
@@ -211,7 +212,9 @@ fun SyncPortalScreen(
     onOpenShareCode: () -> Unit = {},
     onOpenFeedback: (String?) -> Unit = {},
     onSyncFinishedJumpSchedule: () -> Unit,
-    onSyncFinishedJumpAcademic: (Int) -> Unit = {}
+    onSyncFinishedJumpAcademic: (Int) -> Unit = {},
+    emptyRoomLaunchRequest: EmptyRoomLaunchRequest? = null,
+    onConsumeEmptyRoomLaunchRequest: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -906,15 +909,18 @@ fun SyncPortalScreen(
             maxAgeMs = 45_000L,
             forceRefresh = probeTrigger > 0
         )
-        networkProbe = probe
         // F1：把同一探针结果交给首帧 autoStart 等待方；若本轮由它统一重算通道并校验，这里不再重复改道/校验。
         entryProbeGate.complete(probe)
         if (initialAutoStartAwaitingProbe) {
             initialAutoStartAwaitingProbe = false
+            if (ChannelIntent.isCurrent(probeIntent)) {
+                networkProbe = probe
+            }
             return@LaunchedEffect
         }
-        // 用户在探测期间手动选过通道时，旧的自动降级/恢复结果不得再改通道与发起校验。
+        // 用户在探测期间手动选过通道时，旧的自动降级/恢复结果不得覆盖网络探针展示或改通道与发起校验（B-10）。
         if (!ChannelIntent.isCurrent(probeIntent)) return@LaunchedEffect
+        networkProbe = probe
         val transition = PortalChannelSelection.onProbeResult(
             probeState = probe.state,
             activeChannel = activeChannel,
@@ -1223,10 +1229,7 @@ fun SyncPortalScreen(
                         onSelect = { activePortalMode = it },
                         modifier = Modifier.padding(horizontal = HaiyuEditorial.PageHorizontal)
                     )
-                    EditorialHairline(
-                        modifier = Modifier.padding(horizontal = HaiyuEditorial.PageHorizontal),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
 
@@ -1241,6 +1244,9 @@ fun SyncPortalScreen(
                     summary = emptyClassroomSummary,
                     queryError = emptyClassroomQueryError,
                     retryNonce = pendingEmptyRoomRetryNonce(emptyRoomRetryNonce, emptyRoomRetryConsumedNonce),
+                    showHeader = false,
+                    launchRequest = emptyRoomLaunchRequest,
+                    onLaunchRequestConsumed = onConsumeEmptyRoomLaunchRequest,
                     inspectedSchedule = inspectedClassroom,
                     isInspectingRoom = isInspectingRoom,
                     onGoToWebLogin = {
@@ -2463,49 +2469,59 @@ private fun PortalEditorialChapterTabRow(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val darkSurface = colorScheme.isDarkSurfaceScheme()
-    val selectedContainer = if (darkSurface) colorScheme.primaryContainer else colorScheme.primary
-    val selectedContent = if (darkSurface) colorScheme.onPrimaryContainer else colorScheme.onPrimary
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val trackShape = RoundedCornerShape(HaiyuEditorial.SmallRadius + 2.dp)
+    val pillShape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    Surface(
+        color = colorScheme.surfaceContainerLow,
+        shape = trackShape,
+        border = BorderStroke(HaiyuEditorial.Hairline, colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = modifier.fillMaxWidth()
     ) {
-        options.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            Surface(
-                color = if (selected) selectedContainer else Color.Transparent,
-                contentColor = if (selected) selectedContent else colorScheme.onSurfaceVariant,
-                shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
-                    .selectable(
-                        selected = selected,
-                        role = Role.Tab,
-                        onClick = { onSelect(idx) }
-                    )
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEachIndexed { idx, label ->
+                val selected = idx == selectedIndex
+                Surface(
+                    color = if (selected) colorScheme.primaryContainer else Color.Transparent,
+                    contentColor = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                    shape = pillShape,
+                    border = if (selected) {
+                        BorderStroke(HaiyuEditorial.Hairline, colorScheme.primary.copy(alpha = 0.35f))
+                    } else null,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelect(idx) }
+                        )
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) selectedContent else colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                    }
                 }
             }
         }

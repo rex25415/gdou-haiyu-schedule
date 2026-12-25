@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.rex25415.haiyu.schedule.data.AgendaBuilder
@@ -55,6 +54,7 @@ import io.github.rex25415.haiyu.schedule.model.GridRowDensity
 import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
 import io.github.rex25415.haiyu.schedule.model.TodoTaskItem
 import io.github.rex25415.haiyu.schedule.model.effectiveCourseSyncEpochMs
+import io.github.rex25415.haiyu.schedule.model.parseTaskDueDate
 import io.github.rex25415.haiyu.schedule.ui.demoExitConfirmCopy
 import io.github.rex25415.haiyu.schedule.ui.demoLoadConfirmCopy
 import io.github.rex25415.haiyu.schedule.ui.isDemoSchedule
@@ -156,6 +156,8 @@ fun ScheduleScreen(
     onShowMessage: (String) -> Unit,
     onApplyHolidayShift: (sourceWeek: Int, sourceDay: Int, targetWeek: Int, targetDay: Int, move: Boolean) -> Unit,
     onOpenEmptyClassroom: () -> Unit = {},
+    onOpenEmptyRoom: ((week: Int, day: Int, blockIndex: Int) -> Unit)? = null,
+    openAgendaNonce: Int = 0,
     onToggleCompactBanner: () -> Unit = {},
     onOpenCampusServices: () -> Unit = {}
 ) {
@@ -197,22 +199,7 @@ fun ScheduleScreen(
     var currentMinuteOfDay by remember {
         mutableIntStateOf(computeMinuteBucket(LocalDateTime.now()))
     }
-    DisposableEffect(lifecycleOwner, gridTimeSlots, termWeekInfo.phase) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val now = LocalDateTime.now()
-                val newDay = now.toLocalDate()
-                if (newDay != today) today = newDay
-                val nextSec = computeActiveSection(now)
-                if (nextSec != currentInSessionSection) currentInSessionSection = nextSec
-                val nextMin = computeMinuteBucket(now)
-                if (nextMin != currentMinuteOfDay) currentMinuteOfDay = nextMin
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    // 只在 RESUMED 前台运行；退后台/锁屏暂停，回前台先校准一次再按 30s 对齐。
+    // 只在 RESUMED 前台运行；退后台/锁屏暂停，回前台立即校准一次再按 30s 对齐（K-17：不再重复挂 ON_RESUME）。
     LaunchedEffect(lifecycleOwner, gridTimeSlots, termWeekInfo.phase) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val now = LocalDateTime.now()
@@ -265,6 +252,10 @@ fun ScheduleScreen(
 
     val scope = rememberCoroutineScope()
     var isDayViewMode by rememberSaveable { mutableStateOf(defaultDayViewForFontScale(currentFontScale)) }
+    // K-22 / U-13（V-17）：日视图按系统返回键先退回周视图，而非穿透退出 App（兼容预测性返回）。
+    BackHandler(enabled = isDayViewMode) {
+        isDayViewMode = false
+    }
     var selectedWeekState by rememberSaveable(totalWeeks) {
         mutableIntStateOf(actualCurrentWeek.coerceIn(1, totalWeeks))
     }
@@ -434,6 +425,12 @@ fun ScheduleScreen(
     var showTimetableArchive by remember { mutableStateOf(false) }
     var showAgenda by remember { mutableStateOf(false) }
 
+    LaunchedEffect(openAgendaNonce) {
+        if (openAgendaNonce > 0) {
+            showAgenda = true
+        }
+    }
+
     // 引导条退场：首次打开百宝箱（原引导条 CTA 或 header 工具键）即视为用户已发现入口，持久关闭引导条。
     val openToolsAndRetireTips: () -> Unit = {
         if (!settings.dismissedScheduleTips) onDismissScheduleTips()
@@ -472,7 +469,7 @@ fun ScheduleScreen(
         snapshot.tasks
             .filter { !it.isDone }
             .mapNotNull { task ->
-                val d = try { LocalDate.parse(task.dueDate) } catch (_: Exception) { null }
+                val d = parseTaskDueDate(task.dueDate)
                 val days = d?.let { ChronoUnit.DAYS.between(today, it) }
                 if (days != null && days <= 3L) task to days else null
             }
@@ -699,9 +696,13 @@ fun ScheduleScreen(
                 ) { pageIdx ->
                     val pageWeek = pageIdx + 1
                     val isPageCurrentWeek = pageWeek == actualCurrentWeek && termWeekInfo.phase == TermWeekPhase.IN_TERM
-                    val pageExams = remember(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, settings.showExamsOnTimetable, maxGridSection) {
-                        if (!settings.showExamsOnTimetable) emptyList()
-                        else GdouTimeRules.resolveExamsForWeek(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, maxGridSection)
+                    val pageExams = if (pageWeek == selectedWeek) {
+                        selectedWeekExams
+                    } else {
+                        remember(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, settings.showExamsOnTimetable, maxGridSection) {
+                            if (!settings.showExamsOnTimetable) emptyList()
+                            else GdouTimeRules.resolveExamsForWeek(snapshot.exams, settings.semesterStartDate, pageWeek, settings.campus, maxGridSection)
+                        }
                     }
                     io.github.rex25415.haiyu.schedule.ui.components.WeekGridScheduleView(
                         coursesByDay = coursesByDay,
@@ -900,6 +901,7 @@ fun ScheduleScreen(
                     jumpToWeek(targetInfo.clampedWeek)
                 }
             },
+            onShowMessage = onShowMessage,
             onDismiss = { showAgenda = false }
         )
     }
@@ -911,6 +913,7 @@ fun ScheduleScreen(
             resolvedTimeMap = resolvedTimeMap,
             campus = settings.campus,
             isDark = isDark,
+            selectedWeek = selectedWeek,
             onDismiss = { showCourseSearchSheet = false },
             onSelectCourse = { c ->
                 showCourseSearchSheet = false
@@ -1013,6 +1016,12 @@ fun ScheduleScreen(
             onParseShareCode = onParsePartnerShareCode,
             onSavePartnerProfile = onSavePartnerProfile,
             onShowMessage = onShowMessage,
+            onOpenEmptyRoom = onOpenEmptyRoom?.let { handler ->
+                { week, day, blockIndex ->
+                    showFreeSlotMatcher = false
+                    handler(week, day, blockIndex)
+                }
+            },
             onDismiss = { showFreeSlotMatcher = false }
         )
     }

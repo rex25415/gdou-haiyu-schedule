@@ -1105,8 +1105,12 @@ fun AboutUpdateWorkbenchSheet(
                     ) {
                         Button(
                             onClick = {
-                                if (availableUpdate != null) onOpenUpdateDialog()
-                                else onCheckForUpdates()
+                                if (availableUpdate != null) {
+                                    onDismiss()
+                                    onOpenUpdateDialog()
+                                } else {
+                                    onCheckForUpdates()
+                                }
                             },
                             enabled = !isCheckingUpdate,
                             contentPadding = PaddingValues(horizontal = 8.dp),

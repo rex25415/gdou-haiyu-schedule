@@ -28,12 +28,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -91,6 +94,7 @@ import io.github.rex25415.haiyu.schedule.sync.GdouSyncCallback
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import io.github.rex25415.haiyu.schedule.sync.OffCampusLoginCopy
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
+import io.github.rex25415.haiyu.schedule.sync.flushWebViewCookiesAsync
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -222,6 +226,8 @@ fun EphemeralGdouWebSheet(
     }
     var jsAlertDialog by remember { mutableStateOf<Pair<String, JsResult>?>(null) }
     var jsConfirmDialog by remember { mutableStateOf<Pair<String, JsResult>?>(null) }
+    val pendingJsAlertResultRef = remember(request) { AtomicReference<JsResult?>(null) }
+    val pendingJsConfirmResultRef = remember(request) { AtomicReference<JsResult?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val sheetAlive = remember(request) { AtomicBoolean(true) }
     val retryTask = remember(request) {
@@ -317,9 +323,7 @@ fun EphemeralGdouWebSheet(
         mainHandler.post {
             if (!sheetAlive.get()) return@post
             try { wv?.stopLoading() } catch (_: Throwable) {}
-            Thread {
-                try { CookieManager.getInstance().flush() } catch (_: Throwable) {}
-            }.start()
+            flushWebViewCookiesAsync()
             onAuthCompleted(completedChannel)
         }
     }
@@ -413,6 +417,8 @@ fun EphemeralGdouWebSheet(
         onDispose {
             sheetAlive.set(false)
             retryTask.dispose()
+            pendingJsAlertResultRef.getAndSet(null)?.let { try { it.cancel() } catch (_: Throwable) {} }
+            pendingJsConfirmResultRef.getAndSet(null)?.let { try { it.cancel() } catch (_: Throwable) {} }
             bridgeRef.getAndSet(null)?.revoke()
             val wv = webViewRef
             webViewRef = null
@@ -426,9 +432,7 @@ fun EphemeralGdouWebSheet(
                     wv.destroy()
                 } catch (_: Throwable) {}
             }
-            Thread {
-                try { CookieManager.getInstance().flush() } catch (_: Throwable) {}
-            }.start()
+            flushWebViewCookiesAsync()
         }
     }
 
@@ -464,7 +468,11 @@ fun EphemeralGdouWebSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .windowInsetsPadding(
+                            WindowInsets.statusBars.union(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                            )
+                        )
                 ) {
                     Row(
                         modifier = Modifier
@@ -712,6 +720,7 @@ fun EphemeralGdouWebSheet(
 
                                 override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                                     if (result != null) {
+                                        pendingJsAlertResultRef.getAndSet(result)?.let { try { it.cancel() } catch (_: Throwable) {} }
                                         jsAlertDialog = (message ?: "网页提示") to result
                                         return true
                                     }
@@ -720,6 +729,7 @@ fun EphemeralGdouWebSheet(
 
                                 override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                                     if (result != null) {
+                                        pendingJsConfirmResultRef.getAndSet(result)?.let { try { it.cancel() } catch (_: Throwable) {} }
                                         jsConfirmDialog = (message ?: "确认操作？") to result
                                         return true
                                     }
@@ -803,6 +813,8 @@ fun EphemeralGdouWebSheet(
                                     // 主框架开始新导航：旧页面立即失效，页面内跨域 iframe 无法继续使用旧 token 调桥
                                     bridgeRef.get()?.rotatePageToken()
                                     domWebVpnDenied = false
+                                    // P-05：重置 pageTitle，避免上一页错误/拒绝标题残留导致跨页误判拒绝。
+                                    pageTitle = request.titleHint
                                     if (!url.isNullOrBlank()) {
                                         currentUrl = url
                                         trustedUrlRef.set(url)
@@ -868,6 +880,7 @@ fun EphemeralGdouWebSheet(
                                         wv.evaluateJavascript(
                                             """(function(){ var t = (document.body && document.body.textContent) || ''; return t.indexOf('未在本地用户库注册') !== -1 ? 'DENIED' : 'OK'; })();"""
                                         ) { res ->
+                                            if (!sheetAlive.get()) return@evaluateJavascript
                                             if (res != null && res.contains("DENIED") && wv.url == finishedUrl) {
                                                 if (!tryAutoFailoverWebVpnDenied(wv)) {
                                                     domWebVpnDenied = true
@@ -879,6 +892,7 @@ fun EphemeralGdouWebSheet(
                                             wv.evaluateJavascript(
                                                 """(function(){ var tab = document.getElementById('auth_web_wechat'); if (tab) { tab.click(); return 'CLICKED'; } return 'NO'; })();"""
                                             ) { res ->
+                                                if (!sheetAlive.get()) return@evaluateJavascript
                                                 if (res != null && res.contains("CLICKED")) {
                                                     onShowMessage("已展开企业微信扫码登录，请扫码确认")
                                                 }
@@ -946,6 +960,7 @@ fun EphemeralGdouWebSheet(
                                         // 错误页/登录页/评教拦截/无权限提示不含已登录教务 DOM，不会提前关闭弹窗。
                                         if (GdouSyncScript.resolveJwLoginState(finishedUrl, titleNow, null, domConfirmedLoggedIn = true)) {
                                             wv.evaluateJavascript(GdouSyncScript.DOM_PORTAL_PROBE_SCRIPT) { res ->
+                                                if (!sheetAlive.get()) return@evaluateJavascript
                                                 if (res != null && res.contains("LOGGED_IN")) {
                                                     triggerInstantAuthHandoff(wv, activeChannel)
                                                 }
@@ -1090,6 +1105,7 @@ fun EphemeralGdouWebSheet(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = {
                                         pageErrorMsg = null
+                                        hasAutoRetriedReset = false
                                         webViewRef?.reload()
                                     }) { Text("重试") }
                                     Button(onClick = {
@@ -1132,6 +1148,7 @@ fun EphemeralGdouWebSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1172,20 +1189,46 @@ fun EphemeralGdouWebSheet(
 
     jsAlertDialog?.let { (msg, res) ->
         AlertDialog(
-            onDismissRequest = { res.cancel(); jsAlertDialog = null },
+            onDismissRequest = {
+                pendingJsAlertResultRef.compareAndSet(res, null)
+                res.cancel()
+                jsAlertDialog = null
+            },
             title = { Text("教务页面提示") },
             text = { Text(msg) },
-            confirmButton = { Button(onClick = { res.confirm(); jsAlertDialog = null }) { Text("确定") } }
+            confirmButton = {
+                Button(onClick = {
+                    pendingJsAlertResultRef.compareAndSet(res, null)
+                    res.confirm()
+                    jsAlertDialog = null
+                }) { Text("确定") }
+            }
         )
     }
 
     jsConfirmDialog?.let { (msg, res) ->
         AlertDialog(
-            onDismissRequest = { res.cancel(); jsConfirmDialog = null },
+            onDismissRequest = {
+                pendingJsConfirmResultRef.compareAndSet(res, null)
+                res.cancel()
+                jsConfirmDialog = null
+            },
             title = { Text("教务页面确认") },
             text = { Text(msg) },
-            confirmButton = { Button(onClick = { res.confirm(); jsConfirmDialog = null }) { Text("确定") } },
-            dismissButton = { TextButton(onClick = { res.cancel(); jsConfirmDialog = null }) { Text("取消") } }
+            confirmButton = {
+                Button(onClick = {
+                    pendingJsConfirmResultRef.compareAndSet(res, null)
+                    res.confirm()
+                    jsConfirmDialog = null
+                }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingJsConfirmResultRef.compareAndSet(res, null)
+                    res.cancel()
+                    jsConfirmDialog = null
+                }) { Text("取消") }
+            }
         )
     }
 }

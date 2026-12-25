@@ -49,8 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,7 +93,7 @@ fun CampusServicesBottomSheet(
 ) {
     val context = LocalContext.current
     val repo = remember(context) { AppRepository.getInstance(context) }
-    val snapshot by repo.state.collectAsState()
+    val snapshot by repo.state.collectAsStateWithLifecycle()
     // 组合期只读内存预热结果，绝不同步读盘/解码；磁盘缓存由冷启动 IO 预热或 fetchOfficialFeed 的 IO 路径加载。
     val initialFeed = remember(context) { CampusOfficialService.peekMemoryFeed() }
     var feed by remember { mutableStateOf<CampusOfficialFeed?>(initialFeed) }
@@ -333,7 +333,7 @@ fun CampusServicesBottomSheet(
                                 color = MaterialTheme.colorScheme.primary,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(role = Role.Button, onClickLabel = "打开官方校历") {
                                         val targetUrl = cal?.sheetImageUrl?.takeIf { it.isNotBlank() }
@@ -368,7 +368,7 @@ fun CampusServicesBottomSheet(
                                 shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(9.dp))
                                     .clickable(role = Role.Button, onClickLabel = "打开正方教务") {
                                         dismissAfterMarkingSeen()
@@ -519,7 +519,7 @@ fun CampusServicesBottomSheet(
                         )
                         Box(
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button, onClickLabel = "打开教务部通知公告官网列表") {
                                     onOpenUrl("教务部通知公告", CampusOfficialService.URL_JWC_NOTICES)
@@ -866,7 +866,7 @@ private fun NoticeStreamCard(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(
                             role = Role.Button,
