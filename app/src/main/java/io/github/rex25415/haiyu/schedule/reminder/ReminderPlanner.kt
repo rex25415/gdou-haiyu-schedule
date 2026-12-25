@@ -2,7 +2,6 @@ package io.github.rex25415.haiyu.schedule.reminder
 
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedScheduledCourse
-import io.github.rex25415.haiyu.schedule.data.TermWeekPhase
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
@@ -12,6 +11,7 @@ import io.github.rex25415.haiyu.schedule.model.parseTaskDueTime
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 internal data class DdlReminderBatch(
     val triggerAt: LocalDateTime,
@@ -65,9 +65,10 @@ internal fun planNextClassReminder(
 
     val minutesBefore = reminderMinutesBefore.coerceIn(5, 60)
     while (!date.isAfter(termEnd)) {
-        val weekInfo = GdouTimeRules.calculateTermWeekInfo(semesterStartDate, safeTotalWeeks, date)
-        if (weekInfo.phase == TermWeekPhase.IN_TERM) {
-            val weekNum = weekInfo.rawWeek
+        // B-13：复用外提的 termStart 直接算周次，避免循环内重复解析 semesterStartDate。
+        val daysBetween = ChronoUnit.DAYS.between(termStart, date)
+        val weekNum = (daysBetween / 7L).toInt() + 1
+        if (daysBetween >= 0L && weekNum in 1..safeTotalWeeks) {
             val dow = date.dayOfWeek.value
             val active = courses.filter { it.dayOfWeek == dow && weekNum in it.weeks }
             var earliestTrigger: LocalDateTime? = null

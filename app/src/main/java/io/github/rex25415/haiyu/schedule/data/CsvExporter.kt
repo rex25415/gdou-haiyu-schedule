@@ -50,8 +50,9 @@ object CsvExporter {
         "备注"
     )
 
-    // Newest terms first (matching the in-app ledger), then stable course/attempt tie-breakers.
+    // Newest terms first (matching the in-app ledger), using ordinal rank so 第三学期 > 第二学期 > 第一学期.
     private val gradeOrder = compareByDescending<GradeItem> { it.academicYear.trim() }
+        .thenByDescending { semesterSortRank(it.semester) }
         .thenByDescending { it.semester.trim() }
         .thenBy { it.courseName.trim() }
         .thenBy { it.examNature.trim() }
@@ -194,6 +195,26 @@ object CsvExporter {
             sb.append(escapeCsvCell(field))
         }
         sb.append(CRLF)
+    }
+}
+
+/**
+ * 中文学期名称序号（B-14.3）：避免 UTF-16 字典序导致 `'二'(4E8C) > '三'(4E09) > '一'(4E00)` 错排。
+ * 识别常见格式「第一/二/三学期」「第1/2/3学期」「1/2/3」，未知标签返回 0（交由原字符串次级排序兜底）。
+ */
+internal fun semesterSortRank(raw: String): Int {
+    val text = raw.trim()
+    if (text.isEmpty()) return 0
+    return when {
+        text == "1" || text == "第1学期" || text == "第一学期" -> 1
+        text == "2" || text == "第2学期" || text == "第二学期" -> 2
+        text == "3" || text == "第3学期" || text == "第三学期" -> 3
+        text == "4" || text == "第4学期" || text == "第四学期" -> 4
+        text.contains("第一学期") || text.contains("第1学期") -> 1
+        text.contains("第二学期") || text.contains("第2学期") -> 2
+        text.contains("第三学期") || text.contains("第3学期") -> 3
+        text.contains("第四学期") || text.contains("第4学期") -> 4
+        else -> 0
     }
 }
 
