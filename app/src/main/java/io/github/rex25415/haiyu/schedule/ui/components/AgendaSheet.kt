@@ -86,16 +86,14 @@ fun AgendaSheet(
     val tomorrowCount = days.getOrNull(1)?.items?.size ?: 0
     val copyAgenda: (Boolean) -> Unit = { todayOnly ->
         val text = AgendaBuilder.formatAgendaAsText(days = days, todayOnly = todayOnly)
-        if (text.isBlank()) {
-            val emptyMsg = if (todayOnly) "今天暂无可复制的议程安排" else "未来 7 天暂无可复制的议程安排"
-            if (onShowMessage != null) onShowMessage(emptyMsg)
-            else Toast.makeText(context, emptyMsg, Toast.LENGTH_SHORT).show()
+        val msg = if (text.isBlank()) {
+            if (todayOnly) "今天暂无可复制的议程安排" else "未来 7 天暂无可复制的议程安排"
         } else {
             clipboard.setText(AnnotatedString(text))
-            val okMsg = if (todayOnly) "已复制今日议程" else "已复制未来 7 天议程"
-            if (onShowMessage != null) onShowMessage(okMsg)
-            else Toast.makeText(context, okMsg, Toast.LENGTH_SHORT).show()
+            if (todayOnly) "已复制今日议程" else "已复制未来 7 天议程"
         }
+        // CB-04：ModalBottomSheet 未关闭时根层 Snackbar 会被弹窗遮挡，改用系统 Toast 即时反馈。
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     ModalBottomSheet(
