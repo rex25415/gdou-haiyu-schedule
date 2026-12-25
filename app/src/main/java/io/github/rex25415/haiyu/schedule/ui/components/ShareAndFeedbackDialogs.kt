@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.QrCodeEncoder
 
@@ -116,13 +121,39 @@ fun ShareAppDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("分享海屿空间给同学") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HaiyuTideMark(
+                        modifier = Modifier.size(width = 22.dp, height = 8.dp),
+                        alpha = 0.65f,
+                        strokeWidth = 1.1.dp
+                    )
+                    EditorialOverline(text = "海屿空间 · 分享")
+                }
+                Text(
+                    text = "分享海屿空间给同学",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -140,9 +171,13 @@ fun ShareAppDialog(
                             Box(
                                 modifier = Modifier
                                     .size(104.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
                                     .background(Color.White)
-                                    .border(1.dp, Color(0xFFD7EAE6), RoundedCornerShape(10.dp))
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                        RoundedCornerShape(HaiyuEditorial.SmallRadius)
+                                    )
                                     .padding(8.dp)
                             ) {
                                 Canvas(modifier = Modifier.matchParentSize()) {
@@ -200,12 +235,12 @@ fun ShareAppDialog(
                 Button(
                     onClick = onShareApkFile,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        "直接传安装包（.apk）给同学",
+                        "直接传安装包 (.apk) 给同学",
                         fontSize = 13.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -216,7 +251,11 @@ fun ShareAppDialog(
                 FilledTonalButton(
                     onClick = onSystemShare,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -239,7 +278,7 @@ fun ShareAppDialog(
                             },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = mod,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -260,7 +299,7 @@ fun ShareAppDialog(
                             },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = mod,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -282,7 +321,7 @@ fun ShareAppDialog(
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -298,7 +337,7 @@ fun ShareAppDialog(
                 inlineCopiedHint?.let { hint ->
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -324,15 +363,28 @@ fun ShareAppDialog(
                 }
 
                 Text(
-                    text = "最省事：直接传安装包或相机扫码；微信会拦截 github 网页且常无右上角菜单，请提醒对方复制网址到手机浏览器打开（直链默认走 ${directMirrorApkUrl.substringBefore("https://github.com/")}）。",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "直链默认走 ${directMirrorApkUrl.substringBefore("https://github.com/")}，微信内请复制网址到手机浏览器打开。",
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 15.sp
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "开源纯净 · 零广告",
+                    style = HaiyuEditorial.Meta,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
         }
     )
 }
@@ -381,7 +433,33 @@ fun FeedbackGuideDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("问题反馈、诊断与建议") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HaiyuTideMark(
+                        modifier = Modifier.size(width = 22.dp, height = 8.dp),
+                        alpha = 0.65f,
+                        strokeWidth = 1.1.dp
+                    )
+                    EditorialOverline(text = "海屿空间 · 反馈")
+                }
+                Text(
+                    text = "问题反馈、诊断与建议",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
         text = {
             Column(
                 modifier = Modifier

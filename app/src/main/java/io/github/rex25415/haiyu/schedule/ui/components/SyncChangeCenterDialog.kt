@@ -49,6 +49,10 @@ import io.github.rex25415.haiyu.schedule.data.SyncEventKinds
 import io.github.rex25415.haiyu.schedule.data.syncChangeKindLabel
 import io.github.rex25415.haiyu.schedule.model.SyncHistoryChange
 import io.github.rex25415.haiyu.schedule.model.SyncHistoryEvent
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -66,48 +70,32 @@ fun SyncChangeCenterDialog(
     val sortedEvents = remember(events) { events.sortedByDescending { it.epochMs } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialSheetShape,
+        dragHandle = { EditorialDragHandle() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 14.dp)
+                .padding(horizontal = HaiyuEditorial.PageHorizontal)
+                .padding(bottom = 16.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Campaign,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "调课动态",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (sortedEvents.isEmpty()) {
-                            "同步后自动记录调课、教室与考试变化"
-                        } else {
-                            "最近 ${sortedEvents.size} 条有变化的同步记录 · 最新在前"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            EditorialSheetHeader(
+                overline = "海屿空间 · 变动",
+                title = "调课动态"
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (sortedEvents.isEmpty()) {
+                    "同步后自动记录调课、教室与考试变化"
+                } else {
+                    "最近 ${sortedEvents.size} 条有变化的同步记录 · 最新在前"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(modifier = Modifier.height(14.dp))
             if (sortedEvents.isEmpty()) {
                 SyncChangeEmptyState()

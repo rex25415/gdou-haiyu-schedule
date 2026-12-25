@@ -1,15 +1,17 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,10 +21,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AddTask
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -46,6 +48,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -76,10 +78,22 @@ import io.github.rex25415.haiyu.schedule.data.CampusOfficialFeed
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.data.NoticeSeen
 import io.github.rex25415.haiyu.schedule.data.OfficialPortalLink
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 
 private val NOTICE_CATEGORIES = listOf("全部", "考试/考核", "选课/重修", "成绩/学籍", "教学通知")
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private fun noticeCategoryShortLabel(category: String): String = when (category) {
+    "考试/考核" -> "考试"
+    "选课/重修" -> "选课"
+    "成绩/学籍" -> "成绩"
+    "教学通知" -> "教学"
+    else -> category
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CampusServicesBottomSheet(
     currentWeek: Int,
@@ -214,6 +228,9 @@ fun CampusServicesBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = { dismissAfterMarkingSeen() },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialSheetShape,
+        dragHandle = { EditorialDragHandle() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         LazyColumn(
@@ -221,75 +238,43 @@ fun CampusServicesBottomSheet(
                 .fillMaxWidth()
                 .heightIn(max = 680.dp)
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
+            contentPadding = PaddingValues(start = HaiyuEditorial.PageHorizontal, end = HaiyuEditorial.PageHorizontal, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccountBalance,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "广海官方服务与公告",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "直连广海教务与校园官网 · 免重复登录",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = "第 $currentWeek/$totalWeeks 周",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { if (!isLoading) refreshNonce++ },
-                            enabled = !isLoading
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .semantics { contentDescription = "正在刷新教务公告" },
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "刷新教务公告"
-                                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EditorialSheetHeader(
+                        overline = "直连官网 · 第 $currentWeek/$totalWeeks 周",
+                        title = "广海官方服务与公告",
+                        trailing = {
+                            IconButton(
+                                onClick = { if (!isLoading) refreshNonce++ },
+                                enabled = !isLoading,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .semantics { contentDescription = "正在刷新教务公告" },
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "刷新教务公告"
+                                    )
+                                }
                             }
                         }
-                    }
+                    )
+                    Text(
+                        text = "直连广海教务与校园官网 · 免重复登录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -320,8 +305,8 @@ fun CampusServicesBottomSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "本机设为 ${academicYearLabel} · 始于 $semesterStartDate" +
-                                        if (cal != null && cal.publishDate.isNotBlank()) " · 校方\u00A0${cal.publishDate}" else "",
+                                    text = "本机：${academicYearLabel}（始于 $semesterStartDate）" +
+                                        if (cal != null && cal.publishDate.isNotBlank()) " · 校方\u00A0${cal.publishDate}\u00A0发布" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     lineHeight = 14.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
@@ -331,10 +316,10 @@ fun CampusServicesBottomSheet(
                             }
                             Surface(
                                 color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable(role = Role.Button, onClickLabel = "打开官方校历") {
                                         val targetUrl = cal?.sheetImageUrl?.takeIf { it.isNotBlank() }
                                             ?: cal?.articleUrl
@@ -365,11 +350,11 @@ fun CampusServicesBottomSheet(
                         ) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable(role = Role.Button, onClickLabel = "打开正方教务") {
                                         dismissAfterMarkingSeen()
                                         onOpenWebSyncPortal()
@@ -433,51 +418,64 @@ fun CampusServicesBottomSheet(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (sessionNewNoticeKeys.isNotEmpty()) {
+                        // SC-12 / SM-16：降噪为 surfaceContainerLow + 左侧 3dp primary 竖条 + 48dp 轻量文字按钮。
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
-                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                HaiyuEditorial.Hairline,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Campaign,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight()
+                                        .background(MaterialTheme.colorScheme.primary)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "新公告 ${sessionNewNoticeKeys.size} 条",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Surface(
-                                    onClick = { markLoadedNoticesSeen() },
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(8.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 10.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Icon(
+                                        imageVector = Icons.Rounded.Campaign,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "新公告 ${sessionNewNoticeKeys.size} 条",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { markLoadedNoticesSeen() },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(13.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(3.dp))
                                         Text(
                                             text = "全部标为已读",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -535,42 +533,48 @@ fun CampusServicesBottomSheet(
                             )
                         }
                     }
-                    // 公告分类自适应换行：窄屏 / 放大字号时整枚 FilterChip 换行，所有分类始终完整可见。
-                    FlowRow(
+                    // SC-03 / SC-12 / SM-16：单行可横滑 + 精简 2 字标签消除 4+1 孤儿；外盒 >=48dp 命中区。
+                    Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                     ) {
                         NOTICE_CATEGORIES.forEach { cat ->
                             val sel = selectedCategory == cat
-                            FilterChip(
-                                selected = sel,
-                                onClick = { selectedCategory = cat },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                                leadingIcon = if (sel) {
-                                    {
-                                        Icon(
-                                            Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
+                            Box(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = { selectedCategory = cat },
+                                    shape = RoundedCornerShape(10.dp),
+                                    leadingIcon = if (sel) {
+                                        {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = noticeCategoryShortLabel(cat),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
-                                } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                label = {
-                                    Text(
-                                        text = cat,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                     if (matchProfile.hasAnyData) {
@@ -579,35 +583,40 @@ fun CampusServicesBottomSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilterChip(
-                                selected = showOnlyRelatedEffective,
-                                enabled = relatedTotalCount > 0,
-                                onClick = { showOnlyRelated = !showOnlyRelatedEffective },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                                leadingIcon = if (showOnlyRelatedEffective) {
-                                    {
-                                        Icon(
-                                            Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
+                            Box(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FilterChip(
+                                    selected = showOnlyRelatedEffective,
+                                    enabled = relatedTotalCount > 0,
+                                    onClick = { showOnlyRelated = !showOnlyRelatedEffective },
+                                    shape = RoundedCornerShape(10.dp),
+                                    leadingIcon = if (showOnlyRelatedEffective) {
+                                        {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = "只看与我相关",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (showOnlyRelatedEffective) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
-                                } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                ),
-                                label = {
-                                    Text(
-                                        text = "只看与我相关",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (showOnlyRelatedEffective) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            )
+                                )
+                            }
                             Text(
                                 text = "相关 $relatedInCategoryCount 条",
                                 style = MaterialTheme.typography.labelSmall,
@@ -724,17 +733,20 @@ private fun PortalQuickTile(
         "library" -> Icons.AutoMirrored.Rounded.MenuBook
         else -> Icons.Rounded.LockOpen
     }
-    val (bg, tint) = when (accentVariant % 3) {
-        0 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) to MaterialTheme.colorScheme.primary
-        1 -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f) to MaterialTheme.colorScheme.secondary
-        else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f) to MaterialTheme.colorScheme.tertiary
-    }
+    // SC-12 / SM-17：门户格统一为 surfaceContainerLowest + 0.55f 发丝线 + 克制单色图标底框（14dp / 10dp 圆角）。
+    val iconBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    val iconTint = MaterialTheme.colorScheme.primary
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(13.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            HaiyuEditorial.Hairline,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
         modifier = modifier
-            .clip(RoundedCornerShape(13.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClickLabel = "打开${portal.title}", onClick = onClick)
     ) {
         Column(
@@ -744,7 +756,7 @@ private fun PortalQuickTile(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
-                color = bg,
+                color = iconBg,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.size(34.dp)
             ) {
@@ -752,7 +764,7 @@ private fun PortalQuickTile(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = tint,
+                        tint = iconTint,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -790,20 +802,21 @@ private fun NoticeStreamCard(
     onOpenArticle: () -> Unit,
     onAddAsTask: () -> Unit
 ) {
+    // SM-16：消除硬编码亮琥珀色，改为主题语义 token（暗色模式自动适配）。
     val (tagBg, tagFg) = when (notice.categoryLabel) {
-        "考试/考核" -> Color(0xFFFFF0DB) to Color(0xFF9A3412)
+        "考试/考核" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         "选课/重修" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        "成绩/学籍" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        "成绩/学籍" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(13.dp),
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClickLabel = "在浏览器打开公告原文", onClick = onOpenArticle)
     ) {
         Column(
@@ -864,10 +877,10 @@ private fun NoticeStreamCard(
                 }
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(
                             role = Role.Button,
                             onClickLabel = "把这条公告记为作业或事务 DDL",

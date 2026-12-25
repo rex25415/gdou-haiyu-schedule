@@ -1,8 +1,14 @@
 package io.github.rex25415.haiyu.schedule.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,28 +19,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatterySaver
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,9 +93,14 @@ import io.github.rex25415.haiyu.schedule.reminder.formatDailyBriefingTimeLabel
 import io.github.rex25415.haiyu.schedule.ui.components.HaiyuCompactSegmentButton
 import io.github.rex25415.haiyu.schedule.ui.components.SecuritySettingsCard
 import io.github.rex25415.haiyu.schedule.ui.components.SettingSwitchRow
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
+import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import kotlinx.coroutines.delay
@@ -149,6 +163,7 @@ private fun EditorialSummaryTokenFlow(
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val placeables = measurables.map { it.measure(loose) }
         val maxW = constraints.maxWidth
+        val lineGapPx = 2.dp.roundToPx()
         data class Positioned(val p: Placeable, val x: Int, val y: Int)
         val positioned = mutableListOf<Positioned>()
         var lineIndex = 0
@@ -177,7 +192,7 @@ private fun EditorialSummaryTokenFlow(
             } else {
                 lineIndex += 1
                 if (lineIndex >= maxLines) break
-                cursorY += lineH
+                cursorY += lineH + lineGapPx
                 cursorX = 0
                 lineH = 0
                 positioned.add(Positioned(tok, 0, cursorY))
@@ -208,8 +223,14 @@ internal fun SettingsCategoryDirectoryRow(
     onToggle: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val reducedMotion = LocalReducedMotion.current
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+        },
         label = "settingsCategoryChevron"
     )
     val indexLabel = (category.ordinal + 1).toString().padStart(2, '0')
@@ -218,14 +239,20 @@ internal fun SettingsCategoryDirectoryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
+            .heightIn(min = 66.dp)
+            .background(if (expanded) colorScheme.primary.copy(alpha = 0.04f) else Color.Transparent)
             .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
             .clickable(
                 onClickLabel = if (expanded) "收起${category.title}" else "展开${category.title}",
                 role = Role.Button,
                 onClick = onToggle
             )
-            .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            .padding(
+                start = 16.dp,
+                end = 14.dp,
+                top = if (expanded) 12.dp else 10.dp,
+                bottom = if (expanded) 12.dp else 10.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -384,7 +411,7 @@ internal fun ScheduleDisplayCategoryBody(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            .padding(start = 16.dp, end = 14.dp, bottom = 16.dp)
     ) {
         SettingsSectionRule()
         Spacer(modifier = Modifier.height(10.dp))
@@ -502,12 +529,14 @@ internal fun RemindersCategoryBody(
         appNotificationsEnabled = notificationsEnabled,
         briefingChannelImportance = dailyBriefingChannelImportance
     )
+    val fontScale = LocalDensity.current.fontScale
     // 1.3× 大字号下 4 个「10分钟/15分钟…」并排会被选中的对勾挤到省略；改为 2×2 两行两列。
-    val reminderMinuteChunkSize = if (LocalDensity.current.fontScale > STACK_BUTTONS_FONT_SCALE_THRESHOLD) 2 else 4
+    val reminderMinuteChunkSize = if (fontScale > STACK_BUTTONS_FONT_SCALE_THRESHOLD) 2 else 4
+    val useSingleRowBriefingTimes = fontScale <= STACK_BUTTONS_FONT_SCALE_THRESHOLD
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            .padding(start = 16.dp, end = 14.dp, bottom = 16.dp)
     ) {
         SettingsSectionRule()
         Spacer(modifier = Modifier.height(10.dp))
@@ -581,6 +610,16 @@ internal fun RemindersCategoryBody(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Alarm,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .align(Alignment.Top)
+                            .padding(top = 2.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = "未开启系统「精准闹钟」权限",
@@ -609,7 +648,7 @@ internal fun RemindersCategoryBody(
         SettingsSectionOverline("每日课程简报")
         Spacer(modifier = Modifier.height(2.dp))
         SettingSwitchRow(
-            title = "开启定时简报（${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)}）",
+            title = "开启定时简报",
             subtitle = if (settings.dailyBriefingEnabled) {
                 "每日 ${formatDailyBriefingTimeLabel(settings.dailyBriefingMinuteOfDay)} 推送今日课程、考试与 DDL 摘要"
             } else {
@@ -688,34 +727,58 @@ internal fun RemindersCategoryBody(
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                // 5 个简报时刻预设分 3+2 两行展示，单选组挂在外层 Column 上（1/5），不按行拆组。
-                .selectableGroup()
-                .alpha(if (settings.dailyBriefingEnabled) 1f else INACTIVE_SEGMENT_ALPHA)
-        ) {
-            DAILY_BRIEFING_TIME_PRESET_MINUTES.chunked(3).forEach { rowPresets ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    rowPresets.forEach { minuteOfDay ->
-                        val selected = settings.dailyBriefingMinuteOfDay == minuteOfDay
-                        HaiyuCompactSegmentButton(
-                            label = formatDailyBriefingTimeLabel(minuteOfDay),
-                            selected = selected,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (!selected) {
-                                    onUpdateSettings { it.copy(dailyBriefingMinuteOfDay = minuteOfDay) }
-                                }
+        if (useSingleRowBriefingTimes) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup()
+                    .alpha(if (settings.dailyBriefingEnabled) 1f else INACTIVE_SEGMENT_ALPHA)
+            ) {
+                DAILY_BRIEFING_TIME_PRESET_MINUTES.forEach { minuteOfDay ->
+                    val selected = settings.dailyBriefingMinuteOfDay == minuteOfDay
+                    BriefingTimeCompactChip(
+                        label = formatDailyBriefingTimeLabel(minuteOfDay),
+                        selected = selected,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (!selected) {
+                                onUpdateSettings { it.copy(dailyBriefingMinuteOfDay = minuteOfDay) }
                             }
-                        )
-                    }
-                    repeat(3 - rowPresets.size) {
-                        Spacer(modifier = Modifier.weight(1f))
+                        }
+                    )
+                }
+            }
+        } else {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 放大字号下 5 个简报时刻预设分 3+2 两行展示，单选组挂在外层 Column 上（1/5），不按行拆组。
+                    .selectableGroup()
+                    .alpha(if (settings.dailyBriefingEnabled) 1f else INACTIVE_SEGMENT_ALPHA)
+            ) {
+                DAILY_BRIEFING_TIME_PRESET_MINUTES.chunked(3).forEach { rowPresets ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(SETTINGS_SEGMENT_SPACING),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        rowPresets.forEach { minuteOfDay ->
+                            val selected = settings.dailyBriefingMinuteOfDay == minuteOfDay
+                            HaiyuCompactSegmentButton(
+                                label = formatDailyBriefingTimeLabel(minuteOfDay),
+                                selected = selected,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (!selected) {
+                                        onUpdateSettings { it.copy(dailyBriefingMinuteOfDay = minuteOfDay) }
+                                    }
+                                }
+                            )
+                        }
+                        repeat(3 - rowPresets.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -780,6 +843,9 @@ internal fun DailyBriefingPreviewDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -793,8 +859,11 @@ internal fun DailyBriefingPreviewDialog(
                 )
                 Text(
                     text = "下次简报预览",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 )
             }
         },
@@ -894,7 +963,7 @@ internal fun PrivacySecurityCategoryBody(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                .padding(start = 16.dp, end = 14.dp, bottom = 14.dp)
         ) {
             SettingsSectionRule()
             Spacer(modifier = Modifier.height(10.dp))
@@ -902,28 +971,26 @@ internal fun PrivacySecurityCategoryBody(
             Spacer(modifier = Modifier.height(2.dp))
             SettingSwitchRow(
                 title = "进入学业页时隐藏成绩与 GPA",
-                subtitle = "开启后打开「学业 → 成绩」会先显示“成绩已隐藏”，点「本次显示」才临时展示；离开成绩页、切到后台或重新打开后会自动恢复隐藏。",
+                subtitle = "打开「学业 → 成绩」时先隐藏，点「本次显示」临时查看；离开或回后台后自动恢复。",
                 checked = settings.privacyShieldGrades,
                 onCheckedChange = { v ->
                     onUpdateSettings { it.copy(privacyShieldGrades = v) }
                 }
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(13.dp)
-                        .padding(top = 2.dp)
+                    modifier = Modifier.size(13.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "仅本机界面遮罩，不是加密：适合教室、地铁等公共场合快速挡一下；截图、录屏、分享或投屏仍请自行注意。",
+                    text = "仅界面遮罩而非加密，截图录屏或投屏时请自行注意。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -933,7 +1000,7 @@ internal fun PrivacySecurityCategoryBody(
         SecuritySettingsCard(
             settings = settings,
             onUpdateSettings = onUpdateSettings,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            modifier = Modifier.padding(start = 16.dp, end = 14.dp, bottom = 16.dp)
         )
     }
 }
@@ -954,7 +1021,7 @@ internal fun CampusTermCategoryBody(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            .padding(start = 16.dp, end = 14.dp, bottom = 16.dp)
     ) {
         SettingsSectionRule()
         Spacer(modifier = Modifier.height(10.dp))
@@ -975,11 +1042,12 @@ internal fun CampusTermCategoryBody(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "${settings.campus.label}：${settings.campus.shortDesc}",
+            text = formatCampusDescTwoLines(settings.campus),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = 18.sp,
             modifier = Modifier.padding(horizontal = 2.dp)
         )
         Spacer(modifier = Modifier.height(10.dp))
@@ -995,7 +1063,7 @@ internal fun CampusTermCategoryBody(
                     onClickLabel = "选择开学第一周星期一",
                     onClick = onOpenDatePicker
                 )
-                .padding(horizontal = 2.dp, vertical = 6.dp),
+                .padding(start = 2.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1032,7 +1100,7 @@ internal fun CampusTermCategoryBody(
                     onClickLabel = "编辑学期名称与总周数",
                     onClick = onOpenTermMeta
                 )
-                .padding(horizontal = 2.dp, vertical = 6.dp),
+                .padding(start = 2.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1105,24 +1173,39 @@ internal fun AppearanceBackupAboutCategoryBody(
     onOpenFeedback: () -> Unit,
     autoBackupCount: Int = 0
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val previewScheme = remember(settings.themePalette, darkSurface) {
+        haiYuColorScheme(settings.themePalette, isDark = darkSurface)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            .padding(start = 16.dp, end = 14.dp, bottom = 16.dp)
     ) {
         SettingsSectionRule()
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsSectionOverline("外观与工具")
         Spacer(modifier = Modifier.height(4.dp))
         val hasBg = settings.scheduleBgFileName.isNotBlank()
         WorkbenchDirectoryRow(
-            icon = Icons.Rounded.Palette,
+            icon = Icons.Outlined.Palette,
             title = "主题装扮与课表壁纸",
             subtitle = "${settings.themePalette.label} · ${settings.darkMode.label} · ${if (hasBg) "已设自定义壁纸" else "默认背景"}",
             showBadge = false,
+            trailingPreview = {
+                ThemePaletteDotTriplet(
+                    background = previewScheme.background,
+                    primary = previewScheme.primary,
+                    tertiary = previewScheme.tertiary,
+                    ringColor = colorScheme.surfaceContainerLowest
+                )
+            },
             onClick = onOpenAppearance
         )
         SettingsSwitchRowRule()
         WorkbenchDirectoryRow(
-            icon = Icons.Rounded.Widgets,
+            icon = Icons.Outlined.Widgets,
             title = "桌面小组件与数据备份",
             subtitle = backupDirectorySubtitle(autoBackupCount),
             showBadge = false,
@@ -1130,7 +1213,7 @@ internal fun AppearanceBackupAboutCategoryBody(
         )
         SettingsSwitchRowRule()
         WorkbenchDirectoryRow(
-            icon = Icons.Rounded.SystemUpdate,
+            icon = Icons.Outlined.SystemUpdate,
             title = "应用更新、分享与开源合规",
             subtitle = if (availableUpdate != null) {
                 "发现新版本 v${availableUpdate.versionName} · 点击升级"
@@ -1142,7 +1225,7 @@ internal fun AppearanceBackupAboutCategoryBody(
         )
         SettingsSwitchRowRule()
         WorkbenchDirectoryRow(
-            icon = Icons.Rounded.BugReport,
+            icon = Icons.Rounded.ChatBubbleOutline,
             title = "问题反馈、诊断与建议",
             subtitle = if (AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER.isNotBlank()) {
                 "QQ 交流群 ${AppUpdateManager.FEEDBACK_QQ_GROUP_NUMBER} · 闲聊、诊断与建议"
@@ -1225,6 +1308,7 @@ internal fun WorkbenchDirectoryRow(
     title: String,
     subtitle: String,
     showBadge: Boolean,
+    trailingPreview: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -1237,7 +1321,7 @@ internal fun WorkbenchDirectoryRow(
                 onClickLabel = title,
                 onClick = onClick
             )
-            .padding(vertical = 9.dp, horizontal = 2.dp),
+            .padding(start = 2.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -1275,6 +1359,10 @@ internal fun WorkbenchDirectoryRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (trailingPreview != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            trailingPreview()
+        }
         Spacer(modifier = Modifier.width(6.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -1283,4 +1371,136 @@ internal fun WorkbenchDirectoryRow(
             modifier = Modifier.size(17.dp)
         )
     }
+}
+
+/** SM-07：1.0× 单行放下 5 个简报预设时刻，选中态用底部 2dp 墨绿微条替代对勾，消除 3+2 右侧空洞。 */
+@Composable
+private fun BriefingTimeCompactChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val reducedMotion = LocalReducedMotion.current
+    val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    val targetBg = when {
+        selected && darkSurface -> colorScheme.primaryContainer
+        selected -> colorScheme.primary.copy(alpha = 0.12f)
+        else -> colorScheme.surfaceContainerLow
+    }
+    val targetFg = when {
+        selected && darkSurface -> colorScheme.onPrimaryContainer
+        selected -> colorScheme.primary
+        else -> colorScheme.onSurface
+    }
+    val bgColor by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = if (reducedMotion) snap() else tween(160, easing = HaiyuMotion.TideEaseOut),
+        label = "briefingChipBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = targetFg,
+        animationSpec = if (reducedMotion) snap() else tween(160, easing = HaiyuMotion.TideEaseOut),
+        label = "briefingChipFg"
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = bgColor,
+            shape = shape,
+            border = BorderStroke(
+                if (selected) 1.dp else 0.7.dp,
+                if (selected) colorScheme.primary.copy(alpha = if (darkSurface) 0.9f else 0.55f)
+                else colorScheme.outlineVariant.copy(alpha = 0.75f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 36.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = fgColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 3.dp)
+                            .width(16.dp)
+                            .height(2.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** SM-10：3 个重叠的 10dp 当前配色预览微点（纸底 + 主色 + 赭陶/第三强调色）。 */
+@Composable
+private fun ThemePaletteDotTriplet(
+    background: Color,
+    primary: Color,
+    tertiary: Color,
+    ringColor: Color
+) {
+    Box(
+        modifier = Modifier
+            .width(24.dp)
+            .height(12.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(background)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = 7.dp)
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(primary)
+                .border(1.dp, ringColor, CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = 14.dp)
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(tertiary)
+                .border(1.dp, ringColor, CircleShape)
+        )
+    }
+}
+
+/** SM-09：校区错峰作息显式分为 2 行，避免「3-4节」与具体时刻被自动换行劈开。 */
+private fun formatCampusDescTwoLines(campus: GdouCampus): String = when (campus) {
+    GdouCampus.HUGUANG -> "广学楼 / 明德楼（其余教学楼按常规作息）\n错峰：3-4 节 10:05–11:35 · 7-8 节 16:25–17:50"
+    GdouCampus.HAIBIN -> "实验楼 / 实+房号 / 球场与方位场地\n错峰：3-4 节 10:05–11:35 · 7-8 节 16:25–17:50"
+    GdouCampus.YANGJIANG -> "慎思楼 3-4 节 10:25–12:00 · 非慎思楼 10:10–11:40\n错峰：全校区 7-8 节 16:20–17:55"
 }

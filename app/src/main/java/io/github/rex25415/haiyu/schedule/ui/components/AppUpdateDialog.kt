@@ -14,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Share
@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.BuildConfig
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.update.ApkDownloadResult
 import io.github.rex25415.haiyu.schedule.update.ApkInstallerLaunchResult
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
@@ -141,6 +143,9 @@ fun AppUpdateDialog(
         onDismissRequest = {
             if (!isDownloading) onDismiss()
         },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
         icon = {
             Icon(
                 imageVector = Icons.Rounded.SystemUpdate,
@@ -150,7 +155,14 @@ fun AppUpdateDialog(
         },
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("发现新版本 v${release.versionName}", fontWeight = FontWeight.Bold)
+                Text(
+                    "发现新版本 v${release.versionName}",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -292,13 +304,15 @@ fun AppUpdateDialog(
                         Text("下载主页", fontSize = 12.sp)
                     }
                     if (!isDownloading && downloadedFile == null) {
-                        FilledTonalButton(
+                        TextButton(
                             onClick = {
                                 onIgnoreVersion(release.versionName)
                                 onDismiss()
                             },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
                             Text("忽略此版本", fontSize = 12.sp)
                         }
@@ -306,6 +320,7 @@ fun AppUpdateDialog(
                 }
 
                 if (!isDownloading && (onShareApp != null || onOpenFeedback != null)) {
+                    EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -337,7 +352,7 @@ fun AppUpdateDialog(
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("反馈建议", fontSize = 12.sp)
                             }

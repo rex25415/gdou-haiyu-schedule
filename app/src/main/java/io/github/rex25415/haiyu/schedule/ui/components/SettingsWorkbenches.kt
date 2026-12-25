@@ -2,16 +2,24 @@ package io.github.rex25415.haiyu.schedule.ui.components
 
 import android.appwidget.AppWidgetProvider
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,13 +35,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.HideImage
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
@@ -80,10 +92,15 @@ import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.SignatureTrustState
 import io.github.rex25415.haiyu.schedule.update.SignatureVerificationResult
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSlidingTabRow
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
-import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
 import io.github.rex25415.haiyu.schedule.ui.theme.haiYuColorScheme
 import io.github.rex25415.haiyu.schedule.ui.theme.isDarkSurfaceScheme
 import io.github.rex25415.haiyu.schedule.widget.CompactSquareWidgetProvider
@@ -103,23 +120,33 @@ internal fun HaiyuCompactSegmentButton(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val reducedMotion = LocalReducedMotion.current
     val shape = RoundedCornerShape(10.dp)
+    val colorAnimSpec = if (reducedMotion) snap<Color>() else tween(160, easing = HaiyuMotion.TideEaseOut)
     // 暗色选中态不再整块铺亮 primary（避免选中分段与主 CTA 同级高亮），改用容器色 + 1dp primary 描边；
     // 浅色沿用 primary / onPrimary。未选中两套主题都保持 surfaceContainerLow + outlineVariant。
-    val containerColor = when {
+    val targetContainer = when {
         selected && darkSurface -> colorScheme.primaryContainer
         selected -> colorScheme.primary
         else -> colorScheme.surfaceContainerLow
     }
-    val contentColor = when {
+    val targetContent = when {
         selected && darkSurface -> colorScheme.onPrimaryContainer
         selected -> colorScheme.onPrimary
         else -> colorScheme.onSurface
     }
-    val border = when {
-        selected && darkSurface -> BorderStroke(1.dp, colorScheme.primary)
-        selected -> null
-        else -> BorderStroke(0.8.dp, colorScheme.outlineVariant)
+    val targetBorder = when {
+        selected && darkSurface -> colorScheme.primary
+        selected -> Color.Transparent
+        else -> colorScheme.outlineVariant
+    }
+    val containerColor by animateColorAsState(targetValue = targetContainer, animationSpec = colorAnimSpec, label = "segBtnBg")
+    val contentColor by animateColorAsState(targetValue = targetContent, animationSpec = colorAnimSpec, label = "segBtnFg")
+    val borderColor by animateColorAsState(targetValue = targetBorder, animationSpec = colorAnimSpec, label = "segBtnBorder")
+    val border = if (selected && !darkSurface) {
+        null
+    } else {
+        BorderStroke(if (selected && darkSurface) 1.dp else 0.8.dp, borderColor)
     }
     // v5 a11y：外层 48dp 可点区 + selectable(role=RadioButton)，内层保持 36dp 视觉胶囊居中，
     // 这样触控达标（原 Surface(onClick) 的 minimumInteractive 被 height(36.dp) 钳死）且视觉不回归。
@@ -150,14 +177,34 @@ internal fun HaiyuCompactSegmentButton(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
+                AnimatedVisibility(
+                    visible = selected,
+                    enter = if (reducedMotion) {
+                        fadeIn(animationSpec = snap())
+                    } else {
+                        fadeIn(tween(140, easing = HaiyuMotion.TideEaseOut)) + scaleIn(
+                            initialScale = 0.72f,
+                            animationSpec = tween(160, easing = HaiyuMotion.TideEaseOut)
+                        )
+                    },
+                    exit = if (reducedMotion) {
+                        fadeOut(animationSpec = snap())
+                    } else {
+                        fadeOut(tween(90, easing = HaiyuMotion.TideExit)) + scaleOut(
+                            targetScale = 0.72f,
+                            animationSpec = tween(90, easing = HaiyuMotion.TideExit)
+                        )
+                    }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
                 }
                 Text(
                     text = label,
@@ -174,8 +221,8 @@ internal fun HaiyuCompactSegmentButton(
 }
 
 /**
- * 统一的无框柔底胶囊分段切换条（用于教务中心、学业中心顶部），
- * 以低饱和轨道槽 + 轻阴影浮起选中块替代传统粗描边边框，与全站柔和卡片风格保持一致。
+ * 统一的无框柔底胶囊分段切换条（用于教务中心、学业中心顶部）：
+ * 直接委托复用 Wave 1 的 [EditorialSlidingTabRow]（保持既有签名兼容，严守 V5ThemeA11yTest 对比度语义）。
  */
 @Composable
 fun HaiyuSoftSegmentedTabRow(
@@ -184,85 +231,12 @@ fun HaiyuSoftSegmentedTabRow(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val darkSurface = colorScheme.isDarkSurfaceScheme()
-    // 浅色沿用白色浮起胶囊 + primary 字；暗色下 surfaceContainerLowest 已抬成卡片色，
-    // 选中胶囊改用 primaryContainer + onPrimaryContainer（与日视图选中日同一先例），
-    // 既有别于轨道（约 1.6–1.8:1 的色块边界），又不与主 CTA 的实心 primary 抢层级。
-    val selectedPillColor = if (darkSurface) colorScheme.primaryContainer else colorScheme.surfaceContainerLowest
-    val selectedTextColor = if (darkSurface) colorScheme.onPrimaryContainer else colorScheme.primary
-    val pillShape = RoundedCornerShape(11.dp)
-    Surface(
-        color = colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(14.dp),
+    EditorialSlidingTabRow(
+        tabs = options,
+        selectedIndex = selectedIndex,
+        onSelect = onSelect,
         modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 3.dp)
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            options.forEachIndexed { idx, label ->
-                val selected = idx == selectedIndex
-                val bgColor = animateColorAsState(
-                    targetValue = if (selected) selectedPillColor else Color.Transparent,
-                    animationSpec = tween(durationMillis = 160),
-                    label = "segBg_$idx"
-                ).value
-                val textColor = animateColorAsState(
-                    targetValue = if (selected) selectedTextColor else colorScheme.onSurfaceVariant,
-                    animationSpec = tween(durationMillis = 160),
-                    label = "segFg_$idx"
-                ).value
-                // 每项 48dp 可点区（外层轨道 48dp、内层视觉胶囊 40dp），读屏报 Tab + 已选中/未选中。
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(pillShape)
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            onClick = { onSelect(idx) }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        color = bgColor,
-                        shadowElevation = if (selected) 1.5.dp else 0.dp,
-                        shape = pillShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 40.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 40.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = textColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -277,29 +251,30 @@ internal fun SettingSwitchRow(
     // 选中：primaryContainer 轨道 + primary 滑块；未选中：surfaceContainerHighest 轨道 +
     // onSurfaceVariant 滑块 + outline 描边（浅/暗都按当前主题色相取值）。
     val colorScheme = MaterialTheme.colorScheme
+    // SM-08：柔化关闭态边框为 outlineVariant（不改动全局 colorScheme.outline token，严守 V5ThemeA11yTest）。
     val switchColors = SwitchDefaults.colors(
         checkedThumbColor = colorScheme.primary,
         checkedTrackColor = colorScheme.primaryContainer,
         checkedBorderColor = Color.Transparent,
         checkedIconColor = colorScheme.onPrimary,
-        uncheckedThumbColor = colorScheme.onSurfaceVariant,
-        uncheckedTrackColor = colorScheme.surfaceContainerHighest,
-        uncheckedBorderColor = colorScheme.outline,
+        uncheckedThumbColor = colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+        uncheckedTrackColor = colorScheme.surfaceContainerHigh,
+        uncheckedBorderColor = colorScheme.outlineVariant,
         uncheckedIconColor = colorScheme.onSurfaceVariant
     )
-    // v5 a11y：整行 toggleable(role=Switch) 合并标题/副标题/状态，Switch 只负责视觉（onCheckedChange=null），
-    // 避免出现两个可点节点或读屏只念“开关 已开启”而没有名称。
+    // v5 a11y + SM-21：先圆角裁切再 toggleable，水波纹边缘柔和不呈直角；Switch 自身仅负责视觉。
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(HaiyuEditorial.SmallRadius))
             .toggleable(
                 value = checked,
                 enabled = enabled,
                 role = Role.Switch,
                 onValueChange = onCheckedChange
             )
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -321,38 +296,13 @@ internal fun SettingSwitchRow(
     }
 }
 
-/** 底部弹层页眉：潮汐小签 + overline + serif 标题，与设置目录页头同一套 Coastal Editorial 刊头语言。 */
+/** 底部弹层页眉：统一委托复用 Wave 1 的 [EditorialSheetHeader]。 */
 @Composable
 private fun WorkbenchSheetHeader(
     overline: String,
     title: String
 ) {
-    // 22sp（1.3× 时收到 19sp）：最长标题「应用更新、开源与隐私合规」在窄屏大字号下也不掉孤字。
-    val isLargeFont = LocalDensity.current.fontScale > 1.1f
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            HaiyuTideMark(
-                modifier = Modifier
-                    .width(22.dp)
-                    .height(8.dp),
-                color = MaterialTheme.colorScheme.primary,
-                alpha = 0.85f,
-                strokeWidth = 1.05.dp
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            EditorialOverline(text = overline)
-        }
-        Spacer(modifier = Modifier.height(5.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontSize = if (isLargeFont) 19.sp else 22.sp,
-                lineHeight = if (isLargeFont) 26.sp else 28.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
+    EditorialSheetHeader(overline = overline, title = title)
 }
 
 /** 弹层内的小节眉题（sans overline）。 */
@@ -394,6 +344,9 @@ fun AppearanceWorkbenchSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialSheetShape,
+        dragHandle = { EditorialDragHandle() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -616,26 +569,86 @@ private fun PaletteTicketRow(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // SM-06：64×44dp 微缩课表预览卡片 Swatch（零硬编码，动态读取 haiYuColorScheme）。
         Surface(
             color = preview.background,
-            shape = CircleShape,
+            shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
             border = BorderStroke(
-                HaiyuEditorial.Hairline,
-                if (selected) {
-                    colorScheme.primary.copy(alpha = 0.7f)
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) {
+                    colorScheme.primary
                 } else {
-                    colorScheme.outlineVariant.copy(alpha = 0.9f)
+                    colorScheme.outlineVariant.copy(alpha = 0.85f)
                 }
             ),
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(width = 64.dp, height = 44.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 22.dp, height = 3.dp)
+                            .clip(CircleShape)
+                            .background(preview.onSurface.copy(alpha = 0.72f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(preview.tertiary)
+                    )
+                }
+                Surface(
+                    color = preview.surfaceContainerLowest,
+                    shape = RoundedCornerShape(5.dp),
                     modifier = Modifier
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(preview.primary)
-                )
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 3.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(preview.primary)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.9f)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(preview.primaryContainer)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.65f)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(preview.secondaryContainer)
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -741,6 +754,9 @@ fun WidgetsBackupWorkbenchSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialSheetShape,
+        dragHandle = { EditorialDragHandle() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -818,25 +834,49 @@ fun WidgetsBackupWorkbenchSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                OutlinedButton(
-                                    onClick = {
-                                        val outcome = WidgetScheduleHelper.requestPinWidget(
-                                            context = context,
-                                            providerClass = entry.providerClass,
-                                            requestCode = entry.requestCode
-                                        )
-                                        pinFeedback = when (outcome) {
-                                            PinWidgetOutcome.REQUESTED ->
-                                                true to "已向桌面发起添置「${entry.title}（${entry.sizeBadge}）」，请在系统弹窗确认。"
-                                            PinWidgetOutcome.UNSUPPORTED_LAUNCHER,
-                                            PinWidgetOutcome.FAILED ->
-                                                false to "当前桌面暂不支持应用内添置，请长按桌面空白处 →「小组件」查找「海屿${entry.title}」。"
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+                                val pinShape = RoundedCornerShape(HaiyuEditorial.PillRadius)
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(pinShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "把${entry.title}放到桌面"
+                                        ) {
+                                            val outcome = WidgetScheduleHelper.requestPinWidget(
+                                                context = context,
+                                                providerClass = entry.providerClass,
+                                                requestCode = entry.requestCode
+                                            )
+                                            pinFeedback = when (outcome) {
+                                                PinWidgetOutcome.REQUESTED ->
+                                                    true to "已向桌面发起添置「${entry.title}（${entry.sizeBadge}）」，请在系统弹窗确认。"
+                                                PinWidgetOutcome.UNSUPPORTED_LAUNCHER,
+                                                PinWidgetOutcome.FAILED ->
+                                                    false to "当前桌面暂不支持应用内添置，请长按桌面空白处 →「小组件」查找「海屿${entry.title}」。"
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text("放到桌面", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = pinShape,
+                                        modifier = Modifier.heightIn(min = 32.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "放到桌面",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             if (idx != widgetCatalog.lastIndex) {
@@ -940,7 +980,7 @@ fun WidgetsBackupWorkbenchSheet(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "加密导出全量备份（密码保护）",
@@ -957,7 +997,7 @@ fun WidgetsBackupWorkbenchSheet(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = if (undoSnapshotSummary == null) {
@@ -976,30 +1016,69 @@ fun WidgetsBackupWorkbenchSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedButton(
-                        onClick = onOpenAutoBackup,
+                }
+            }
+
+            // SM-12：数据时光机拆为独立 EditorialCard 导航行，降低备份卡按钮密度并区分语义图标。
+            EditorialCard(
+                shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(HaiyuEditorial.CardRadius))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "打开数据时光机"
+                    ) { onOpenAutoBackup() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .padding(horizontal = HaiyuEditorial.CardPadding, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "数据时光机 · $autoBackupCount 份自动快照",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            text = "数据时光机",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = "$autoBackupCount 份自动快照 · 查看差异并恢复（最多保留 12 份）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = "数据时光机保留最近 12 份自动快照（每日首次打开、批量覆盖前与手动备份）；可先看差异预览再恢复到任一版本，恢复前会自动另存当前状态；正在恢复的目标快照不会被淘汰。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
+            EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            WorkbenchSectionLabel("数据重置")
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1014,6 +1093,10 @@ fun WidgetsBackupWorkbenchSheet(
                 OutlinedButton(
                     onClick = { onDismiss(); onRequestClearData() },
                     modifier = Modifier.weight(1f),
+                    border = BorderStroke(
+                        HaiyuEditorial.Hairline,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    ),
                     shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                 ) {
                     Icon(
@@ -1058,6 +1141,9 @@ fun AboutUpdateWorkbenchSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialSheetShape,
+        dragHandle = { EditorialDragHandle() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -1153,7 +1239,7 @@ fun AboutUpdateWorkbenchSheet(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
                         ) {
-                            Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("反馈与诊断", fontSize = 12.5.sp)
                         }

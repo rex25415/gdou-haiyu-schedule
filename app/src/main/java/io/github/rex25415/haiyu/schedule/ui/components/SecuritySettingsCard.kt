@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.rex25415.haiyu.schedule.model.AppSettings
 import io.github.rex25415.haiyu.schedule.ui.isDeviceSecureNow
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 
 private val APP_LOCK_GRACE_OPTIONS = listOf(
@@ -147,28 +147,11 @@ fun SecuritySettingsCard(
     // 宽限期只在应用锁已开启且设备仍有安全锁屏时才有意义；否则整块隐藏，避免「假生效」的静默写入。
     val graceUsable = settings.appLockEnabled && deviceSecure
 
-    // 不再自带 Card 外框：直接续在目录的纸面卡里，用一条发丝线 + serif 小节标题分节。
+    // 不再自带 Card 外框：直接续在目录的纸面卡里，用发丝线 + EditorialOverline 与上半节语法统一（不与父标题重名）。
     Column(modifier = modifier.fillMaxWidth()) {
         EditorialHairline(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Rounded.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(17.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "隐私与安全",
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 18.sp,
-                    lineHeight = 24.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+        Spacer(modifier = Modifier.height(10.dp))
+        EditorialOverline(text = "应用锁与系统保护")
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = "使用系统锁屏或生物识别验证，不保存独立密码；验证前隐藏内容。",
