@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -64,10 +68,79 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedCourseTime
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal fun filterCoursesForSearch(
+    courses: List<CourseItem>,
+    query: String,
+    onlyWeek: Int? = null
+): List<CourseItem> {
+    val q = query.trim()
+    return courses.filter { c ->
+        val matchesWeek = onlyWeek == null || onlyWeek in c.weeks
+        val matchesQuery = q.isEmpty() ||
+            c.name.contains(q, ignoreCase = true) ||
+            c.teacher.contains(q, ignoreCase = true) ||
+            c.location.contains(q, ignoreCase = true)
+        matchesWeek && matchesQuery
+    }.sortedWith(
+        compareBy<CourseItem> { it.dayOfWeek }
+            .thenBy { it.startSection }
+            .thenBy { it.name }
+    )
+}
+
+@Composable
+private fun CourseSearchSoftChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    isToggle: Boolean = false
+) {
+    val colors = gradeNatureChipColors(selected = selected, scheme = MaterialTheme.colorScheme)
+    val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
+    Surface(
+        color = colors.container,
+        contentColor = colors.content,
+        shape = shape,
+        border = BorderStroke(HaiyuEditorial.Hairline, colors.border),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .selectable(
+                selected = selected,
+                role = if (isToggle) Role.Checkbox else Role.RadioButton,
+                onClick = onClick
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = colors.checkTint,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CourseSearchBottomSheet(
     courses: List<CourseItem>,
@@ -76,10 +149,12 @@ fun CourseSearchBottomSheet(
     isDark: Boolean,
     onDismiss: () -> Unit,
     onSelectCourse: (CourseItem) -> Unit,
-    onJumpToWeek: (Int) -> Unit
+    onJumpToWeek: (Int) -> Unit,
+    selectedWeek: Int? = null
 ) {
     var query by remember { mutableStateOf("") }
     var groupByCourse by remember { mutableStateOf(true) }
+    var onlyCurrentWeek by remember(selectedWeek) { mutableStateOf(false) }
     val distinctCourseCount = remember(courses) { courses.map { it.name.trim() }.distinct().size }
     val totalCredits = remember(courses) {
         val creditMap = LinkedHashMap<String, Double>()
@@ -92,21 +167,11 @@ fun CourseSearchBottomSheet(
         }
         creditMap.values.sum()
     }
-    val filtered = remember(courses, query) {
-        val q = query.trim()
-        val list = if (q.isEmpty()) {
-            courses
-        } else {
-            courses.filter { c ->
-                c.name.contains(q, ignoreCase = true) ||
-                    c.teacher.contains(q, ignoreCase = true) ||
-                    c.location.contains(q, ignoreCase = true)
-            }
-        }
-        list.sortedWith(
-            compareBy<CourseItem> { it.dayOfWeek }
-                .thenBy { it.startSection }
-                .thenBy { it.name }
+    val filtered = remember(courses, query, onlyCurrentWeek, selectedWeek) {
+        filterCoursesForSearch(
+            courses = courses,
+            query = query,
+            onlyWeek = if (onlyCurrentWeek) selectedWeek else null
         )
     }
     val groupedCourses = remember(filtered) {
@@ -152,33 +217,31 @@ fun CourseSearchBottomSheet(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup()
+            ) {
+                CourseSearchSoftChip(
+                    label = "按课程聚合 (${groupedCourses.size}门)",
                     selected = groupByCourse,
-                    onClick = { groupByCourse = true },
-                    leadingIcon = if (groupByCourse) {
-                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                    } else null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    label = { Text("按课程聚合 (${groupedCourses.size}门)", fontSize = 11.5.sp, fontWeight = if (groupByCourse) FontWeight.Bold else FontWeight.Medium) }
+                    onClick = { groupByCourse = true }
                 )
-                FilterChip(
+                CourseSearchSoftChip(
+                    label = "按排课展开 (${filtered.size}条)",
                     selected = !groupByCourse,
-                    onClick = { groupByCourse = false },
-                    leadingIcon = if (!groupByCourse) {
-                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                    } else null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    label = { Text("按排课展开 (${filtered.size}条)", fontSize = 11.5.sp, fontWeight = if (!groupByCourse) FontWeight.Bold else FontWeight.Medium) }
+                    onClick = { groupByCourse = false }
                 )
+                if (selectedWeek != null) {
+                    CourseSearchSoftChip(
+                        label = "仅看第${selectedWeek}周",
+                        selected = onlyCurrentWeek,
+                        onClick = { onlyCurrentWeek = !onlyCurrentWeek },
+                        isToggle = true
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
@@ -186,6 +249,19 @@ fun CourseSearchBottomSheet(
                 onValueChange = { query = it },
                 placeholder = { Text("搜课程名、任课教师或教室...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { query = "" },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "清空搜索"
+                            )
+                        }
+                    }
+                } else null,
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -779,6 +855,9 @@ fun DaySelectorRow(selectedDay: Int, onSelect: (Int) -> Unit) {
     }
 }
 
+private val WEEK_RANGE_REGEX = Regex("(\\d+)\\s*[-~～]\\s*(\\d+)")
+private val WEEK_SINGLE_REGEX = Regex("(\\d+)")
+
 /**
  * 解析手动加课输入的周次表达式（支持 "1-16"、"1-15(单)"、"2,4,6-8" 等格式）。
  */
@@ -788,8 +867,8 @@ internal fun parseWeeksExpression(expr: String, maxWeeks: Int): List<Int> {
     val upperLimit = maxWeeks.coerceAtLeast(30)
     for (g in groups) {
         val item = g.trim()
-        val range = Regex("(\\d+)\\s*[-~～]\\s*(\\d+)").find(item)
-        val single = Regex("(\\d+)").find(item)
+        val range = WEEK_RANGE_REGEX.find(item)
+        val single = WEEK_SINGLE_REGEX.find(item)
         val odd = item.contains("单")
         val even = item.contains("双")
         if (range != null) {
