@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +48,31 @@ import io.github.rex25415.haiyu.schedule.data.ResolvedExamGridBlock
 import io.github.rex25415.haiyu.schedule.ui.components.DetailInfoRow
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+
+internal fun examCountdownBadgeColors(isDark: Boolean): Pair<Color, Color> =
+    if (isDark) Color(0xFFF59E0B) to Color(0xFF3E1C00) else Color(0xFFB45309) to Color.White
+
+internal fun splitExamDetailTitle(courseName: String, examType: String): Pair<String, String> {
+    val trimmedName = courseName.trim().ifBlank { "考试" }
+    val trimmedType = examType.trim().ifBlank { "考试" }
+    // If courseName itself carries a trailing parenthetical exam-type suffix, split it cleanly to the subtitle.
+    val match = EXAM_TRAILING_TYPE_REGEX.find(trimmedName)
+    if (match != null) {
+        val cleanTitle = trimmedName.substring(0, match.range.first).trim()
+        val suffix = match.groupValues[1].trim()
+        if (cleanTitle.isNotBlank() && suffix.isNotBlank()) {
+            val combinedType = if (trimmedType != "考试" && !trimmedType.contains(suffix)) {
+                "$trimmedType · $suffix"
+            } else {
+                suffix
+            }
+            return cleanTitle to combinedType
+        }
+    }
+    return trimmedName to trimmedType
+}
+
+private val EXAM_TRAILING_TYPE_REGEX = Regex("""[（(]([^()（）]*(?:考试|考查|闭卷|开卷|补考|缓考|期末|期中)[^()（）]*)[)）]\s*$""")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,22 +141,23 @@ internal fun ScheduleAllWeekExamsSheet(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
+                                    val (badgeBg, badgeFg) = examCountdownBadgeColors(isDark)
                                     Surface(
-                                        color = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
+                                        color = badgeBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
                                         Text(
                                             text = badgeText,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White,
+                                            color = badgeFg,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "${GdouTimeRules.dayOfWeekLabel(exBlock.dayOfWeek)} ${exBlock.date.monthValue}月${exBlock.date.dayOfMonth}日 · ${exBlock.startTime}-${exBlock.endTime}",
+                                    text = "${GdouTimeRules.dayOfWeekLabel(exBlock.dayOfWeek)} ${exBlock.date.monthValue}月${exBlock.date.dayOfMonth}日 · ${exBlock.startTime}–${exBlock.endTime}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = (if (isDark) Color(0xFFFFE4BE) else Color(0xFF78350F)).copy(alpha = 0.85f)
                                 )
@@ -157,6 +185,7 @@ internal fun ScheduleAllWeekExamsSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ScheduleExamDetailDialog(
     exBlock: ResolvedExamGridBlock,
@@ -167,9 +196,37 @@ internal fun ScheduleExamDetailDialog(
     val ex = exBlock.exam
     val daysLeft = ChronoUnit.DAYS.between(today, exBlock.date)
     val countdownLabel = examCountdownLabel(daysLeft)
+    val (displayTitle, displayExamType) = remember(ex.courseName, ex.examType) {
+        splitExamDetailTitle(ex.courseName, ex.examType)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${ex.courseName}（${ex.examType.ifBlank { "考试" }}）") },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = displayTitle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = displayExamType,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
@@ -188,7 +245,7 @@ internal fun ScheduleExamDetailDialog(
                 DetailInfoRow(
                     icon = Icons.Rounded.AccessTime,
                     label = "考试时间",
-                    value = ex.examTimeRaw.ifBlank { "${exBlock.date} ${exBlock.startTime}-${exBlock.endTime}" }
+                    value = ex.examTimeRaw.ifBlank { "${exBlock.date} ${exBlock.startTime}–${exBlock.endTime}" }
                 )
                 DetailInfoRow(
                     icon = Icons.Rounded.LocationOn,
@@ -207,8 +264,8 @@ internal fun ScheduleExamDetailDialog(
                 }
             }
         },
-                confirmButton = {
-            Button(onClick = { onDismiss }) { Text("知道了") }
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("知道了") }
         }
     )
 }
