@@ -1,21 +1,41 @@
 package io.github.rex25415.haiyu.schedule.ui.theme
 
 import android.annotation.SuppressLint
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -23,6 +43,13 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -261,4 +288,293 @@ fun EditorialHairline(
         thickness = HaiyuEditorial.Hairline,
         color = color
     )
+}
+
+/** 弹窗统一大圆角形状。 */
+val EditorialDialogShape: Shape = RoundedCornerShape(22.dp)
+
+/** BottomSheet 统一顶部圆角形状。 */
+val EditorialSheetShape: Shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+
+/** 精致 BottomSheet 拖拽手柄（36 × 3.5dp）。 */
+@Composable
+fun EditorialDragHandle(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 3.5.dp)
+                .background(color = color, shape = CircleShape)
+        )
+    }
+}
+
+/**
+ * 无框色调层次卡片：默认 `border = null` + `surfaceContainerLowest`，
+ * 用暖纸/夜潮亮度差完成分层，消除线框套线框噪音。
+ */
+@Composable
+fun EditorialTonalCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    border: BorderStroke? = null,
+    tonalElevation: Dp = 0.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    EditorialCard(
+        modifier = modifier,
+        shape = shape,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        border = border,
+        tonalElevation = tonalElevation,
+        content = content
+    )
+}
+
+/** 无框柔和胶囊：默认 `surfaceContainerLow`，适合嵌套在卡片内的状态标签、微徽标与辅助信息。 */
+@Composable
+fun EditorialInsetPill(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(HaiyuEditorial.PillRadius),
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = null,
+        tonalElevation = 0.dp
+    ) {
+        Box(content = content)
+    }
+}
+
+/** 统一的 BottomSheet 页头：潮汐微标 + overline + serif 标题，右侧可选 trailing 操作区。 */
+@Composable
+fun EditorialSheetHeader(
+    overline: String,
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable RowScope.() -> Unit)? = null
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                HaiyuTideMark(
+                    modifier = Modifier.size(width = 24.dp, height = 9.dp),
+                    alpha = 0.65f,
+                    strokeWidth = 1.2.dp
+                )
+                EditorialOverline(text = overline)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = title,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        if (trailing != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                content = trailing
+            )
+        }
+    }
+}
+
+/** 极轻居中刊尾注：潮汐微标 @0.26 + 单行 Meta 信息，用于锚定长页/空态底部留白。 */
+@Composable
+fun EditorialColophon(
+    versionName: String? = null,
+    text: String = "海屿空间 · Coastal Editorial",
+    modifier: Modifier = Modifier
+) {
+    val label = if (!versionName.isNullOrBlank()) {
+        "$text · v${versionName.removePrefix("v").removePrefix("V")}"
+    } else {
+        text
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        HaiyuTideMark(
+            modifier = Modifier.size(width = 40.dp, height = 14.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            alpha = 0.26f,
+            strokeWidth = 1.2.dp
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = HaiyuEditorial.Meta,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * 全站统一滑动软分段控件（供教务 / 学业 / 设置复用）：
+ * - 轨道严格对齐 V5ThemeA11yTest：`lerp(background, surfaceContainerHigh, 0.72f)`，无外描边；
+ * - 唯一浮起滑块（浅色 `surfaceContainerLowest` + 微阴影；暗色 `primaryContainer`）
+ *   通过 `graphicsLayer { translationX = ... }` 弹簧横滑，零 relayout；
+ * - 切换不同项时触发轻触觉 `TextHandleMove`，每项保持 `>=48dp`、`selectableGroup()` 与 `Role.Tab`。
+ */
+@Composable
+fun EditorialSlidingTabRow(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    tabTestTags: List<String> = emptyList()
+) {
+    if (tabs.isEmpty()) return
+
+    val safeSelected = selectedIndex.coerceIn(0, tabs.lastIndex)
+    val colorScheme = MaterialTheme.colorScheme
+    val darkSurface = colorScheme.isDarkSurfaceScheme()
+    val reduced = LocalReducedMotion.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    val trackColor = lerp(colorScheme.background, colorScheme.surfaceContainerHigh, 0.72f)
+    val selectedPillColor = if (darkSurface) {
+        colorScheme.primaryContainer
+    } else {
+        colorScheme.surfaceContainerLowest
+    }
+    val selectedTextColor = if (darkSurface) {
+        colorScheme.onPrimaryContainer
+    } else {
+        colorScheme.primary
+    }
+
+    val trackShape = RoundedCornerShape(14.dp)
+    val pillShape = RoundedCornerShape(11.dp)
+    val gap = 3.dp
+    val animIndex by animateFloatAsState(
+        targetValue = safeSelected.toFloat(),
+        animationSpec = HaiyuMotion.indicatorSpring(reduced),
+        visibilityThreshold = 0.002f,
+        label = "editorialSlidingTabIndex"
+    )
+
+    Surface(
+        color = trackColor,
+        shape = trackShape,
+        border = null,
+        tonalElevation = 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 3.dp)
+        ) {
+            val count = tabs.size
+            val totalGap = gap * (count - 1)
+            val pillWidth = ((maxWidth - totalGap) / count).coerceAtLeast(0.dp)
+            val stepPx = with(density) { (pillWidth + gap).toPx() }
+
+            // 唯一一枚浮起滑块，仅在 Draw/Layer 阶段平移。
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(vertical = 4.dp)
+            ) {
+                Surface(
+                    color = selectedPillColor,
+                    shadowElevation = if (darkSurface) 0.dp else 1.dp,
+                    shape = pillShape,
+                    modifier = Modifier
+                        .width(pillWidth)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            translationX = animIndex * stepPx
+                        }
+                ) {}
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, label ->
+                    val selected = idx == safeSelected
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) selectedTextColor else colorScheme.onSurfaceVariant,
+                        animationSpec = if (reduced) {
+                            snap()
+                        } else {
+                            tween(durationMillis = 140, easing = HaiyuMotion.TideEaseOut)
+                        },
+                        label = "editorialSlidingTabText_$idx"
+                    )
+                    val tag = tabTestTags.getOrNull(idx)?.takeIf { it.isNotEmpty() }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                            .clip(pillShape)
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (idx != safeSelected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    onSelect(idx)
+                                }
+                            )
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

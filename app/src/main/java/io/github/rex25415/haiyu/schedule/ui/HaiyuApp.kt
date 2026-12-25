@@ -4,8 +4,15 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,10 +21,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -32,11 +39,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -74,6 +84,9 @@ import io.github.rex25415.haiyu.schedule.ui.screens.ScheduleScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.SettingsScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.SyncPortalScreen
 import io.github.rex25415.haiyu.schedule.ui.screens.UiRequestGate
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
+import io.github.rex25415.haiyu.schedule.ui.theme.ProvideHaiyuMotion
 import io.github.rex25415.haiyu.schedule.update.AppReleaseInfo
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyPackageDetector
@@ -250,10 +263,10 @@ fun HaiyuApp(
 
     val tabs = remember {
         listOf(
-            NavTab("课表", Icons.Outlined.CalendarMonth),
-            NavTab("教务", Icons.Outlined.CloudSync),
-            NavTab("学业", Icons.Outlined.School),
-            NavTab("设置", Icons.Outlined.Settings)
+            NavTab("课表", Icons.Rounded.CalendarMonth),
+            NavTab("教务", Icons.Rounded.CloudSync),
+            NavTab("学业", Icons.Rounded.School),
+            NavTab("设置", Icons.Rounded.Settings)
         )
     }
 
@@ -759,37 +772,71 @@ fun HaiyuApp(
         currentTab = 0
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = {
-                    if (activeWebSheetSession == null) {
-                        HaiyuSnackbarHost(hostState = snackbarHostState, isDark = isDark)
+    ProvideHaiyuMotion {
+        val reducedMotion = LocalReducedMotion.current
+        val tabSlideOffsetPx = with(LocalDensity.current) { 6.dp.roundToPx() }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = {
+                        if (activeWebSheetSession == null) {
+                            HaiyuSnackbarHost(hostState = snackbarHostState, isDark = isDark)
+                        }
+                    },
+                    bottomBar = {
+                        HaiyuBottomNavigation(
+                            tabs = tabs,
+                            currentTab = currentTab,
+                            isDark = isDark,
+                            hasSettingsBadge = availableUpdate != null || legacyInstall != null,
+                            onSelectTab = { currentTab = it }
+                        )
                     }
-                },
-                bottomBar = {
-                    HaiyuBottomNavigation(
-                        tabs = tabs,
-                        currentTab = currentTab,
-                        isDark = isDark,
-                        hasSettingsBadge = availableUpdate != null || legacyInstall != null,
-                        onSelectTab = { currentTab = it }
-                    )
-                }
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .consumeWindowInsets(innerPadding)
-                ) {
-                    Crossfade(
-                        targetState = currentTab,
-                        animationSpec = tween(durationMillis = 150),
-                        label = "mainTabTransition"
-                    ) { tab ->
-                        tabSaveableStateHolder.SaveableStateProvider(key = tab) {
-                            when (tab) {
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    ) {
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                val contentTransform = if (reducedMotion) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val forward = targetState > initialState
+                                    val enterOffset = if (forward) tabSlideOffsetPx else -tabSlideOffsetPx
+                                    val exitOffset = if (forward) -tabSlideOffsetPx / 2 else tabSlideOffsetPx / 2
+                                    (fadeIn(
+                                        animationSpec = tween(
+                                            durationMillis = HaiyuMotion.DurationStandard,
+                                            easing = HaiyuMotion.TideEaseOut
+                                        )
+                                    ) + slideInHorizontally(
+                                        animationSpec = tween(
+                                            durationMillis = HaiyuMotion.DurationStandard,
+                                            easing = HaiyuMotion.TideEaseOut
+                                        )
+                                    ) { enterOffset }) togetherWith
+                                        (fadeOut(
+                                            animationSpec = tween(
+                                                durationMillis = 110,
+                                                easing = HaiyuMotion.TideExit
+                                            )
+                                        ) + slideOutHorizontally(
+                                            animationSpec = tween(
+                                                durationMillis = 110,
+                                                easing = HaiyuMotion.TideExit
+                                            )
+                                        ) { exitOffset })
+                                }
+                                contentTransform using null
+                            },
+                            label = "mainTabTransition"
+                        ) { tab ->
+                            tabSaveableStateHolder.SaveableStateProvider(key = tab) {
+                                when (tab) {
                                 1 -> SyncPortalScreen(
                                     nativeEngine = nativeEngine,
                                     settings = snapshot.settings,
@@ -1085,6 +1132,10 @@ fun HaiyuApp(
                             }
                         }
                     }
+                    // DS-12：底部安全区 10dp 非拦截触摸渐隐羽化带，柔化滚动内容底缘裁切。
+                    HaiyuBottomEdgeFade(
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
                 }
             }
 
@@ -1330,4 +1381,5 @@ fun HaiyuApp(
                 onOpenLegacyApp = { LegacyPackageDetector.launchLegacyApp(context) }
             )
         }
+    }
 }
