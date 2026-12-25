@@ -21,9 +21,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarViewWeek
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TextFields
@@ -67,6 +67,9 @@ import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
  * 左侧周次因此获得更多宽度，1.3× 也不挤）；「仅本周 / 含其他周」范围开关改成网格上方行尾的
  * 带标签胶囊 [ScheduleScopeChip]（见 ScheduleStatusChips.kt），日视图隐藏且不改设置值。
  */
+internal fun scheduleHeaderWordmark(isDayViewMode: Boolean): String =
+    if (isDayViewMode) "海屿空间 · 日课" else "海屿空间 · 周历"
+
 @Composable
 internal fun ScheduleTopHeader(
     selectedWeek: Int,
@@ -116,7 +119,7 @@ internal fun ScheduleTopHeader(
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "海屿空间 · 周历",
+                        text = scheduleHeaderWordmark(isDayViewMode),
                         style = HaiyuEditorial.Wordmark,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -133,6 +136,7 @@ internal fun ScheduleTopHeader(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(
                                 role = Role.Button,
@@ -151,7 +155,7 @@ internal fun ScheduleTopHeader(
                         )
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "切换教学周",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(21.dp)
                         )
@@ -178,20 +182,20 @@ internal fun ScheduleTopHeader(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AccessTime,
-                                    contentDescription = "查看作息时间",
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = campusLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.5.sp,
-                                    lineHeight = 13.sp,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -261,12 +265,12 @@ internal fun ScheduleTopHeader(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f))
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(0.dp),
-                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                    modifier = Modifier.padding(horizontal = 1.dp, vertical = 0.dp)
                 ) {
                     HeaderActionButton(
                         icon = Icons.Rounded.Refresh,
@@ -278,7 +282,7 @@ internal fun ScheduleTopHeader(
                     )
                     HeaderToolDivider()
                     HeaderActionButton(
-                        icon = if (isDayViewMode) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+                        icon = if (isDayViewMode) Icons.Rounded.CalendarViewWeek else Icons.AutoMirrored.Rounded.ViewList,
                         contentDescription = "切换周/日视图",
                         tint = if (isDayViewMode) {
                             MaterialTheme.colorScheme.primary
