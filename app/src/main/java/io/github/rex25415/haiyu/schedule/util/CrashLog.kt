@@ -3,6 +3,9 @@ package io.github.rex25415.haiyu.schedule.util
 import android.content.Context
 import io.github.rex25415.haiyu.schedule.BuildConfig
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * 极简本机崩溃日志：只写 filesDir/last_crash.log，不上传、不写日志目录以外路径。
@@ -12,7 +15,7 @@ import java.io.File
  */
 object CrashLog {
     private const val FILE_NAME = "last_crash.log"
-    private const val MAX_CHARS = 8_000
+    private const val MAX_CHARS = MAX_CRASH_FEEDBACK_CHARS
     private const val PREFS_NAME = "haiyu_crash_log_meta"
     private const val PREF_TIME = "savedAtMs"
 
@@ -31,11 +34,8 @@ object CrashLog {
                     timestampMs = System.currentTimeMillis(),
                     throwable = throwable
                 )
+                // K-14：不再在崩溃瞬间异步调用 SharedPreferences.apply()，读取端直接使用 file.lastModified()。
                 File(appContext.filesDir, FILE_NAME).writeText(record, Charsets.UTF_8)
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putLong(PREF_TIME, System.currentTimeMillis())
-                    .apply()
             }
             previous?.uncaughtException(thread, throwable)
         }
@@ -49,16 +49,7 @@ object CrashLog {
             if (!file.exists() || file.length() <= 0L) return null
             val raw = file.readText(Charsets.UTF_8).trim()
             if (raw.isEmpty()) return null
-            val savedAt = context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getLong(PREF_TIME, 0L)
-            val whenText = if (savedAt > 0L) {
-                java.time.Instant.ofEpochMilli(savedAt)
-                    .atZone(java.time.ZoneId.systemDefault())
-                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-            } else ""
-            "上次崩溃日志${if (whenText.isNotEmpty()) "（$whenText）" else ""}（仅本机保存，可自行删改后提交）：\n" +
-                raw.take(MAX_CHARS)
+            formatCrashFeedbackText(raw = raw, savedAtMs = file.lastModified())
         } catch (_: Throwable) {
             null
         }
@@ -85,6 +76,23 @@ internal fun formatCrashRecord(
         .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
     val stack = throwable.stackTraceToString().take(MAX_CRASH_STACK_CHARS)
     return "海屿空间 v$versionName ($versionCode)\n时间：$time\n$stack"
+}
+
+internal const val MAX_CRASH_FEEDBACK_CHARS = 8_000
+
+internal fun formatCrashFeedbackText(
+    raw: String,
+    savedAtMs: Long,
+    maxChars: Int = MAX_CRASH_FEEDBACK_CHARS,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): String {
+    val whenText = if (savedAtMs > 0L) {
+        Instant.ofEpochMilli(savedAtMs)
+            .atZone(zoneId)
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    } else ""
+    return "上次崩溃日志${if (whenText.isNotEmpty()) "（$whenText）" else ""}（仅本机保存，可自行删改后提交）：\n" +
+        raw.take(maxChars)
 }
 
 internal const val MAX_CRASH_STACK_CHARS = 7_500
