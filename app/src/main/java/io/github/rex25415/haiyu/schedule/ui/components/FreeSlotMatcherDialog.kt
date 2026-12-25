@@ -6,16 +6,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -47,8 +52,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,7 +70,7 @@ import io.github.rex25415.haiyu.schedule.model.ScheduleShareBundle
  * 纯离线双人 / 室友「空课交集」对比面板
  * 粘贴对方的海屿分享码，零联网即刻算出两人都没课的时段，方便约饭、自习与小组讨论。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FreeSlotMatcherBottomSheet(
     myCourses: List<CourseItem>,
@@ -75,6 +82,7 @@ fun FreeSlotMatcherBottomSheet(
     onParseShareCode: (String) -> Result<ScheduleShareBundle>,
     onSavePartnerProfile: (name: String, code: String) -> Unit,
     onShowMessage: (String) -> Unit,
+    onOpenEmptyRoom: ((week: Int, day: Int, blockIndex: Int) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -95,6 +103,11 @@ fun FreeSlotMatcherBottomSheet(
     }
     val jointFreeSlots = remember(matrix) {
         matrix.filter { it.state == JointFreeState.BOTH_FREE }
+    }
+    // P-01：切周或更换对端课表时重置选中的共同空课时段。
+    var selectedSlotKey by remember(activeWeek, parsedBundle) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val selectedFreeSlot = remember(jointFreeSlots, selectedSlotKey) {
+        selectedSlotKey?.let { (d, b) -> jointFreeSlots.firstOrNull { it.dayOfWeek == d && it.blockIndex == b } }
     }
 
     ModalBottomSheet(
@@ -356,6 +369,101 @@ fun FreeSlotMatcherBottomSheet(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // P-01（Top 2）：选一个共同空课时段，一键预填并查询空教室。
+                if (onOpenEmptyRoom != null && jointFreeSlots.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "一键查此时段空教室（按你的校区查询）",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            jointFreeSlots.take(12).forEach { slot ->
+                                val key = slot.dayOfWeek to slot.blockIndex
+                                val selected = selectedSlotKey == key
+                                Surface(
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLowest
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .selectable(selected = selected, role = Role.RadioButton) {
+                                            selectedSlotKey = if (selected) null else key
+                                        }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                        }
+                                        Text(
+                                            text = "${GdouTimeRules.dayOfWeekLabel(slot.dayOfWeek)} ${slot.label}",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val slot = selectedFreeSlot ?: return@Button
+                                onOpenEmptyRoom(activeWeek, slot.dayOfWeek, slot.blockIndex)
+                            },
+                            enabled = selectedFreeSlot != null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = if (selectedFreeSlot != null) {
+                                    "按此时段查空教室（${GdouTimeRules.dayOfWeekLabel(selectedFreeSlot.dayOfWeek)} ${selectedFreeSlot.label}）"
+                                } else {
+                                    "请先选择一个共同空课时段"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2
+                            )
                         }
                     }
                 }

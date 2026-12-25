@@ -41,3 +41,55 @@ internal fun realignEmptyRoomDefaults(
     week = if (selected.week == previousDefaults.week) newDefaults.week else selected.week,
     dayOfWeek = if (selected.dayOfWeek == previousDefaults.dayOfWeek) newDefaults.dayOfWeek else selected.dayOfWeek
 )
+
+/**
+ * P-01：从共同空课 / 课程详情一键预填并查询空教室的瞬态请求载荷。
+ * [requestId] 单调递增，用于消费一次并防止重复自动查询。
+ */
+data class EmptyRoomLaunchRequest(
+    val campus: GdouCampus,
+    val weekNumber: Int,
+    val dayOfWeek: Int,
+    val startSection: Int,
+    val endSection: Int,
+    val buildingKeyword: String = "",
+    val requestId: Int
+)
+
+/**
+ * 将共同空课矩阵的 `(week, dayOfWeek, blockIndex)` 映射为空教室预填请求。
+ * - `blockIndex in 0..4` → `(b*2+1)..(b*2+2)` 节（1-2 / 3-4 / 5-6 / 7-8 / 9-10）
+ * - `dayOfWeek` 须在 `1..7`、`week` 须在 `1..totalWeeks`（且 `totalWeeks >= 1`）、`requestId > 0`
+ * 非法输入返回 `null`。
+ */
+fun jointFreeSlotToEmptyRoomRequest(
+    campus: GdouCampus,
+    week: Int,
+    dayOfWeek: Int,
+    blockIndex: Int,
+    totalWeeks: Int,
+    requestId: Int,
+    buildingKeyword: String = ""
+): EmptyRoomLaunchRequest? {
+    if (requestId <= 0 || totalWeeks < 1) return null
+    if (week !in 1..totalWeeks) return null
+    if (dayOfWeek !in 1..7) return null
+    if (blockIndex !in 0..4) return null
+    val startSection = blockIndex * 2 + 1
+    val endSection = startSection + 1
+    return EmptyRoomLaunchRequest(
+        campus = campus,
+        weekNumber = week,
+        dayOfWeek = dayOfWeek,
+        startSection = startSection,
+        endSection = endSection,
+        buildingKeyword = buildingKeyword.trim(),
+        requestId = requestId
+    )
+}
+
+/** 仅当存在新鲜且未消费的 [launchRequest] 时返回 true。 */
+internal fun shouldApplyEmptyRoomLaunchRequest(
+    launchRequest: EmptyRoomLaunchRequest?,
+    lastAppliedRequestId: Int
+): Boolean = launchRequest != null && launchRequest.requestId > 0 && launchRequest.requestId != lastAppliedRequestId
