@@ -147,7 +147,7 @@ private enum class RoomSizeFilter(val label: String) {
 }
 
 // ---- Shared empty-classroom chip design tokens (v6 Coastal Editorial) ------------------------
-// One paper-tag grammar for the whole pane: 36dp visual height (44dp touch box), 10dp SmallRadius,
+// One paper-tag grammar for the whole pane: 36dp visual height (48dp touch box), 10dp SmallRadius,
 // 12sp label. Selected = solid deep primary + onPrimary + Check (an “ink stamp”); unselected =
 // surfaceContainerLowest paper + 1dp outlineVariant hairline; ACTION tone = paper + secondary
 // hairline. Only the single main CTA stays solid primary and never competes with another solid fill.
@@ -298,7 +298,7 @@ private fun EmptyChip(
 }
 
 /**
- * 10dp 纸标签 quick control（「此刻」等）放在 serif masthead 右侧。它沿用 [EmptyChip] 的 44dp 触控框，
+ * 10dp 纸标签 quick control（「此刻」等）放在 serif masthead 右侧。它沿用 [EmptyChip] 的 48dp 触控框，
  * 所以在大字号下折行时仍保持舒适的点击目标；视觉是纸面 + 发丝线 + primary 文字，不再是 999dp 胶囊。
  */
 @Composable
@@ -1451,9 +1451,9 @@ fun EmptyClassroomPane(
                     val isInitialQuerying = !hasResultSnapshot && isQuerying
                     val queryCtaColors = when {
                         isInitialQuerying -> ButtonDefaults.buttonColors(
-                            containerColor = cs.surfaceContainerLow,
+                            containerColor = cs.surfaceContainerHigh,
                             contentColor = cs.onSurfaceVariant,
-                            disabledContainerColor = cs.surfaceContainerLow,
+                            disabledContainerColor = cs.surfaceContainerHigh,
                             disabledContentColor = cs.onSurfaceVariant
                         )
                         hasResultSnapshot -> ButtonDefaults.buttonColors(
@@ -1918,7 +1918,7 @@ fun EmptyClassroomPane(
                         if (filteredRooms.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "点教室查看今日 1-10 节时间轴或收藏 · 星标=常去 · 箭头=同楼层 · 1-3点=容量",
+                                text = "点教室看时间轴或收藏 · 星标常去 · 箭头同楼层 · 点数容量",
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)

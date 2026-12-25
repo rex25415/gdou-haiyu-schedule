@@ -553,7 +553,7 @@ internal fun AcademicGradesPane(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "/ 5.0",
-                            color = heroFg.copy(alpha = 0.58f),
+                            color = heroFg.copy(alpha = 0.78f),
                             fontFamily = FontFamily.Serif,
                             fontSize = 14.sp,
                             lineHeight = 18.sp,

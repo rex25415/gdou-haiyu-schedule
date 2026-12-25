@@ -175,8 +175,7 @@ fun FreeSlotMatcherBottomSheet(
                 OutlinedTextField(
                     value = partnerName,
                     onValueChange = { partnerName = it },
-                    label = { Text("对方备注") },
-                    placeholder = { Text("默认：室友/搭子") },
+                    placeholder = { Text("对方备注（默认：室友/搭子）") },
                     singleLine = true,
                     shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
                     colors = quickTaskFieldColors(),
@@ -188,8 +187,7 @@ fun FreeSlotMatcherBottomSheet(
                         codeInput = it
                         parseError = null
                     },
-                    label = { Text("对方分享码") },
-                    placeholder = { Text("粘贴对方的海屿分享码...") },
+                    placeholder = { Text("粘贴对方的海屿分享码…") },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),

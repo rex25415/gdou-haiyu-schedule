@@ -192,8 +192,12 @@ internal fun GradesPrivacyShieldCard(
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
-            EditorialColophon(
-                text = "本地离线保存 · 隐私保护已开启"
+            Text(
+                text = "本地离线保存 · 隐私保护已开启",
+                style = HaiyuEditorial.Meta,
+                color = cs.onSurfaceVariant.copy(alpha = 0.88f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(vertical = 12.dp)
             )
         }
     }

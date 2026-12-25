@@ -300,7 +300,7 @@ val EditorialSheetShape: Shape = RoundedCornerShape(topStart = 24.dp, topEnd = 2
 @Composable
 fun EditorialDragHandle(
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f)
 ) {
     Box(
         modifier = modifier
@@ -408,9 +408,9 @@ fun EditorialSheetHeader(
 /** 极轻居中刊尾注：潮汐微标 @0.26 + 单行 Meta 信息，用于锚定长页/空态底部留白。 */
 @Composable
 fun EditorialColophon(
+    modifier: Modifier = Modifier,
     versionName: String? = null,
-    text: String = "海屿空间 · Coastal Editorial",
-    modifier: Modifier = Modifier
+    text: String = "海屿空间 · Coastal Editorial"
 ) {
     val label = if (!versionName.isNullOrBlank()) {
         "$text · v${versionName.removePrefix("v").removePrefix("V")}"
@@ -433,7 +433,7 @@ fun EditorialColophon(
         Text(
             text = label,
             style = HaiyuEditorial.Meta,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

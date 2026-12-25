@@ -928,7 +928,7 @@ fun WidgetsBackupWorkbenchSheet(
                         }
                     }
                     Text(
-                        text = "日历导出含课程 / 考试 / 未完成 DDL；考试与 DDL 仅写入日历，不额外生成日历闹钟。",
+                        text = "日历导出含课程 / 考试 / 未完成 DDL；考试与 DDL 仅写入日历，不另设闹钟。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -994,7 +994,7 @@ fun WidgetsBackupWorkbenchSheet(
                         onClick = onUndoLastBulkAction,
                         enabled = undoSnapshotSummary != null,
                         shape = RoundedCornerShape(HaiyuEditorial.SmallRadius),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -1003,12 +1003,20 @@ fun WidgetsBackupWorkbenchSheet(
                             text = if (undoSnapshotSummary == null) {
                                 "暂无可撤销的自动快照"
                             } else {
-                                "撤销上次批量覆盖 · $undoSnapshotSummary"
+                                "撤销上次批量覆盖"
                             },
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (undoSnapshotSummary != null) {
+                        Text(
+                            text = "可恢复快照：$undoSnapshotSummary",
+                            style = HaiyuEditorial.Meta,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 2.dp)
                         )
                     }
                     Text(

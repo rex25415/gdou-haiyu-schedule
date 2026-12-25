@@ -108,8 +108,8 @@ import kotlinx.coroutines.delay
 /** 设置页所有分段器组统一间距；分段器本身一律复用 HaiyuCompactSegmentButton（36dp 高 / 10dp 圆角 / 12sp）。 */
 internal val SETTINGS_SEGMENT_SPACING = 6.dp
 
-/** 开关关闭时仍可预先点选的分段组统一弱化透明度（保持可读，又明确“尚未生效”）。 */
-internal const val INACTIVE_SEGMENT_ALPHA = 0.68f
+/** 开关关闭时仍可预先点选的分段组统一微弱透明（保持 ≥4.5:1 WCAG 可读，同时区别于活跃状态）。 */
+internal const val INACTIVE_SEGMENT_ALPHA = 0.90f
 
 /** 字体缩放超过该阈值（含 1.3× 档）时，并排等宽按钮改为上下堆叠，避免中文按钮文案被挤成省略号或溢出。 */
 private const val STACK_BUTTONS_FONT_SCALE_THRESHOLD = 1.1f
@@ -628,7 +628,7 @@ internal fun RemindersCategoryBody(
                             color = MaterialTheme.colorScheme.onTertiaryContainer
                         )
                         Text(
-                            text = "Android 12+ 可能延迟闹钟；开启后课表、考试、DDL 与简报提醒可按设定时间准点送达。",
+                            text = "Android 12+ 可能延迟；开启后课表、考试与 DDL 可准点送达。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                         )
@@ -971,7 +971,7 @@ internal fun PrivacySecurityCategoryBody(
             Spacer(modifier = Modifier.height(2.dp))
             SettingSwitchRow(
                 title = "进入学业页时隐藏成绩与 GPA",
-                subtitle = "打开「学业 → 成绩」时先隐藏，点「本次显示」临时查看；离开或回后台后自动恢复。",
+                subtitle = "进入时先隐藏，点「本次显示」查看；离开或切后台自动恢复。",
                 checked = settings.privacyShieldGrades,
                 onCheckedChange = { v ->
                     onUpdateSettings { it.copy(privacyShieldGrades = v) }
@@ -1386,13 +1386,11 @@ private fun BriefingTimeCompactChip(
     val reducedMotion = LocalReducedMotion.current
     val shape = RoundedCornerShape(HaiyuEditorial.SmallRadius)
     val targetBg = when {
-        selected && darkSurface -> colorScheme.primaryContainer
-        selected -> colorScheme.primary.copy(alpha = 0.12f)
+        selected -> colorScheme.primary
         else -> colorScheme.surfaceContainerLow
     }
     val targetFg = when {
-        selected && darkSurface -> colorScheme.onPrimaryContainer
-        selected -> colorScheme.primary
+        selected -> colorScheme.onPrimary
         else -> colorScheme.onSurface
     }
     val bgColor by animateColorAsState(
@@ -1419,11 +1417,11 @@ private fun BriefingTimeCompactChip(
         Surface(
             color = bgColor,
             shape = shape,
-            border = BorderStroke(
-                if (selected) 1.dp else 0.7.dp,
-                if (selected) colorScheme.primary.copy(alpha = if (darkSurface) 0.9f else 0.55f)
-                else colorScheme.outlineVariant.copy(alpha = 0.75f)
-            ),
+            border = if (selected) {
+                null
+            } else {
+                BorderStroke(0.7.dp, colorScheme.outlineVariant.copy(alpha = 0.75f))
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 36.dp)
@@ -1442,17 +1440,6 @@ private fun BriefingTimeCompactChip(
                     maxLines = 1,
                     softWrap = false
                 )
-                if (selected) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 3.dp)
-                            .width(16.dp)
-                            .height(2.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.primary)
-                    )
-                }
             }
         }
     }

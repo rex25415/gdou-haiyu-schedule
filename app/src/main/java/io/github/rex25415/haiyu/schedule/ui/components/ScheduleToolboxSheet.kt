@@ -260,7 +260,7 @@ fun ScheduleToolboxBottomSheet(
 
             // 状态感知入口：发丝线分隔的纸面索引列表，全局连续 serif 卷号。
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("01 动态与存档")
+                ToolboxSectionTitle("动态与存档")
                 ToolboxIndexGroup {
                     ToolboxIndexRow(
                         index = folio(1),
@@ -289,12 +289,12 @@ fun ScheduleToolboxBottomSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("02 校园常用查询")
+                ToolboxSectionTitle("校园常用查询")
                 ToolboxTileRow(queryRow, startIndex = queryStartIdx)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("03 官方服务与公告")
+                ToolboxSectionTitle("官方服务与公告")
                 ToolboxIndexGroup {
                     ToolboxIndexRow(
                         index = folio(officialIdx),
@@ -307,13 +307,13 @@ fun ScheduleToolboxBottomSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("04 课表打理与互传")
+                ToolboxSectionTitle("课表打理与互传")
                 ToolboxTileRow(organizeRow, startIndex = organizeStartIdx)
             }
 
             // 导出与复制入口收拢到同一分区，三枚出口使用同一种发丝线索引行语法。
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxSectionTitle("05 导出与分享")
+                ToolboxSectionTitle("导出与分享")
                 ToolboxIndexGroup {
                     ToolboxIndexRow(
                         index = folio(exportStartIdx),

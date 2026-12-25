@@ -110,6 +110,7 @@ import java.time.temporal.ChronoUnit
 fun AcademicScreen(
     snapshot: AppDataSnapshot,
     isDark: Boolean = false,
+    isTabActive: Boolean = true,
     visitNonce: Int = 0,
     requestedSubTab: Int = -1,
     subTabRequestNonce: Int = 0,
@@ -352,7 +353,7 @@ fun AcademicScreen(
                         onUpdateCreditTargets = onUpdateCreditTargets,
                         onDeleteGrade = onDeleteGrade,
                         privacyShieldEnabled = privacyShieldEnabled,
-                        gradesRevealed = gradesRevealedForVisit,
+                        gradesRevealed = gradesRevealedForVisit && isTabActive,
                         onRevealGrades = { gradesRevealedForVisit = true },
                         onHideGrades = { gradesRevealedForVisit = false },
                         onExportGradesCsv = onExportGradesCsv

@@ -315,7 +315,7 @@ internal fun ScheduleWeekPickerDialog(
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
-                                .border(1.2.dp, primary, RoundedCornerShape(2.dp))
+                                .background(primary, RoundedCornerShape(2.dp))
                         )
                         Text(
                             text = "当前周",

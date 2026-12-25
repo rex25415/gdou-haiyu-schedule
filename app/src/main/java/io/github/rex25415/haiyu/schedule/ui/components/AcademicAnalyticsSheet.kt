@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -536,11 +538,22 @@ fun AcademicAnalyticsBottomSheet(
                             }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                        Row(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { base ->
+                                    if (termGpaSeries.size >= 5 || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.2f) {
+                                        base.horizontalScroll(rememberScrollState())
+                                    } else {
+                                        base
+                                    }
+                                }
+                        ) {
+                            val scrollLabels = termGpaSeries.size >= 5 || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.2f
                             termGpaSeries.forEachIndexed { idx, (label, gp) ->
                                 val isPeak = idx == maxIndex
                                 Column(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = if (scrollLabels) Modifier.widthIn(min = 52.dp).padding(horizontal = 3.dp) else Modifier.weight(1f),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
@@ -552,7 +565,8 @@ fun AcademicAnalyticsBottomSheet(
                                         fontWeight = if (isPeak) FontWeight.Bold else FontWeight.SemiBold,
                                         color = if (isPeak) cs.primary else cs.onSurface,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = label,

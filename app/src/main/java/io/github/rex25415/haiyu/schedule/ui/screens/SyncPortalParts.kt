@@ -469,7 +469,7 @@ internal fun SyncOverviewMetricTile(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    tint = cs.onSurfaceVariant.copy(alpha = 0.78f),
                     modifier = Modifier.size(12.dp)
                 )
             }
@@ -823,11 +823,9 @@ internal fun SyncPrivacyFootnote(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .width(40.dp)
-                .height(HaiyuEditorial.Hairline)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        EditorialHairline(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f),
+            modifier = Modifier.fillMaxWidth()
         )
         Row(
             modifier = Modifier
@@ -839,14 +837,14 @@ internal fun SyncPrivacyFootnote(
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                 modifier = Modifier.size(12.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.90f),
                 lineHeight = 16.sp,
                 textAlign = TextAlign.Center
             )

@@ -477,7 +477,7 @@ private fun AcademicExamCard(
                         .background(accentStripColor)
                 )
             }
-            // 左侧 50dp 倒计时票根
+            // 左侧倒计时票根（min 50dp，1.3× 大字号或 3 位天数自然撑开不裁切）
             ExamCountdownBadge(
                 daysLeft = daysLeft,
                 isPast = isPast,
@@ -485,7 +485,7 @@ private fun AcademicExamCard(
                 isNear = isNear,
                 nearAccent = semantic.examAccent,
                 modifier = Modifier
-                    .width(50.dp)
+                    .widthIn(min = 50.dp)
                     .padding(horizontal = 4.dp, vertical = 10.dp)
             )
             // 细腻虚线撕口 + 上下暖纸半圆缺口
@@ -620,10 +620,10 @@ private fun AcademicExamCard(
                 }
                 if (isUrgent) {
                     Text(
-                        text = "考前确认：携带证件与文具 · 提前 15 分钟到场",
+                        text = "携带证件文具 · 提前 15\u00A0分钟到场",
                         fontSize = 10.5.sp,
                         lineHeight = 14.sp,
-                        color = cs.error.copy(alpha = 0.88f),
+                        color = cs.error,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
@@ -665,7 +665,7 @@ private fun AcademicExamCard(
                         Icon(
                             Icons.Rounded.PushPin,
                             contentDescription = if (exam.isPinned) "取消置顶这场考试" else "置顶这场考试到桌面小组件首行",
-                            tint = if (exam.isPinned) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.65f),
+                            tint = if (exam.isPinned) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.80f),
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -824,7 +824,7 @@ private fun ExamCountdownBadge(
                 }
                 val subColor = when {
                     daysLeft <= 3L -> cs.error
-                    isNear -> nearAccent.copy(alpha = 0.88f)
+                    isNear -> nearAccent
                     else -> cs.onSurfaceVariant
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {

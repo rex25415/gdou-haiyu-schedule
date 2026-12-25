@@ -306,7 +306,7 @@ fun CampusServicesBottomSheet(
                                 )
                                 Text(
                                     text = "本机：${academicYearLabel}（始于 $semesterStartDate）" +
-                                        if (cal != null && cal.publishDate.isNotBlank()) " · 校方\u00A0${cal.publishDate}\u00A0发布" else "",
+                                        if (cal != null && cal.publishDate.isNotBlank()) "\n校方 ${cal.publishDate} 发布" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     lineHeight = 14.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),

@@ -72,9 +72,9 @@ object HaiyuMotion {
             stiffness = 380f
         )
 
-    /** IntOffset 专用的无抖动展开弹簧。 */
-    val AccordionIntOffsetSpring: FiniteAnimationSpec<IntOffset> =
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
+    /** IntOffset 专用的无抖动展开弹簧（尊重减弱动画）。 */
+    fun accordionIntOffsetSpring(reduced: Boolean = false): FiniteAnimationSpec<IntOffset> =
+        if (reduced) snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
 
     /** 按压缩放弹簧：迅速下压、干脆回弹。 */
     fun pressSpring(reduced: Boolean = false): FiniteAnimationSpec<Float> =

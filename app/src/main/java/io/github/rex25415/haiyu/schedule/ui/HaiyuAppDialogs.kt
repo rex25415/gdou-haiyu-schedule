@@ -3,14 +3,19 @@ package io.github.rex25415.haiyu.schedule.ui
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -260,22 +265,63 @@ internal fun HaiyuUndoSafetyDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("撤销上次批量覆盖？") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape,
+        tonalElevation = 0.dp,
+        title = {
+            Text(
+                text = "撤销上次批量覆盖？",
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
         text = {
             if (safetyInfo == null) {
                 Text("自动快照已被清理或读取失败，无法撤销。可改用「导出全量备份」中的历史文件恢复。")
             } else {
-                Text(
-                    "将把本机数据恢复到「${safetyInfo.reason.ifBlank { "上次批量操作" }}」之前的状态。\n" +
-                        "快照内容：${safetyInfo.summaryText}。\n" +
-                        "当前对课表、成绩、考试、作业与设置所做的未备份修改将被替换；撤销成功后这份自动快照会被消费，不能重复撤销。"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "将本机数据恢复到「${safetyInfo.reason.ifBlank { "上次批量操作" }}」之前的状态。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "快照内容",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = safetyInfo.summaryText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Text(
+                        text = "当前未备份的修改将被替换；撤销后此快照会被消费，不可重复撤销。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = onConfirm,
-                enabled = safetyInfo != null
+                enabled = safetyInfo != null,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                )
             ) { Text("确认撤销") }
         },
         dismissButton = {

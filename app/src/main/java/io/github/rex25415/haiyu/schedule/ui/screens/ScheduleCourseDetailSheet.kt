@@ -383,7 +383,7 @@ internal fun ScheduleCourseDetailSheet(
             val classGroupMeta = remember(currentDetail.classGroup) {
                 currentDetail.classGroup.takeIf { it.isNotBlank() }?.let { compactClassGroupLabel(it) }
             }
-            if (officialTags.isNotEmpty()) {
+            if (officialTags.isNotEmpty() || !classGroupMeta.isNullOrBlank()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -407,17 +407,22 @@ internal fun ScheduleCourseDetailSheet(
                             )
                         }
                     }
+                    if (!classGroupMeta.isNullOrBlank()) {
+                        EditorialInsetPill(
+                            shape = RoundedCornerShape(8.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            Text(
+                                text = "教学班：$classGroupMeta",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
+                            )
+                        }
+                    }
                 }
-            }
-            if (!classGroupMeta.isNullOrBlank()) {
-                Text(
-                    text = "教学班：$classGroupMeta",
-                    style = HaiyuEditorial.Meta,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 4.dp)
-                )
             }
             val linkedTasks = remember(snapshot.tasks, currentDetail.name) {
                 snapshot.tasks.filter {
@@ -582,7 +587,7 @@ internal fun ScheduleCourseDetailSheet(
                         Text(
                             text = "点右上角随手记下老师考勤要求、平时分占比或考试范围",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f)
                         )
                     }
 

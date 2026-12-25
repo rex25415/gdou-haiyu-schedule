@@ -475,7 +475,7 @@ fun AttendanceCounterPill(
                                 text = "−",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                 modifier = Modifier.clearAndSetSemantics { }
                             )
                         }

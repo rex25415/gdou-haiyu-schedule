@@ -209,7 +209,7 @@ fun ShareAppDialog(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "请用「手机相机 / 浏览器」扫（微信会拦截 github 网页，勿用微信扫码）。",
+                                text = "请用手机相机或浏览器扫码（微信会拦截 GitHub 网页，勿用微信）。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 16.sp
@@ -379,7 +379,7 @@ fun ShareAppDialog(
                 Text(
                     text = "开源纯净 · 零广告",
                     style = HaiyuEditorial.Meta,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -506,7 +506,13 @@ fun FeedbackGuideDialog(
                     ) {
                         Icon(Icons.Rounded.RateReview, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("30 秒免登录匿名反馈（微信/浏览器直达）", fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "30 秒免登录匿名反馈（微信/浏览器直达）",
+                            fontSize = 12.5.sp,
+                            maxLines = 2,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 

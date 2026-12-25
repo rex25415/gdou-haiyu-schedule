@@ -4,15 +4,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -774,7 +768,6 @@ fun HaiyuApp(
 
     ProvideHaiyuMotion {
         val reducedMotion = LocalReducedMotion.current
-        val tabSlideOffsetPx = with(LocalDensity.current) { 6.dp.roundToPx() }
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
@@ -799,39 +792,15 @@ fun HaiyuApp(
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)
                     ) {
-                        AnimatedContent(
+                        Crossfade(
                             targetState = currentTab,
-                            transitionSpec = {
-                                val contentTransform = if (reducedMotion) {
-                                    EnterTransition.None togetherWith ExitTransition.None
-                                } else {
-                                    val forward = targetState > initialState
-                                    val enterOffset = if (forward) tabSlideOffsetPx else -tabSlideOffsetPx
-                                    val exitOffset = if (forward) -tabSlideOffsetPx / 2 else tabSlideOffsetPx / 2
-                                    (fadeIn(
-                                        animationSpec = tween(
-                                            durationMillis = HaiyuMotion.DurationStandard,
-                                            easing = HaiyuMotion.TideEaseOut
-                                        )
-                                    ) + slideInHorizontally(
-                                        animationSpec = tween(
-                                            durationMillis = HaiyuMotion.DurationStandard,
-                                            easing = HaiyuMotion.TideEaseOut
-                                        )
-                                    ) { enterOffset }) togetherWith
-                                        (fadeOut(
-                                            animationSpec = tween(
-                                                durationMillis = 110,
-                                                easing = HaiyuMotion.TideExit
-                                            )
-                                        ) + slideOutHorizontally(
-                                            animationSpec = tween(
-                                                durationMillis = 110,
-                                                easing = HaiyuMotion.TideExit
-                                            )
-                                        ) { exitOffset })
-                                }
-                                contentTransform using null
+                            animationSpec = if (reducedMotion) {
+                                snap()
+                            } else {
+                                tween(
+                                    durationMillis = 130,
+                                    easing = HaiyuMotion.TideEaseOut
+                                )
                             },
                             label = "mainTabTransition"
                         ) { tab ->
@@ -1032,6 +1001,7 @@ fun HaiyuApp(
                                 2 -> AcademicScreen(
                                     snapshot = snapshot,
                                     isDark = isDark,
+                                    isTabActive = currentTab == 2,
                                     visitNonce = academicVisitNonce,
                                     requestedSubTab = academicRequestedSubTab,
                                     subTabRequestNonce = academicSubTabNonce,
