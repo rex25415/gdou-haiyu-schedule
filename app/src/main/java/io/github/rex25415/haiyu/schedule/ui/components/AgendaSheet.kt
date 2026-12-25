@@ -1,5 +1,6 @@
 package io.github.rex25415.haiyu.schedule.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Checkbox
@@ -40,10 +42,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,14 +73,30 @@ fun AgendaSheet(
     nowMinutes: Int? = null,
     onToggleTaskDone: (String) -> Unit,
     onOpenDate: (LocalDate) -> Unit = {},
+    onShowMessage: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val days = remember(snapshot, today, nowMinutes) {
         AgendaBuilder.buildAgenda(snapshot = snapshot, today = today, nowMinutes = nowMinutes)
     }
     val totalCount = remember(days) { days.sumOf { it.items.size } }
     val todayCount = days.firstOrNull()?.items?.size ?: 0
     val tomorrowCount = days.getOrNull(1)?.items?.size ?: 0
+    val copyAgenda: (Boolean) -> Unit = { todayOnly ->
+        val text = AgendaBuilder.formatAgendaAsText(days = days, todayOnly = todayOnly)
+        if (text.isBlank()) {
+            val emptyMsg = if (todayOnly) "今天暂无可复制的议程安排" else "未来 7 天暂无可复制的议程安排"
+            if (onShowMessage != null) onShowMessage(emptyMsg)
+            else Toast.makeText(context, emptyMsg, Toast.LENGTH_SHORT).show()
+        } else {
+            clipboard.setText(AnnotatedString(text))
+            val okMsg = if (todayOnly) "已复制今日议程" else "已复制未来 7 天议程"
+            if (onShowMessage != null) onShowMessage(okMsg)
+            else Toast.makeText(context, okMsg, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -117,10 +138,38 @@ fun AgendaSheet(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
             if (totalCount == 0) {
+                Spacer(modifier = Modifier.height(12.dp))
                 AgendaEmptyState()
             } else {
+                // P-09：一键复制今日 / 7 天议程纯文本（课程 + 考试 + 未完成 DDL）。
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { copyAgenda(true) },
+                        enabled = todayCount > 0,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("复制今日", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                    TextButton(
+                        onClick = { copyAgenda(false) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("复制 7 天", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
