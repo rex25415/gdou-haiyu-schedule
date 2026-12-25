@@ -945,7 +945,7 @@ fun HaiyuApp(
                                     },
                                     openAgendaNonce = scheduleOpenAgendaNonce,
                                     onConsumeOpenAgendaNonce = { scheduleOpenAgendaNonce = 0 },
-                                    onExportTimetableCsv = { weekNum -> ui.exportTimetableCsvAsync(weekNum) },
+                                    onExportTimetableCsv = { ui.exportTimetableCsvAsync() },
                                     onToggleCompactBanner = { ui.toggleCompactBanner() },
                                     onCopyCourseInfo = { summary -> ui.copyCourseInfo(summary) },
                                     onDismissScheduleTips = { ui.dismissScheduleTips() },
