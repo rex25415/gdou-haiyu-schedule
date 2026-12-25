@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -54,8 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,11 +92,15 @@ import io.github.rex25415.haiyu.schedule.update.SignatureVerificationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialColophon
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialPageTitleBlock
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuMotion
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
+import io.github.rex25415.haiyu.schedule.ui.theme.LocalReducedMotion
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneOffset
@@ -154,6 +164,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val reducedMotion = LocalReducedMotion.current
+    val haptic = LocalHapticFeedback.current
     // K-23 / CB-12：证书 SHA-256 验签与 5 项系统权限/安全 IPC 移到 Dispatchers.IO，
     // 进程内缓存最近一次结果消除切回设置 Tab 时的首帧闪烁。
     var signatureInfo by remember { mutableStateOf(cachedAppSignatureResult) }
@@ -477,15 +489,38 @@ fun SettingsScreen(
                                     ),
                                     expanded = expanded,
                                     onToggle = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         expandedCategoryKey = toggledSettingsCategoryKey(expandedCategoryKey, category)
                                     }
                                 )
                                 AnimatedVisibility(
                                     visible = expanded,
-                                    enter = expandVertically(animationSpec = tween(durationMillis = 220)) +
-                                        fadeIn(animationSpec = tween(durationMillis = 180)),
-                                    exit = shrinkVertically(animationSpec = tween(durationMillis = 200)) +
-                                        fadeOut(animationSpec = tween(durationMillis = 120))
+                                    enter = expandVertically(
+                                        animationSpec = HaiyuMotion.accordionSpring(reducedMotion)
+                                    ) + fadeIn(
+                                        animationSpec = if (reducedMotion) {
+                                            snap()
+                                        } else {
+                                            tween(
+                                                durationMillis = HaiyuMotion.DurationStandard,
+                                                delayMillis = 40,
+                                                easing = HaiyuMotion.TideEaseOut
+                                            )
+                                        }
+                                    ),
+                                    exit = shrinkVertically(
+                                        animationSpec = if (reducedMotion) {
+                                            snap()
+                                        } else {
+                                            tween(durationMillis = 200, easing = HaiyuMotion.TideEaseInOut)
+                                        }
+                                    ) + fadeOut(
+                                        animationSpec = if (reducedMotion) {
+                                            snap()
+                                        } else {
+                                            tween(durationMillis = 110, easing = HaiyuMotion.TideExit)
+                                        }
+                                    )
                                 ) {
                                     when (category) {
                                         SettingsCategory.SCHEDULE_DISPLAY -> ScheduleDisplayCategoryBody(
@@ -540,7 +575,31 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // SM-01：极轻居中刊尾署名收口，锚定折叠态底部暖纸留白。
+            item(key = "settings_colophon") {
+                EditorialColophon(
+                    versionName = BuildConfig.VERSION_NAME,
+                    text = "纯本地运行 · 零广告零中转 · 海屿空间",
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
         }
+        // SM-04：顶部 16dp 柔和渐隐遮罩，消除滚动后标题在状态栏下硬切（不拦截触摸）。
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(16.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.background,
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
     }
 
     if (showAppearanceSheet) {
@@ -677,7 +736,19 @@ fun SettingsScreen(
 
         AlertDialog(
             onDismissRequest = { showTermMetaDialog = false },
-            title = { Text("编辑学期名称与总周数") },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    "编辑学期名称与总周数",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -719,7 +790,19 @@ fun SettingsScreen(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("确认清空本地学术数据？") },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    "确认清空本地学术数据？",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            },
             text = { Text("将清除本地保存的课表、作业 DDL、成绩和考试记录（不会影响学校教务系统里的原始数据，随时可重新同步）。") },
             confirmButton = {
                 Button(
@@ -740,7 +823,19 @@ fun SettingsScreen(
         val demoCopy = demoLoadConfirmCopy(snapshot)
         AlertDialog(
             onDismissRequest = { showLoadDemoConfirm = false },
-            title = { Text(demoCopy.title) },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    demoCopy.title,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            },
             text = { Text(demoCopy.message) },
             confirmButton = {
                 Button(

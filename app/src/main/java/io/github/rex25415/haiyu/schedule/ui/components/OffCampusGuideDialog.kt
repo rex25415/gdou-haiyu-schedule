@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.sync.OffCampusAccessGuide
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 
 /**
  * 「校外访问资格自查」说明弹窗：
@@ -53,6 +54,9 @@ fun OffCampusGuideDialog(
     val primaryAction = OffCampusAccessGuide.guidePrimaryAction(lastWebVpnDenied)
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -66,8 +70,11 @@ fun OffCampusGuideDialog(
                 )
                 Text(
                     text = OffCampusAccessGuide.TITLE,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 )
             }
         },

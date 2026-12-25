@@ -49,6 +49,10 @@ import io.github.rex25415.haiyu.schedule.model.ArchivedTimetable
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -79,6 +83,9 @@ fun TimetableArchiveSheet(
                 onDismiss()
             }
         },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialSheetShape,
+        dragHandle = { EditorialDragHandle() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         if (selectedArchive != null) {
@@ -104,42 +111,23 @@ private fun ArchiveListContent(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 14.dp)
+            .padding(horizontal = HaiyuEditorial.PageHorizontal)
+            .padding(bottom = 16.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "历史学期课表",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (archives.isEmpty()) {
-                        "切换学期时自动留存，只读回看"
-                    } else {
-                        "已自动留存 ${archives.size} 个学期 · 最新在前"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        EditorialSheetHeader(
+            overline = "海屿空间 · 档案",
+            title = "历史学期课表"
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (archives.isEmpty()) {
+                "切换学期时自动留存，只读回看"
+            } else {
+                "已自动留存 ${archives.size} 个学期 · 最新在前"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Spacer(modifier = Modifier.height(14.dp))
         if (archives.isEmpty()) {
             ArchiveEmptyState()
@@ -368,8 +356,11 @@ private fun ArchiveDetailContent(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = archive.archiveTermDisplayLabel(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 19.sp,
+                        lineHeight = 25.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
