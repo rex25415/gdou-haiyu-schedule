@@ -258,6 +258,52 @@ object AgendaBuilder {
             endMinute % 60
         )
 
+    /**
+     * P-09：将议程格式化为适合分享/复制的纯文本（课程 + 考试 + 未完成 DDL）。
+     * - [todayOnly] 为 true 时仅输出「今天」（若列表中无今天标签则回退首日）；
+     * - 无安排的日期自动跳过；目标范围内全空时返回空串。
+     */
+    fun formatAgendaAsText(
+        days: List<AgendaDay>,
+        todayOnly: Boolean = false
+    ): String {
+        if (days.isEmpty()) return ""
+        val targetDays = if (todayOnly) {
+            listOfNotNull(days.firstOrNull { it.label == "今天" } ?: days.firstOrNull())
+        } else {
+            days
+        }
+        val nonEmptyDays = targetDays.filter { it.hasItems }
+        if (nonEmptyDays.isEmpty()) return ""
+
+        val header = if (todayOnly) "【海屿空间】今日议程" else "【海屿空间】近期议程"
+        return buildString {
+            appendLine(header)
+            nonEmptyDays.forEach { day ->
+                val datePart = "${day.date.monthValue}月${day.date.dayOfMonth}日"
+                val dayTitle = if (day.label.isNotBlank()) "${day.label}（$datePart）" else datePart
+                appendLine(dayTitle)
+                day.items.forEach { item ->
+                    val timePart = item.timeText.ifBlank { if (item.isAllDay) "全天" else "" }
+                    append("  • [").append(item.kind.label).append("] ")
+                    if (timePart.isNotEmpty()) {
+                        append(timePart).append(' ')
+                    }
+                    append(item.title)
+                    val location = item.location.trim()
+                    if (location.isNotEmpty()) {
+                        append(" @ ").append(location)
+                    }
+                    val subtitle = item.subtitle.trim()
+                    if (subtitle.isNotEmpty()) {
+                        append("（").append(subtitle).append('）')
+                    }
+                    appendLine()
+                }
+            }
+        }.trim()
+    }
+
     /** 与任务列表/DDL 提醒/每日简报共用 [parseTaskDueTime] 唯一口径（`H:mm` 与 `HH:mm` 等价）。 */
     private fun parseDueTimeMinutes(raw: String): Int? =
         parseTaskDueTime(raw)?.let { it.hour * 60 + it.minute }
