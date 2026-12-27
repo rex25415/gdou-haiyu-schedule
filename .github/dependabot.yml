@@ -33,6 +33,12 @@ updates:
         versions: [">= 1.8.0"]
       - dependency-name: "org.jetbrains.kotlinx:kotlinx-coroutines-android"
         versions: [">= 1.10.0"]
+      # androidx.core 1.20.0+ requires compileSdk >= 37 and AGP >= 9.1.0;
+      # keep ignore until the toolchain upgrades from compileSdk 36 / AGP 8.x.
+      - dependency-name: "androidx.core:core-ktx"
+        versions: [">= 1.20.0"]
+      - dependency-name: "androidx.core:core"
+        versions: [">= 1.20.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
