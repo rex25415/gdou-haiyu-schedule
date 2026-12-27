@@ -156,6 +156,29 @@ class Round13KernelShellTest {
         }
     }
 
+    @Test
+    fun flushBlockingClearsErrorBeforeReturningTrueAcrossRepeatedBackoffRecoveries() {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            repeat(50) {
+                val attempts = AtomicInteger(0)
+                val queue = PersistQueue(
+                    executor = executor,
+                    persist = { attempts.incrementAndGet() >= 2 },
+                    retryDelaysMs = listOf(1L),
+                    sleeper = { ms -> Thread.sleep(ms) }
+                )
+                queue.enqueue(AppDataSnapshot())
+                assertTrue(queue.flushBlocking(timeoutMs = 2_000L, waitForRetry = true))
+                assertFalse(queue.hasPendingSnapshot())
+                assertNull("flushBlocking 返回 true 时必须已清空错误状态（第 $it 轮）", queue.currentErrorOrNull())
+                assertEquals(2, attempts.get())
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
     // ---------------- K-11: 壁纸降采样率 ----------------
 
     @Test

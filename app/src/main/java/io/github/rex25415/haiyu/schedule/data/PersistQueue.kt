@@ -230,10 +230,12 @@ internal class PersistQueue(
             executor.execute { drainLoop() }
         } catch (e: Exception) {
             var relaunch = false
+            var errorChanged = false
             lock.lock()
             try {
                 drainThread = null
                 draining = false
+                errorChanged = updateErrorLocked(PERSIST_FAILURE_MESSAGE)
                 if (pendingSnapshot != null && triggerEpoch != scheduledEpoch) {
                     // 调度失败与新触发并发：只在确实有新触发时再排一次，避免 executor 关闭时无限重排。
                     draining = true
@@ -243,7 +245,7 @@ internal class PersistQueue(
             } finally {
                 lock.unlock()
             }
-            setError(PERSIST_FAILURE_MESSAGE)
+            if (errorChanged) notifyError(PERSIST_FAILURE_MESSAGE)
             if (relaunch) launchDrain()
         }
     }
@@ -289,21 +291,25 @@ internal class PersistQueue(
                     false
                 }
                 if (ok) {
+                    var errorChanged = false
                     lock.lock()
                     try {
                         completedAttemptCount++
                         lastAttemptSucceeded = true
                         // 只有没有更新快照覆盖时才清 pending；写盘期间到达的新快照需要再写一轮。
                         if (pendingSnapshot === toWrite) pendingSnapshot = null
+                        // 必须在 signalAll() 前清 currentError，保证 flushBlocking 返回 true 时立即可见 null。
+                        errorChanged = updateErrorLocked(null)
                         idleCondition.signalAll()
                     } finally {
                         lock.unlock()
                     }
-                    setError(null)
+                    if (errorChanged) notifyError(null)
                     retryIndex = 0
                     lastAttemptFailed = false
                     continue
                 }
+                var errorChanged = false
                 lock.lock()
                 try {
                     completedAttemptCount++
@@ -311,11 +317,13 @@ internal class PersistQueue(
                     if (retryIndex < retryDelaysMs.size) {
                         inRetryBackoff = true
                     }
+                    // 必须在 signalAll() 前置错误，保证 waitForRetry = false 返回 false 时立即可见失败文案。
+                    errorChanged = updateErrorLocked(PERSIST_FAILURE_MESSAGE)
                     idleCondition.signalAll()
                 } finally {
                     lock.unlock()
                 }
-                setError(PERSIST_FAILURE_MESSAGE)
+                if (errorChanged) notifyError(PERSIST_FAILURE_MESSAGE)
                 lastAttemptFailed = true
                 if (retryIndex < retryDelaysMs.size) {
                     val delayMs = retryDelaysMs[retryIndex]
@@ -364,24 +372,19 @@ internal class PersistQueue(
         }
     }
 
-    /** 只有错误文案变化时才回调；回调在锁外执行，且回调异常不影响 drain 循环。 */
-    private fun setError(message: String?) {
-        var changed = false
-        lock.lock()
+    /** 在持有 [lock] 时原子更新错误文案，避免唤醒等待者后仍短暂读到旧错误。 */
+    private fun updateErrorLocked(message: String?): Boolean {
+        if (currentError == message) return false
+        currentError = message
+        return true
+    }
+
+    /** 回调在锁外执行，且回调异常不影响 drain 循环。 */
+    private fun notifyError(message: String?) {
         try {
-            if (currentError != message) {
-                currentError = message
-                changed = true
-            }
-        } finally {
-            lock.unlock()
-        }
-        if (changed) {
-            try {
-                onErrorChanged(message)
-            } catch (e: Exception) {
-                // 状态回调失败不应中断持久化；错误状态本身仍记录在 currentError。
-            }
+            onErrorChanged(message)
+        } catch (e: Exception) {
+            // 状态回调失败不应中断持久化；错误状态本身仍记录在 currentError。
         }
     }
 }
