@@ -12,7 +12,7 @@ body:
     id: env
     attributes:
       label: 环境信息（可直接粘贴 App 复制的脱敏信息）
-      placeholder: "海屿空间 v4.0.0 | Android 15 | 校区：海滨 | 课表密度：标准舒适"
+      placeholder: "海屿空间 v4.1.0 | Android 15 | 校区：海滨 | 课表密度：标准舒适"
     validations:
       required: true
   - type: dropdown
