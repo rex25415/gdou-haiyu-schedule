@@ -816,8 +816,8 @@ internal fun SyncOfficialWebsiteCard(
  */
 @Composable
 internal fun SyncPrivacyFootnote(
-    text: String = "仅在广海官方页面认证，本地不保存学号与密码",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    text: String = "仅在广海官方页面认证，本地不保存学号与密码"
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),

@@ -11,25 +11,27 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="8dp">
+        android:paddingBottom="6dp">
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:fontFamily="serif"
             android:maxLines="1"
             android:text="海屿空间 · 今日课表"
             android:textColor="@color/widget_title"
-            android:textSize="13.5sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_badge_bg"
-            android:paddingLeft="8dp"
+            android:fontFeatureSettings="tnum"
+            android:paddingStart="8dp"
             android:paddingTop="2dp"
-            android:paddingRight="8dp"
+            android:paddingEnd="8dp"
             android:paddingBottom="2dp"
             android:text="第13周"
             android:textColor="@color/widget_badge_text"
@@ -39,16 +41,35 @@
 
     <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginBottom="7dp"
+        android:background="@drawable/widget_hairline_bg"
+        android:orientation="horizontal" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="5dp"
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:paddingStart="8dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="9dp"
+        android:paddingBottom="7dp">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
 
         <TextView
-            android:layout_width="60dp"
+            android:layout_width="50dp"
             android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:lineSpacingExtra="1dp"
             android:text="10:05\n11:35"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"
@@ -85,11 +106,23 @@
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:paddingStart="8dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="9dp"
+        android:paddingBottom="7dp">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
 
         <TextView
-            android:layout_width="60dp"
+            android:layout_width="50dp"
             android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:lineSpacingExtra="1dp"
             android:text="14:30\n16:05"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"

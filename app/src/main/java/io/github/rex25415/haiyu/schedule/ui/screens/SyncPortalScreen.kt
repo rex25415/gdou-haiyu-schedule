@@ -1658,14 +1658,14 @@ fun SyncPortalScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 24.dp),
+                                        .padding(horizontal = 20.dp, vertical = 18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     HaiyuTideMark(
                                         modifier = Modifier
-                                            .width(56.dp)
-                                            .height(19.dp),
+                                            .width(48.dp)
+                                            .height(15.dp),
                                         color = MaterialTheme.colorScheme.primary,
                                         alpha = 0.55f
                                     )
@@ -1981,8 +1981,6 @@ fun SyncPortalScreen(
                                             }
                                         }
                                     }
-
-                                    Spacer(modifier = Modifier.height(2.dp))
 
                                     // Single prominent primary login CTA
                                     Button(

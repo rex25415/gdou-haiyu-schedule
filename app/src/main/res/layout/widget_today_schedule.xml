@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Coastal Editorial 2.0 今日课表（4×2）：刊头 Serif + 发丝线分隔 + 左侧松墨竖条 + 等宽时刻；紧凑节奏适配 4×2 高度 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingStart="11dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="11dp"
+    android:paddingBottom="8dp">
 
     <!-- Header Row -->
     <LinearLayout
@@ -13,7 +17,7 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="8dp">
+        android:paddingBottom="4dp">
 
         <TextView
             android:id="@+id/widget_title"
@@ -21,10 +25,11 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFamily="serif"
             android:maxLines="1"
             android:text="海屿空间 · 今日"
             android:textColor="@color/widget_title"
-            android:textSize="14sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -32,10 +37,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_badge_bg"
-            android:paddingLeft="8dp"
-            android:paddingTop="2dp"
-            android:paddingRight="8dp"
-            android:paddingBottom="2dp"
+            android:fontFeatureSettings="tnum"
+            android:maxLines="1"
+            android:paddingStart="7dp"
+            android:paddingTop="1.5dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="1.5dp"
             android:text="第1周"
             android:textColor="@color/widget_badge_text"
             android:textSize="11sp"
@@ -45,12 +52,23 @@
             android:id="@+id/widget_refresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingLeft="8dp"
+            android:maxLines="1"
+            android:paddingStart="9dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="2dp"
+            android:paddingBottom="3dp"
             android:text="刷新"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginBottom="5dp"
+        android:background="@drawable/widget_hairline_bg"
+        android:orientation="horizontal" />
 
     <!-- Empty State -->
     <TextView
@@ -61,7 +79,7 @@
         android:gravity="center"
         android:text="今天没有课，好好休息或去图书馆充充电~"
         android:textColor="@color/widget_empty_text"
-        android:textSize="13sp"
+        android:textSize="12.5sp"
         android:visibility="gone" />
 
     <!-- Course Row 1 -->
@@ -69,17 +87,29 @@
         android:id="@+id/widget_row_1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="5dp"
+        android:layout_marginBottom="4dp"
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp"
+        android:paddingStart="7dp"
+        android:paddingTop="4.5dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4.5dp"
         android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="7dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
 
         <TextView
             android:id="@+id/widget_time_1"
-            android:layout_width="64dp"
+            android:layout_width="50dp"
             android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:lineSpacingExtra="0.5dp"
             android:text="08:10\n09:45"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"
@@ -99,7 +129,7 @@
                 android:maxLines="1"
                 android:text="课程名"
                 android:textColor="@color/widget_text_primary"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -119,17 +149,29 @@
         android:id="@+id/widget_row_2"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="5dp"
+        android:layout_marginBottom="4dp"
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp"
+        android:paddingStart="7dp"
+        android:paddingTop="4.5dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4.5dp"
         android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="7dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
 
         <TextView
             android:id="@+id/widget_time_2"
-            android:layout_width="64dp"
+            android:layout_width="50dp"
             android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:lineSpacingExtra="0.5dp"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -147,7 +189,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/widget_text_primary"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -166,17 +208,29 @@
         android:id="@+id/widget_row_3"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="5dp"
+        android:layout_marginBottom="4dp"
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp"
+        android:paddingStart="7dp"
+        android:paddingTop="4.5dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4.5dp"
         android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="7dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
 
         <TextView
             android:id="@+id/widget_time_3"
-            android:layout_width="64dp"
+            android:layout_width="50dp"
             android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:lineSpacingExtra="0.5dp"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -194,7 +248,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/widget_text_primary"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -213,17 +267,29 @@
         android:id="@+id/widget_row_4"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="4dp"
+        android:layout_marginBottom="3dp"
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp"
+        android:paddingStart="7dp"
+        android:paddingTop="4.5dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4.5dp"
         android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="7dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
 
         <TextView
             android:id="@+id/widget_time_4"
-            android:layout_width="64dp"
+            android:layout_width="50dp"
             android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:lineSpacingExtra="0.5dp"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -241,7 +307,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/widget_text_primary"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView

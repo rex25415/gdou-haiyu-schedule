@@ -407,14 +407,16 @@ class ArchitectureGuardTest {
         val fnStart = ops.indexOf("fun ensureDailyAutoBackupIfNeeded(")
         assertTrue("找不到 ensureDailyAutoBackupIfNeeded", fnStart >= 0)
         val body = ops.substring(fnStart, minOf(ops.length, fnStart + 3000))
-        val scanIdx = body.indexOf("val scan = cachedOrNull ?: withAutoStore { autoBackupStore.scan() }")
+        val scanIdx = body.indexOf("val scan = cachedOrNull ?: withAutoStore {")
+        val callScanIdx = body.indexOf("autoBackupStore.scan()")
         val hashIdx = body.indexOf("val currentHash = autoBackupStore.contentHashOf(current)")
         val hookIdx = body.indexOf("onAfterDailyBackupScan?.invoke()")
         val saveIdx = body.indexOf("autoBackupStore.saveOnScan(")
         assertTrue(
-            "scan / 内容哈希必须在加锁提交（saveOnScan）之前，且由测试钩子隔开（$scanIdx,$hashIdx,$hookIdx,$saveIdx）",
-            scanIdx in 0 until hashIdx && hashIdx < hookIdx && hookIdx < saveIdx
+            "scan / 内容哈希必须在加锁提交（saveOnScan）之前，且由测试钩子隔开（$scanIdx,$callScanIdx,$hashIdx,$hookIdx,$saveIdx）",
+            scanIdx in 0 until callScanIdx && callScanIdx < hashIdx && hashIdx < hookIdx && hookIdx < saveIdx
         )
+        assertTrue("每日自动备份应具备 single-flight 保护", body.contains("dailyBackupInFlight.compareAndSet(false, true)"))
         assertTrue("锁内必须复核 revision 与当前状态", body.contains("autoBackupRevision != startRevision || currentState() != current"))
         assertTrue("已缓存初始 scan 时不应再扫目录", body.contains("cachedInitialScan?.takeIf { cachedInitialScanRevision == autoBackupRevision }"))
     }

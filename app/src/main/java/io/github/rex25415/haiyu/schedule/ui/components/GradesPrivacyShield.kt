@@ -47,7 +47,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
-import io.github.rex25415.haiyu.schedule.ui.theme.EditorialColophon
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuTideMark
 

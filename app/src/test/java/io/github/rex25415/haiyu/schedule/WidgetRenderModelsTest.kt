@@ -255,6 +255,16 @@ class WidgetRenderModelsTest {
         assertTrue(empty.rows.isEmpty())
     }
 
+    @Test
+    fun countdown_urgencyClassifierMatchesExamAndDdlTiers() {
+        listOf("进行中", "今日考", "明天考", "今天交", "明天交", "逾期1天", "逾期12天").forEach { badge ->
+            assertTrue("expected urgent for $badge", io.github.rex25415.haiyu.schedule.widget.isUrgentCountdownBadge(badge))
+        }
+        listOf("今天", "明天", "剩2天", "剩14天", "示例").forEach { badge ->
+            assertFalse("expected calm for $badge", io.github.rex25415.haiyu.schedule.widget.isUrgentCountdownBadge(badge))
+        }
+    }
+
     // ------------------------------------------------------------ Today
 
     @Test

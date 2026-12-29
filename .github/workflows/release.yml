@@ -325,6 +325,41 @@ jobs:
               html = re.sub(r'(<span id="dlAssistSize">)[^<]*(</span>)', rf'\g<1>约 {apk_mb} MB\g<2>', html)
               html = re.sub(r'(<div class="hash-box" id="shaBox">)[^<]*(</div>)', rf'\g<1>{apk_sha}\g<2>', html)
               html = re.sub(r'"约 \d+\.\d+ MB"', f'"约 {apk_mb} MB"', html)
+
+              # 同步更新静态兜底的「最新版本重点」，避免 JS 未加载或搜索引擎/预览抓取时停留在旧版本。
+              import html as html_lib
+              def fmt_inline_md(s: str) -> str:
+                  esc = html_lib.escape(s, quote=False)
+                  esc = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', esc)
+                  esc = re.sub(r'`([^`]+)`', r'<code>\1</code>', esc)
+                  return esc
+              note_lines = [ln.strip() for ln in raw_notes.splitlines() if ln.strip()]
+              lead_parts, bullet_items = [], []
+              for ln in note_lines:
+                  if re.match(r'^[-*•]\s+', ln):
+                      bullet_items.append(re.sub(r'^[-*•]\s+', '', ln))
+                  elif not bullet_items:
+                      lead_parts.append(ln)
+              fallback_parts = []
+              if lead_parts:
+                  fallback_parts.append(f'<div class="rel-lead">{fmt_inline_md(" ".join(lead_parts))}</div>')
+              if bullet_items:
+                  lis = "\n".join(f"<li>{fmt_inline_md(b)}</li>" for b in bullet_items)
+                  fallback_parts.append(f"<ul>\n{lis}\n</ul>")
+              if fallback_parts:
+                  fallback_body = "\n".join(fallback_parts)
+                  html = re.sub(
+                      r'(<h2 id="whatsNewTitle">)[^<]*(</h2>)',
+                      lambda m: f'{m.group(1)}🆕 最新版本重点（{html_lib.escape(tag, quote=False)}）{m.group(2)}',
+                      html,
+                  )
+                  html = re.sub(
+                      r'(<div class="release-box" id="whatsNewBody">).*?(</div>\s*</section>)',
+                      lambda m: f'{m.group(1)}\n{fallback_body}\n      {m.group(2)}',
+                      html,
+                      count=1,
+                      flags=re.S,
+                  )
               index_path.write_text(html, encoding="utf-8")
 
               readme_path = pathlib.Path("README.md")

@@ -54,7 +54,11 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedCourseTime
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.model.GdouCampus
+import androidx.compose.foundation.layout.statusBarsPadding
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
 import io.github.rex25415.haiyu.schedule.ui.theme.coursePaletteFor
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -71,9 +75,14 @@ internal fun ScheduleConflictPickerSheet(
     onTogglePin: (CourseItem) -> Unit,
     onRequestSingleWeekShift: (CourseItem, Int) -> Unit
 ) {
+    val semantic = haiyuSemanticColors(isDark)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        modifier = Modifier.statusBarsPadding(),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -86,7 +95,7 @@ internal fun ScheduleConflictPickerSheet(
                 Icon(
                     imageVector = Icons.Rounded.WarningAmber,
                     contentDescription = null,
-                    tint = if (isDark) Color(0xFFFFB085) else Color(0xFFC84B00),
+                    tint = semantic.conflictAccent,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -139,7 +148,7 @@ internal fun ScheduleConflictPickerSheet(
                                     text = "第${c.startSection}-${c.endSection}节 ${resolved.startTime}-${resolved.endTime}",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isDark) Color(0xFF0A1614) else Color.White,
+                                    color = if (isDark) semantic.darkBadgeInk else Color.White,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -206,9 +215,14 @@ internal fun ScheduleAllConflictsSheet(
     onOpenCourse: (CourseItem) -> Unit,
     onCompare: (Int, List<CourseItem>) -> Unit
 ) {
+    val semantic = haiyuSemanticColors(isDark)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        modifier = Modifier.statusBarsPadding(),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -247,7 +261,7 @@ internal fun ScheduleAllConflictsSheet(
                                 text = "${GdouTimeRules.dayOfWeekLabel(day)} 第${cluster.minStartSection}-${cluster.maxEndSection}节（${cluster.courses.size} 门课重叠）",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isDark) Color(0xFFFFB085) else Color(0xFFC84B00)
+                                color = semantic.conflictAccent
                             )
                             TextButton(
                                 onClick = {

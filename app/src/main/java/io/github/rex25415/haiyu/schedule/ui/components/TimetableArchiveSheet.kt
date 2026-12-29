@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,6 +75,7 @@ fun TimetableArchiveSheet(
     val selectedArchive = selectedArchiveId?.let { id -> sortedArchives.firstOrNull { it.id == id } }
 
     ModalBottomSheet(
+        modifier = Modifier.statusBarsPadding(),
         // 详情态下系统返回 / 点遮罩 / 下滑只回到档案列表，不直接关掉整个「历史学期课表」Sheet；
         // 列表态才交给调用方关闭。
         onDismissRequest = {

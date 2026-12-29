@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 下一节课（4×1 单行）的隐私占位布局：不含课程名/地点/时间等任何字段。 -->
+<!-- Coastal Editorial 2.0 下一节课（4×1 单行）隐私占位布局：不含课程名/地点/时间等任何字段。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/privacy_root"
     android:layout_width="match_parent"
@@ -7,9 +7,9 @@
     android:background="@drawable/widget_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingLeft="12dp"
+    android:paddingStart="12dp"
     android:paddingTop="8dp"
-    android:paddingRight="12dp"
+    android:paddingEnd="12dp"
     android:paddingBottom="8dp">
 
     <TextView
@@ -18,9 +18,9 @@
         android:layout_height="wrap_content"
         android:background="@drawable/widget_badge_bg"
         android:maxLines="1"
-        android:paddingStart="8dp"
+        android:paddingStart="9dp"
         android:paddingTop="4dp"
-        android:paddingEnd="8dp"
+        android:paddingEnd="9dp"
         android:paddingBottom="4dp"
         android:text="@string/widget_privacy_badge"
         android:textColor="@color/widget_badge_text"
@@ -40,6 +40,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:fontFamily="serif"
             android:maxLines="1"
             android:text="@string/widget_privacy_next_title"
             android:textColor="@color/widget_text_primary"
@@ -50,6 +51,7 @@
             android:id="@+id/privacy_hint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_privacy_next_hint"

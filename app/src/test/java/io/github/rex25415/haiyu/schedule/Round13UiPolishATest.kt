@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.luminance
 import io.github.rex25415.haiyu.schedule.model.AppThemePalette
 import io.github.rex25415.haiyu.schedule.model.CourseItem
 import io.github.rex25415.haiyu.schedule.ui.components.SHARE_DIALOG_STACK_FONT_SCALE
-import io.github.rex25415.haiyu.schedule.ui.components.WEEK_GRID_CONFLICT_COLOR
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
 import io.github.rex25415.haiyu.schedule.ui.components.filterCoursesForSearch
 import io.github.rex25415.haiyu.schedule.ui.screens.examCountdownBadgeColors
 import io.github.rex25415.haiyu.schedule.ui.screens.formatHeroDisplayTime
@@ -111,14 +111,15 @@ class Round13UiPolishATest {
 
     @Test
     fun weekGridConflictColor_passesAaContrastWithWhiteAndMatchesHero() {
-        assertEquals(hex(0xC23A12), WEEK_GRID_CONFLICT_COLOR)
-        val ratio = contrast(Color.White, WEEK_GRID_CONFLICT_COLOR)
+        val conflictColor = haiyuSemanticColors(isDark = false).conflictAccent
+        val ratio = contrast(Color.White, conflictColor)
         assertTrue("conflict badge contrast=$ratio", ratio >= 4.5f)
         // Regression guard against old #D94A1E (4.24:1)
         assertTrue(contrast(Color.White, hex(0xD94A1E)) < 4.5f)
 
         val src = sourceFile("components/ScheduleWeekGrid.kt")
         assertFalse("old #D94A1E must be removed from ScheduleWeekGrid", src.contains("0xFFD94A1E"))
+        assertFalse("hard-coded #C23A12 should be migrated to haiyuSemanticColors", src.contains("0xFFC23A12"))
     }
 
     @Test

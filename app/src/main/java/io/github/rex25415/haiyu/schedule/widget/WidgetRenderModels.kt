@@ -72,6 +72,18 @@ internal const val DEMO_WIDGET_BADGE = "示例"
 private fun demoAwareBadge(isDemo: Boolean, normal: String): String =
     if (isDemo) DEMO_WIDGET_BADGE else normal
 
+/**
+ * 倒计时票根紧迫度判定：供桌面小组件切换黄铜/琥珀紧迫色与松墨常规色。
+ * 进行中、今日考/交、明日考/交或已逾期一律视为紧迫；其余（如剩 N 天 / 倒数日今天/明天）保持安静松墨。
+ */
+internal fun isUrgentCountdownBadge(badgeText: String): Boolean =
+    badgeText == "进行中" ||
+        badgeText == "今日考" ||
+        badgeText == "明天考" ||
+        badgeText == "今天交" ||
+        badgeText == "明天交" ||
+        badgeText.startsWith("逾期")
+
 private data class SortableCountdownRow(
     val isPinned: Boolean,
     val isInProgress: Boolean,

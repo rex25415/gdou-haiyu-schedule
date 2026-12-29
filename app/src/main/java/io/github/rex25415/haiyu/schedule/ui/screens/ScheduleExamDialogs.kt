@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,12 +46,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.data.ResolvedExamGridBlock
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.haiyuSemanticColors
 import io.github.rex25415.haiyu.schedule.ui.components.DetailInfoRow
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-internal fun examCountdownBadgeColors(isDark: Boolean): Pair<Color, Color> =
-    if (isDark) Color(0xFFF59E0B) to Color(0xFF3E1C00) else Color(0xFFB45309) to Color.White
+internal fun examCountdownBadgeColors(isDark: Boolean): Pair<Color, Color> {
+    val semantic = haiyuSemanticColors(isDark)
+    return semantic.examAccent to semantic.examOnAccent
+}
 
 internal fun splitExamDetailTitle(courseName: String, examType: String): Pair<String, String> {
     val trimmedName = courseName.trim().ifBlank { "考试" }
@@ -91,7 +97,11 @@ internal fun ScheduleAllWeekExamsSheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        modifier = Modifier.statusBarsPadding(),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = EditorialSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { EditorialDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -111,14 +121,15 @@ internal fun ScheduleAllWeekExamsSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val semantic = haiyuSemanticColors(isDark)
                 sortedWeekExams.forEach { exBlock ->
                     val ex = exBlock.exam
                     val daysLeft = ChronoUnit.DAYS.between(today, exBlock.date)
                     val badgeText = examBadgeLabel(daysLeft)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isDark) Color(0xFF472C10) else Color(0xFFFFF5E6),
-                        border = BorderStroke(1.dp, (if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)).copy(alpha = 0.55f)),
+                        color = semantic.examContainer,
+                        border = BorderStroke(1.dp, semantic.examAccent.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
@@ -137,7 +148,7 @@ internal fun ScheduleAllWeekExamsSheet(
                                         text = ex.courseName,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isDark) Color(0xFFFFE4BE) else Color(0xFF78350F),
+                                        color = semantic.examOnContainer,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
@@ -161,7 +172,7 @@ internal fun ScheduleAllWeekExamsSheet(
                                 Text(
                                     text = "${GdouTimeRules.dayOfWeekLabel(exBlock.dayOfWeek)} ${exBlock.date.monthValue}月${exBlock.date.dayOfMonth}日 · ${exBlock.startTime}–${exBlock.endTime}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = (if (isDark) Color(0xFFFFE4BE) else Color(0xFF78350F)).copy(alpha = 0.85f)
+                                    color = semantic.examOnContainer.copy(alpha = 0.85f)
                                 )
                                 Text(
                                     text = buildString {
@@ -170,13 +181,13 @@ internal fun ScheduleAllWeekExamsSheet(
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (isDark) Color(0xFFFFCA80) else Color(0xFF92400E)
+                                    color = semantic.examAccent
                                 )
                             }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = null,
-                                tint = if (isDark) Color(0xFFFFCA80) else Color(0xFFB45309)
+                                tint = semantic.examAccent
                             )
                         }
                     }
@@ -201,8 +212,12 @@ internal fun ScheduleExamDetailDialog(
     val (displayTitle, displayExamType) = remember(ex.courseName, ex.examType) {
         splitExamDetailTitle(ex.courseName, ex.examType)
     }
+    val semantic = haiyuSemanticColors(isDark)
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape,
+        tonalElevation = 0.dp,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -232,7 +247,7 @@ internal fun ScheduleExamDetailDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    color = if (isDark) Color(0xFF472C10) else Color(0xFFFFF0DB),
+                    color = semantic.examContainer,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -240,7 +255,7 @@ internal fun ScheduleExamDetailDialog(
                         text = countdownLabel,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = if (isDark) Color(0xFFFFCA80) else Color(0xFFB45309),
+                        color = semantic.examOnContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }

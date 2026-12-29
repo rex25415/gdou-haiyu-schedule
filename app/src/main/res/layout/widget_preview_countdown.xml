@@ -11,12 +11,13 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="8dp">
+        android:paddingBottom="6dp">
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:fontFamily="serif"
             android:maxLines="1"
             android:text="海屿倒计时 · 考试与 DDL"
             android:textColor="@color/widget_title"
@@ -27,9 +28,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_badge_bg"
-            android:paddingLeft="8dp"
+            android:fontFeatureSettings="tnum"
+            android:paddingStart="8dp"
             android:paddingTop="2dp"
-            android:paddingRight="8dp"
+            android:paddingEnd="8dp"
             android:paddingBottom="2dp"
             android:text="共 2 项"
             android:textColor="@color/widget_badge_text"
@@ -39,20 +41,44 @@
 
     <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginBottom="7dp"
+        android:background="@drawable/widget_hairline_bg"
+        android:orientation="horizontal" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="5dp"
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:paddingStart="8dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="9dp"
+        android:paddingBottom="7dp">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/widget_rail_brass"
+            android:orientation="vertical" />
 
         <TextView
-            android:layout_width="56dp"
+            android:layout_width="62dp"
             android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_urgent_bg"
+            android:fontFeatureSettings="tnum"
             android:gravity="center"
-            android:text="剩14天"
-            android:textColor="@color/widget_accent"
-            android:textSize="11.5sp"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="4dp"
+            android:text="明天考"
+            android:textColor="@color/widget_urgent_text"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -60,7 +86,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical"
-            android:paddingLeft="4dp">
+            android:paddingStart="9dp">
 
             <TextView
                 android:layout_width="match_parent"
@@ -74,6 +100,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:fontFeatureSettings="tnum"
                 android:maxLines="1"
                 android:text="19:10-21:10 · 教学楼505"
                 android:textColor="@color/widget_text_secondary"
@@ -87,15 +114,32 @@
         android:background="@drawable/widget_item_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:paddingStart="8dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="9dp"
+        android:paddingBottom="7dp">
+
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
 
         <TextView
-            android:layout_width="56dp"
+            android:layout_width="62dp"
             android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:fontFeatureSettings="tnum"
             android:gravity="center"
-            android:text="明天交"
-            android:textColor="@color/widget_accent"
-            android:textSize="11.5sp"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="4dp"
+            android:text="剩7天"
+            android:textColor="@color/widget_normal_pill_text"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -103,7 +147,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical"
-            android:paddingLeft="4dp">
+            android:paddingStart="9dp">
 
             <TextView
                 android:layout_width="match_parent"
@@ -117,8 +161,9 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:fontFeatureSettings="tnum"
                 android:maxLines="1"
-                android:text="电路原理 · 截止明日"
+                android:text="电路原理 · 截止下周"
                 android:textColor="@color/widget_text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>

@@ -6,8 +6,10 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import io.github.rex25415.haiyu.schedule.MainActivity
 import io.github.rex25415.haiyu.schedule.R
 import io.github.rex25415.haiyu.schedule.data.AppRepository
@@ -125,22 +127,51 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.cd_widget_badge, model.totalLabel)
 
             val rowIds = listOf(
-                Triple(R.id.cd_row_1, R.id.cd_badge_1, Pair(R.id.cd_title_1, R.id.cd_sub_1)),
-                Triple(R.id.cd_row_2, R.id.cd_badge_2, Pair(R.id.cd_title_2, R.id.cd_sub_2)),
-                Triple(R.id.cd_row_3, R.id.cd_badge_3, Pair(R.id.cd_title_3, R.id.cd_sub_3))
+                Triple(R.id.cd_row_1, R.id.cd_rail_1 to R.id.cd_badge_1, Pair(R.id.cd_title_1, R.id.cd_sub_1)),
+                Triple(R.id.cd_row_2, R.id.cd_rail_2 to R.id.cd_badge_2, Pair(R.id.cd_title_2, R.id.cd_sub_2)),
+                Triple(R.id.cd_row_3, R.id.cd_rail_3 to R.id.cd_badge_3, Pair(R.id.cd_title_3, R.id.cd_sub_3))
             )
+
+            val urgentTextColor = ContextCompat.getColor(context, R.color.widget_urgent_text)
+            val normalTextColor = ContextCompat.getColor(context, R.color.widget_normal_pill_text)
+            val urgentDayColor = 0xFF7A3408.toInt()
+            val urgentNightColor = 0xFFF7DCAC.toInt()
+            val normalDayColor = 0xFF14483F.toInt()
+            val normalNightColor = 0xFFA5DDD1.toInt()
 
             if (model.rows.isEmpty()) {
                 views.setViewVisibility(R.id.cd_widget_empty, View.VISIBLE)
                 rowIds.forEach { views.setViewVisibility(it.first, View.GONE) }
             } else {
                 views.setViewVisibility(R.id.cd_widget_empty, View.GONE)
-                rowIds.forEachIndexed { idx, (rowId, badgeId, textPair) ->
+                rowIds.forEachIndexed { idx, (rowId, railBadgePair, textPair) ->
                     val row = model.visibleRows.getOrNull(idx)
                     if (row == null) {
                         views.setViewVisibility(rowId, View.GONE)
                     } else {
+                        val (railId, badgeId) = railBadgePair
+                        val isUrgent = isUrgentCountdownBadge(row.badgeText)
                         views.setViewVisibility(rowId, View.VISIBLE)
+                        views.setInt(
+                            railId,
+                            "setBackgroundResource",
+                            if (isUrgent) R.drawable.widget_rail_brass else R.drawable.widget_rail_pine
+                        )
+                        views.setInt(
+                            badgeId,
+                            "setBackgroundResource",
+                            if (isUrgent) R.drawable.widget_pill_urgent_bg else R.drawable.widget_pill_bg
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            views.setColorInt(
+                                badgeId,
+                                "setTextColor",
+                                if (isUrgent) urgentDayColor else normalDayColor,
+                                if (isUrgent) urgentNightColor else normalNightColor
+                            )
+                        } else {
+                            views.setTextColor(badgeId, if (isUrgent) urgentTextColor else normalTextColor)
+                        }
                         views.setTextViewText(badgeId, row.badgeText)
                         views.setTextViewText(textPair.first, row.titleText)
                         views.setTextViewText(textPair.second, row.subText)

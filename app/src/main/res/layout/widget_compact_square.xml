@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Coastal Editorial 2.0 极简方卡（2×2）：暖纸底、松墨徽标、左侧 3dp 索引竖条、等宽数字时刻 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/cs_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="11dp">
+    android:padding="12dp">
 
     <!-- Top Header Row -->
     <LinearLayout
@@ -13,7 +14,7 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="6dp">
+        android:paddingBottom="7dp">
 
         <TextView
             android:id="@+id/cs_status_badge"
@@ -21,9 +22,9 @@
             android:layout_height="wrap_content"
             android:background="@drawable/widget_badge_bg"
             android:maxLines="1"
-            android:paddingLeft="7dp"
+            android:paddingStart="7dp"
             android:paddingTop="2dp"
-            android:paddingRight="7dp"
+            android:paddingEnd="7dp"
             android:paddingBottom="2dp"
             android:text="下一节"
             android:textColor="@color/widget_badge_text"
@@ -36,11 +37,12 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
             android:gravity="start"
             android:maxLines="1"
-            android:paddingLeft="6dp"
-            android:paddingRight="4dp"
-            android:text="第13周"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp"
+            android:text="13周周三"
             android:textColor="@color/widget_text_secondary"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -50,62 +52,81 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:maxLines="1"
-            android:paddingLeft="6dp"
-            android:paddingTop="3dp"
-            android:paddingRight="2dp"
-            android:paddingBottom="3dp"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="2dp"
+            android:paddingBottom="5dp"
             android:text="刷新"
             android:textColor="@color/widget_accent"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Focus Course Hero Card -->
+    <!-- Focus Course Hero Card with 3dp Editorial Rail -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:background="@drawable/widget_item_bg"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
-        android:orientation="vertical"
-        android:paddingLeft="10dp"
-        android:paddingTop="8dp"
-        android:paddingRight="10dp"
-        android:paddingBottom="8dp">
+        android:orientation="horizontal"
+        android:paddingStart="9dp"
+        android:paddingTop="9dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="9dp">
 
-        <TextView
-            android:id="@+id/cs_course_name"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:text="电路原理"
-            android:textColor="@color/widget_text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/cs_location"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="实验楼 401"
-            android:textColor="@color/widget_accent"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/cs_section_meta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+        <LinearLayout
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
             android:layout_marginTop="2dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="第3-4节 · 海滨"
-            android:textColor="@color/widget_text_secondary"
-            android:textSize="11sp" />
+            android:layout_marginEnd="9dp"
+            android:layout_marginBottom="2dp"
+            android:background="@drawable/widget_rail_pine"
+            android:orientation="vertical" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/cs_course_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:lineSpacingExtra="1dp"
+                android:maxLines="2"
+                android:text="电路原理"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="14.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/cs_location"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="实验楼 401"
+                android:textColor="@color/widget_accent"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/cs_section_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:text="第3-4节 · 海滨"
+                android:textColor="@color/widget_text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Bottom Time & Compact Tag -->
@@ -114,7 +135,7 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingTop="6dp">
+        android:paddingTop="7dp">
 
         <TextView
             android:id="@+id/cs_time_text"
@@ -122,6 +143,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
             android:maxLines="1"
             android:text="10:05-11:35"
             android:textColor="@color/widget_text_secondary"
@@ -131,8 +153,9 @@
             android:id="@+id/cs_footer_tag"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
             android:maxLines="1"
-            android:paddingLeft="4dp"
+            android:paddingStart="4dp"
             android:text="余2节"
             android:textColor="@color/widget_title"
             android:textSize="11sp"

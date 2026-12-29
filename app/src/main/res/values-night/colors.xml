@@ -2,10 +2,14 @@
 <resources>
     <!-- 冷启动窗口 / Compose 首帧前的夜潮纸色底（与 Mint Dark 背景一致） -->
     <color name="haiyu_window_bg">#0B1714</color>
-    <color name="widget_title">#D7F4EE</color>
-    <color name="widget_accent">#6CE0CF</color>
-    <color name="widget_text_primary">#ECF7F5</color>
-    <color name="widget_text_secondary">#9BBAB4</color>
-    <color name="widget_empty_text">#A5C4BE</color>
-    <color name="widget_badge_text">#082E2A</color>
+    <!-- Coastal Editorial 2.0 桌面小组件色板（夜潮松墨 + 暖纸字） -->
+    <color name="widget_title">#DFEFEA</color>
+    <color name="widget_accent">#79D8C6</color>
+    <color name="widget_text_primary">#EEF5F2</color>
+    <color name="widget_text_secondary">#9DB3AC</color>
+    <color name="widget_empty_text">#A4B9B2</color>
+    <color name="widget_badge_text">#0C2621</color>
+    <color name="widget_hairline">#2B463E</color>
+    <color name="widget_urgent_text">#F7DCAC</color>
+    <color name="widget_normal_pill_text">#A5DDD1</color>
 </resources>

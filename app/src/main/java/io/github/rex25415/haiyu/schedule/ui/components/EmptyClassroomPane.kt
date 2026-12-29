@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -372,9 +373,9 @@ private fun EmptyHeaderPill(
 private fun EmptyFilterSummaryRow(
     primarySummary: String,
     secondarySummary: String,
-    trailingAction: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailingAction: (@Composable () -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
     Column(modifier = modifier.fillMaxWidth()) {
@@ -2398,6 +2399,7 @@ fun EmptyClassroomPane(
             } ?: 0
         }
         ModalBottomSheet(
+        modifier = Modifier.statusBarsPadding(),
             onDismissRequest = { closeFilterSheet() },
             sheetState = filterSheetState,
             shape = EditorialSheetShape,

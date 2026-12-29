@@ -25,9 +25,9 @@
 
 ## ✨ 界面预览
 
-| 清爽日间课表 | 护眼深色模式 | 全新教务中心 · 查调课 | 广海官方服务与公告 | 7 天高清课表海报 |
+| 清爽日间 · 7 天课表 | 夜潮薄荷 · 护眼深色 | 教务中心 · 双通道切换 | 登机牌式 · 考试票据 | 桌面小组件 · 深浅自适应 |
 | :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/light_schedule.png" width="160" alt="日间主课表" /> | <img src="docs/screenshots/dark_ocean.png" width="160" alt="深色主课表" /> | <img src="docs/screenshots/sync_center.png" width="160" alt="全新教务中心与查调课" /> | <img src="docs/screenshots/campus_hub.png" width="160" alt="广海官方服务与公告" /> | <img src="docs/screenshots/poster_7day.png" width="160" alt="高清课表长图" /> |
+| <img src="docs/screenshots/light_schedule.png" width="160" alt="日间主课表" /> | <img src="docs/screenshots/dark_ocean.png" width="160" alt="夜潮薄荷深色课表" /> | <img src="docs/screenshots/sync_center.png" width="160" alt="教务中心双通道切换" /> | <img src="docs/screenshots/exam_tickets.png" width="160" alt="登机牌式考试票据" /> | <img src="docs/screenshots/widgets_showcase.png" width="160" alt="海岸编辑风桌面小组件" /> |
 
 ---
 

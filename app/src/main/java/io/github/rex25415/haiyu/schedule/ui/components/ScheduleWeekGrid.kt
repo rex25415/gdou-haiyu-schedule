@@ -91,7 +91,7 @@ private data class WeekDayCellData(
  *   等宽 `HH:mm` 约 31dp 不换行，1.15× 封顶下仍在公式扩宽后的列宽内。
  * - 大课间“午/晚”8.5→9.5sp、alpha 0.68→0.85f（纸底/课间带合成后 ≥4.7:1）。
  */
-internal val WEEK_GRID_CONFLICT_COLOR: Color = Color(0xFFC23A12)
+internal val WEEK_GRID_CONFLICT_COLOR: Color = haiyuSemanticColors(isDark = false).conflictAccent
 
 internal const val WEEK_GRID_TIME_END_ALPHA = 0.90f
 internal const val WEEK_GRID_BREAK_LABEL_ALPHA = 0.85f
@@ -768,7 +768,7 @@ internal fun WeekGridScheduleView(
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = secondaryPalette.container.copy(alpha = cardAlpha),
-                                        border = BorderStroke(1.dp, WEEK_GRID_CONFLICT_COLOR.copy(alpha = 0.72f)),
+                                        border = BorderStroke(1.dp, haiyuSemanticColors(isDark).conflictAccent.copy(alpha = 0.72f)),
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding(start = 3.5.dp, top = 3.5.dp)

@@ -102,7 +102,7 @@ internal fun ScheduleWeekPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colorScheme.surface,
+        containerColor = colorScheme.surfaceContainerLowest,
         tonalElevation = 0.dp,
         shape = EditorialDialogShape,
         title = {

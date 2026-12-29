@@ -2,10 +2,14 @@
 <resources>
     <!-- 冷启动窗口 / Compose 首帧前的纸色底（与 Coastal Editorial 默认 Mint Light 背景一致） -->
     <color name="haiyu_window_bg">#F4EFE4</color>
-    <color name="widget_title">#0B4F4A</color>
-    <color name="widget_accent">#0E8A7D</color>
-    <color name="widget_text_primary">#132A27</color>
-    <color name="widget_text_secondary">#55726E</color>
-    <color name="widget_empty_text">#4B746E</color>
-    <color name="widget_badge_text">#FFFFFF</color>
+    <!-- Coastal Editorial 2.0 桌面小组件色板（浅色暖纸 + 松墨） -->
+    <color name="widget_title">#12352F</color>
+    <color name="widget_accent">#14594E</color>
+    <color name="widget_text_primary">#1A2320</color>
+    <color name="widget_text_secondary">#53605B</color>
+    <color name="widget_empty_text">#4E625B</color>
+    <color name="widget_badge_text">#FAF6EE</color>
+    <color name="widget_hairline">#D7CEBC</color>
+    <color name="widget_urgent_text">#7A3408</color>
+    <color name="widget_normal_pill_text">#14483F</color>
 </resources>

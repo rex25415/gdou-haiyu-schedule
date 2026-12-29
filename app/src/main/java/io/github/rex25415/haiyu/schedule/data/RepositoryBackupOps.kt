@@ -9,6 +9,7 @@ import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** D3：示例态拒绝「立即备份」时返回给用户的明确中文原因（UI 直接把 failure.message 作为 toast）。 */
 internal const val DEMO_MODE_BACKUP_REJECTED_REASON =
@@ -55,6 +56,9 @@ internal class RepositoryBackupCoordinator(
     /** 仅测试注入：锁外目录突变释放 autoStoreLock 之后、进入 stateLock 发布之前调用（用于复现 CA-01）。 */
     private val onBeforeAutoBackupPublish: (() -> Unit)? = null
 ) {
+    /** 避免冷启动与 ON_RESUME 并发进入每日自动备份检查时重复扫描/哈希（single-flight）。 */
+    private val dailyBackupInFlight = AtomicBoolean(false)
+
     private val _safetySnapshotInfo = MutableStateFlow(initialSafetyInfo)
 
     /** 最近一次批量覆盖前的自动快照信息；为 null 表示没有可撤销的快照。 */
@@ -412,6 +416,7 @@ internal class RepositoryBackupCoordinator(
      * - 复核失败（期间有保存/删除/恢复/状态变更）→ 至多重试一轮；仍竞态则放弃本次，下一个冷启动再试。
      */
     fun ensureDailyAutoBackupIfNeeded(nowMs: Long = System.currentTimeMillis()): AutoBackupInfo? {
+        if (!dailyBackupInFlight.compareAndSet(false, true)) return null
         return try {
             if (nowMs <= 0L) return null
             // D3：示例态不是真实学业数据——不写「每日自动备份」、不触发 12 份裁剪，也不消费初始扫描缓存。
@@ -433,10 +438,10 @@ internal class RepositoryBackupCoordinator(
                 if (current.settings.demoDataActive) return null
                 if (!current.hasRecoverableBackupContent()) return null
                 var scanSeq = cachedSeq
-                val scan = withAutoStore {
-                    val scan = cachedOrNull ?: withAutoStore { autoBackupStore.scan() }
-                    if (cachedOrNull == null) scanSeq = autoStoreMutationSeq
-                    scan
+                val scan = cachedOrNull ?: withAutoStore {
+                    val fresh = autoBackupStore.scan()
+                    scanSeq = autoStoreMutationSeq
+                    fresh
                 }
                 // 今天已有「每日自动备份」→ 无需再算整份快照哈希。
                 if (scan.infos.any {
@@ -480,6 +485,8 @@ internal class RepositoryBackupCoordinator(
         } catch (e: Exception) {
             log.warn("每日自动备份失败", e)
             null
+        } finally {
+            dailyBackupInFlight.set(false)
         }
     }
 }

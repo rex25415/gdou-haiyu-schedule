@@ -36,6 +36,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.CampusServicesBottomSheet
 import io.github.rex25415.haiyu.schedule.ui.components.FeedbackGuideDialog
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.formatAutoBackupTime
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 import io.github.rex25415.haiyu.schedule.update.AppUpdateManager
 import io.github.rex25415.haiyu.schedule.update.LegacyInstallInfo
 
@@ -241,6 +242,9 @@ internal fun HaiyuFullBackupRestoreDialog(
     val backupSummary = pending.summary
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
         title = { Text("从备份恢复并覆盖本机数据？") },
         text = {
             Text(buildFullBackupRestoreMessage(pending.displayName, backupSummary, localSummary))
@@ -341,6 +345,9 @@ internal fun HaiyuAutoBackupRestoreDialog(
     val diff = pending.diff
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
         title = { Text("从数据时光机恢复？") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -396,6 +403,9 @@ internal fun HaiyuLegacyInstallDialog(
     val legacyVer = legacyVersionLabel(legacy.versionName)
     AlertDialog(
         onDismissRequest = onDismissed,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
         title = { Text("检测到旧版海屿课表（v$legacyVer）") },
         text = {
             Text(
@@ -439,6 +449,9 @@ internal fun HaiyuLogoutConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = EditorialDialogShape,
+        tonalElevation = 0.dp,
         title = { Text("退出教务账号并清除登录缓存？") },
         text = {
             Text(
