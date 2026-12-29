@@ -59,7 +59,9 @@ internal fun HaiyuCampusServicesDialog(
     onOpenWebSyncPortal: () -> Unit,
     onAddNoticeAsTask: (CampusNoticeItem) -> Unit,
     onShowMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenClassTimetableWeb: (() -> Unit)? = null,
+    onFetchPortalMessages: (suspend () -> Result<List<io.github.rex25415.haiyu.schedule.sync.PortalMessageItem>>)? = null
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -84,7 +86,13 @@ internal fun HaiyuCampusServicesDialog(
         },
         onOpenWebSyncPortal = onOpenWebSyncPortal,
         onAddNoticeAsTask = onAddNoticeAsTask,
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
+        onCopyPhone = { label, phone ->
+            clipboard.setText(AnnotatedString(phone))
+            onShowMessage("已复制「$label」电话 $phone（App 不会自动拨号）")
+        },
+        onOpenClassTimetableWeb = onOpenClassTimetableWeb,
+        onFetchPortalMessages = onFetchPortalMessages
     )
 }
 

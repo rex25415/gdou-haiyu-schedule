@@ -123,6 +123,7 @@ import io.github.rex25415.haiyu.schedule.model.LevelExamItem
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.sync.CampusNetworkState
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
+import io.github.rex25415.haiyu.schedule.sync.GdouSyncCourseParsing
 import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
 import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
@@ -148,6 +149,7 @@ import io.github.rex25415.haiyu.schedule.ui.channelWriteBackPolicy
 import io.github.rex25415.haiyu.schedule.ui.syncCompletedMessage
 import io.github.rex25415.haiyu.schedule.ui.syncCompletionFooter
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSlidingTabRow
@@ -2272,6 +2274,9 @@ fun SyncPortalScreen(
     diagnosticDialogText?.let { info ->
         AlertDialog(
             onDismissRequest = { diagnosticDialogText = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text("教务引擎诊断信息") },
             text = {
                 Column(
@@ -2368,14 +2373,26 @@ fun SyncPortalScreen(
     // Term Picker Dialog
     val termOpts = termOptionsDialog
     if (termOpts != null) {
-        var yearIdx by remember(termOpts) {
-            mutableIntStateOf(termOpts.defaultYearIndex.coerceIn(0, (termOpts.yearOptions.size - 1).coerceAtLeast(0)))
+        val smartDefault = remember(termOpts, settings.lastSyncYearCode, settings.lastSyncSemesterCode, settings.semesterStartDate, settings.totalWeeks) {
+            GdouSyncCourseParsing.resolveSmartDefaultTerm(
+                termOpts = termOpts,
+                savedYearCode = settings.lastSyncYearCode,
+                savedSemesterCode = settings.lastSyncSemesterCode,
+                semesterStartDate = settings.semesterStartDate,
+                totalWeeks = settings.totalWeeks
+            )
         }
-        var semIdx by remember(termOpts) {
-            mutableIntStateOf(termOpts.defaultSemesterIndex.coerceIn(0, (termOpts.semesterOptions.size - 1).coerceAtLeast(0)))
+        var yearIdx by remember(termOpts, smartDefault) {
+            mutableIntStateOf(smartDefault.yearIndex)
+        }
+        var semIdx by remember(termOpts, smartDefault) {
+            mutableIntStateOf(smartDefault.semesterIndex)
         }
         AlertDialog(
             onDismissRequest = { termOptionsDialog = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text("确认同步的学年与学期") },
             text = {
                 Column(
@@ -2388,6 +2405,20 @@ fun SyncPortalScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    } else if (smartDefault.adjustedFromServerPreFlip) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "教务已预切至「${smartDefault.serverDefaultLabel}」（可能尚未排课），已为你优先定位当前在读学期，需要时可手动切换。",
+                                style = MaterialTheme.typography.labelSmall,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                     Text("选择学年", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     FlowRow(
@@ -2611,6 +2642,9 @@ fun SyncPortalScreen(
         }
         AlertDialog(
             onDismissRequest = { onPendingSyncCompletionChanged(null) },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text("数据已离线保存") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

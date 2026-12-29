@@ -16,6 +16,21 @@ internal object GdouSyncEndpoints {
     /** 成绩查询默认候选（旧逻辑中默认回退列表的第一项）。 */
     const val GRADE_PRIMARY = "/cjcx/cjcx_cxDcListByXs.html?doType=query&gnmkdm=N305005"
 
+    /** 广海正方 V9 实测直通 200 的学生个人成绩查询端点（当 GRADE_PRIMARY 返回 910 时直接衔接，省去 HTML 预热）。 */
+    const val GRADE_SECONDARY = "/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005"
+
+    /** 单科成绩平时/实验/期末分项与比例查询端点（按需只读、仅在用户点开单科成绩时触发）。 */
+    const val GRADE_BREAKDOWN = "/cjcx/cjcx_cxCjxqGjh.html?gnmkdm=N305005"
+
+    /** 官方培养方案与毕业学分审计端点（按需只读）。 */
+    const val ACADEMIC_AUDIT = "/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default"
+
+    /** 正方站内消息提醒只读 JSON 端点。 */
+    const val PORTAL_MESSAGES = "/xtgl/index_cxDbsy.html?doType=query"
+
+    /** 正方站内全校班级课表查询网页入口（供官网只读浏览器直达）。 */
+    const val CLASS_TIMETABLE_WEB = "/kbdy/bjkbdy_cxBjkbdyIndex.html?gnmkdm=N214505&layout=default"
+
     /** 成绩页 HTML 预热地址（仅在回退路径中用于提取页面内动态候选）。 */
     const val GRADE_WARMUP_PAGE = "/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"
 

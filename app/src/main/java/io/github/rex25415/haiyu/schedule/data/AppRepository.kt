@@ -684,6 +684,27 @@ class AppRepository internal constructor(
         }
     }
 
+    /** 仅写入某门成绩按需查回的官方分项明细（保留原 userMemo 与其余字段）。 */
+    fun updateGradeBreakdown(gradeId: String, breakdown: String) {
+        val clean = breakdown.trim()
+        if (clean.isEmpty()) return
+        synchronized(stateLock) {
+            val current = _state.value
+            val updated = current.grades.map { g ->
+                if (g.id == gradeId) g.copy(breakdown = clean, legacyBreakdown = "") else g
+            }
+            persist(current.copy(grades = updated))
+        }
+    }
+
+    /** 保存用户按需从正方只读拉取的官方培养方案毕业学分进度。 */
+    fun updateOfficialCreditAudit(audit: io.github.rex25415.haiyu.schedule.model.OfficialCreditAuditSnapshot) {
+        synchronized(stateLock) {
+            val current = _state.value
+            persist(current.copy(officialCreditAudit = audit))
+        }
+    }
+
     fun replaceSyncedExams(exams: List<ExamItem>) {
         synchronized(stateLock) {
         val nowLabel = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
@@ -790,7 +811,8 @@ class AppRepository internal constructor(
                     importedShareBaseline = false
                 ),
                 syncEvents = emptyList(),
-                archivedTimetables = emptyList()
+                archivedTimetables = emptyList(),
+                officialCreditAudit = null
             )
         )
         }

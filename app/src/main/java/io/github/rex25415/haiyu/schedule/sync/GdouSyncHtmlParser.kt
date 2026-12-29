@@ -28,7 +28,7 @@ internal object GdouSyncHtmlParser {
     private val TAG_RE = Regex("""<[^>]+>""")
 
     private val JW_MODULE_DOM_RE = Regex(
-        """id\s*=\s*["'](?:xnm|xqm|xqh_id|cdNav|yhxx|tabGrid|ajaxForm)["']|clickMenu\s*\(""",
+        """id\s*=\s*["'](?:xnm|xqm|xqh_id|cdNav|yhxx|tabGrid|ajaxForm|currentYhm|ydsfkqqkgn|user_logo_btn|show-js-picker)["']|clickMenu\s*\(|/xtgl/(?:index_cxHomeList|index_cxAllAppListNoHearder|index_cxAllApp|photo_cxXszp)\.html""",
         RegexOption.IGNORE_CASE
     )
     private val AUTH_FORM_DOM_RE = Regex(

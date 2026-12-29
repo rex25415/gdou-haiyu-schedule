@@ -95,6 +95,7 @@ import io.github.rex25415.haiyu.schedule.sync.GdouSyncScript
 import io.github.rex25415.haiyu.schedule.sync.OffCampusLoginCopy
 import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.sync.flushWebViewCookiesAsync
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -1195,6 +1196,9 @@ fun EphemeralGdouWebSheet(
                 res.cancel()
                 jsAlertDialog = null
             },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text("教务页面提示") },
             text = { Text(msg) },
             confirmButton = {
@@ -1214,6 +1218,9 @@ fun EphemeralGdouWebSheet(
                 res.cancel()
                 jsConfirmDialog = null
             },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text("教务页面确认") },
             text = { Text(msg) },
             confirmButton = {

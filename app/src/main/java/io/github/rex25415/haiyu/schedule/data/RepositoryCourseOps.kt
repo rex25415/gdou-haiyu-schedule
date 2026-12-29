@@ -259,8 +259,9 @@ internal fun planClearAllAcademicData(
             clearedSettings
         },
         syncEvents = emptyList(),
-        // 清空学业数据时一并清掉历史学期档案；操作前的自动快照（saveSafetySnapshot）可撤销恢复
-        archivedTimetables = emptyList()
+        // 清空学业数据时一并清掉历史学期档案与官方学分审计缓存；操作前的自动快照（saveSafetySnapshot）可撤销恢复
+        archivedTimetables = emptyList(),
+        officialCreditAudit = null
     )
 }
 

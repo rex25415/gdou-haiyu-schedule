@@ -798,6 +798,235 @@ class GdouNativeSyncEngine(
         )
     }
 
+    /**
+     * 按需只读查询单门成绩的「平时 / 实验 / 期中 / 期末」分项成绩及比例（仅在用户点开某门成绩主动点击时调用，绝不批量扫库）。
+     * 若旧版缓存的 GradeItem 尚未保存 jxbId，则自动按该学期单页补查一次该课程的 jxb_id 再查分项，无缝兼容老用户。
+     */
+    suspend fun fetchGradeScoreBreakdown(
+        channel: SyncChannel,
+        grade: GradeItem
+    ): NativeCallResult<GradeBreakdownResult> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        withSilentCasRetry(
+            channel = channel,
+            isRetryableAuthExpired = { res ->
+                res is NativeCallResult.AuthExpired && !res.isMfa && !res.isWebVpnDenied
+            },
+            mapRenewNeedsAuth = { renewalNeedsAuthToNative(channel, it) }
+        ) {
+            withContext(Dispatchers.IO) {
+                var xnm = grade.xnmCode.trim().ifEmpty {
+                    Regex("""^(\d{4})""").find(grade.academicYear.trim())?.groupValues?.getOrNull(1).orEmpty()
+                }
+                var xqm = grade.xqmCode.trim().ifEmpty {
+                    when {
+                        grade.semester.contains("一") -> "3"
+                        grade.semester.contains("二") -> "12"
+                        grade.semester.contains("三") -> "16"
+                        else -> ""
+                    }
+                }
+                var jxbId = grade.jxbId.trim()
+                if (jxbId.isEmpty()) {
+                    // 老数据缺少 jxb_id 时按学期单页补查一次（优先复用已暖成绩端点或 GRADE_SECONDARY）
+                    val lookupEps = listOfNotNull(
+                        warmGradeEndpoint(channel),
+                        GdouSyncEndpoints.GRADE_SECONDARY,
+                        GdouSyncEndpoints.GRADE_PRIMARY
+                    ).distinct()
+                    for (ep in lookupEps) {
+                        val lookup = fetchPaginatedJwItems(
+                            channel = channel,
+                            ep = ep,
+                            buildFormForPage = { pageNo ->
+                                "xnm=${urlEncode(xnm)}&xqm=${urlEncode(xqm)}&kcbj=&_search=false&nd=${System.currentTimeMillis()}" +
+                                    "&queryModel.showCount=200&queryModel.currentPage=$pageNo&queryModel.sortName=&queryModel.sortOrder=asc&time=0"
+                            },
+                            maxPages = 3,
+                            fallbackHint = ""
+                        )
+                        if (!lookup.ok) {
+                            if (lookup.authExpired || lookup.isMfa || lookup.isWebVpnDenied) {
+                                invalidateSessionCache(channel)
+                                return@withContext NativeCallResult.AuthExpired(
+                                    resumeUrl = resolveInteractiveResumeUrl(channel, lookup.resumeUrl),
+                                    message = if (lookup.isMfa) "需要完成二次验证" else "教务登录态已过期，请重新登录后查看分项成绩",
+                                    isMfa = lookup.isMfa,
+                                    isWebVpnDenied = lookup.isWebVpnDenied
+                                )
+                            }
+                            continue
+                        }
+                        val matched = lookup.items.firstOrNull { obj ->
+                            obj.str("kcmc").trim() == grade.courseName.trim() &&
+                                (grade.score.isBlank() || obj.str("cj") == grade.score.trim() || obj.str("bfzcj") == grade.score.trim())
+                        } ?: lookup.items.firstOrNull { obj ->
+                            obj.str("kcmc").trim() == grade.courseName.trim()
+                        }
+                        if (matched != null) {
+                            jxbId = matched.str("jxb_id")
+                            if (xnm.isEmpty()) xnm = matched.str("xnm")
+                            if (xqm.isEmpty()) xqm = matched.str("xqm")
+                            break
+                        }
+                    }
+                }
+                if (jxbId.isEmpty()) {
+                    return@withContext NativeCallResult.Failure("暂未找到该课程的教学班编号，请先重新同步一次成绩后再试")
+                }
+                val formBody = "xnm=${urlEncode(xnm)}&xqm=${urlEncode(xqm)}&jxb_id=${urlEncode(jxbId)}&kcmc=${urlEncode(grade.courseName)}"
+                val resp = executeHttp(
+                    urlStr = buildJwUrl(channel, GdouSyncEndpoints.GRADE_BREAKDOWN),
+                    method = "POST",
+                    channel = channel,
+                    formBody = formBody,
+                    expectJson = false
+                )
+                if (resp.networkError) {
+                    return@withContext NativeCallResult.Failure("网络波动，未能读取平时/期末分项成绩，请稍后重试", isNetworkError = true)
+                }
+                var pageAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+                fun analysis() = pageAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(resp.body).also { pageAnalysis = it }
+                if (isAuthExpiredHttpOutcome(resp, ::analysis) || (resp.body.isNotBlank() && analysis().authExpired)) {
+                    invalidateSessionCache(channel)
+                    return@withContext NativeCallResult.AuthExpired(
+                        resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
+                        message = if (resp.isMfa) "需要完成二次安全验证" else "教务登录态已过期，请重新登录后查看分项成绩",
+                        isMfa = resp.isMfa,
+                        isWebVpnDenied = resp.isWebVpnDenied
+                    )
+                }
+                if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
+                    return@withContext NativeCallResult.Failure("教务分项接口暂未返回数据（HTTP ${resp.statusCode}）")
+                }
+                val page = analysis()
+                if (page.evalIntercept) {
+                    return@withContext NativeCallResult.EvalIntercept(page.hint)
+                }
+                val parsed = parseGradeBreakdownHtml(resp.body)
+                if (parsed.components.isEmpty()) {
+                    return@withContext NativeCallResult.Failure("该门课程教务暂未公布平时/期末分项明细")
+                }
+                NativeCallResult.Success(parsed)
+            }
+        }
+    }
+
+    /**
+     * 按需只读查询官方「学生学业情况 / 培养方案毕业学分进度」（`/xsxy/xsxyqk_cxXsxyqkIndex.html`）。
+     */
+    suspend fun fetchOfficialAcademicAudit(
+        channel: SyncChannel
+    ): NativeCallResult<io.github.rex25415.haiyu.schedule.model.OfficialCreditAuditSnapshot> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        withSilentCasRetry(
+            channel = channel,
+            isRetryableAuthExpired = { res ->
+                res is NativeCallResult.AuthExpired && !res.isMfa && !res.isWebVpnDenied
+            },
+            mapRenewNeedsAuth = { renewalNeedsAuthToNative(channel, it) }
+        ) {
+            withContext(Dispatchers.IO) {
+                val resp = executeHttp(
+                    urlStr = buildJwUrl(channel, GdouSyncEndpoints.ACADEMIC_AUDIT),
+                    method = "GET",
+                    channel = channel,
+                    timeoutMs = 15_000
+                )
+                if (resp.networkError) {
+                    return@withContext NativeCallResult.Failure("网络波动，未能拉取官方培养方案进度，请稍后重试", isNetworkError = true)
+                }
+                var pageAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+                fun analysis() = pageAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(resp.body).also { pageAnalysis = it }
+                if (isAuthExpiredHttpOutcome(resp, ::analysis) || (resp.body.isNotBlank() && analysis().authExpired)) {
+                    invalidateSessionCache(channel)
+                    return@withContext NativeCallResult.AuthExpired(
+                        resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
+                        message = if (resp.isMfa) "需要完成二次安全验证" else "教务登录态已过期，请先在教务页登录后再同步培养方案",
+                        isMfa = resp.isMfa,
+                        isWebVpnDenied = resp.isWebVpnDenied
+                    )
+                }
+                if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
+                    return@withContext NativeCallResult.Failure("官方培养方案接口暂不可用（HTTP ${resp.statusCode}）")
+                }
+                val page = analysis()
+                if (page.evalIntercept) {
+                    return@withContext NativeCallResult.EvalIntercept(page.hint)
+                }
+                val modules = parseOfficialAcademicAuditHtml(resp.body)
+                if (modules.isEmpty()) {
+                    return@withContext NativeCallResult.Failure("暂未解析到官方培养方案学分节点，请稍后重试或前往正方官网查看")
+                }
+                NativeCallResult.Success(
+                    io.github.rex25415.haiyu.schedule.model.OfficialCreditAuditSnapshot(
+                        fetchedAtMs = System.currentTimeMillis(),
+                        modules = modules
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * 按需只读查询正方站内消息提醒（`/xtgl/index_cxDbsy.html?doType=query`）。
+     */
+    suspend fun fetchPortalMessages(
+        channel: SyncChannel
+    ): NativeCallResult<List<PortalMessageItem>> = runSyncOperation(
+        onAborted = { NativeCallResult.Failure("会话已退出，请求已作废") }
+    ) {
+        withSilentCasRetry(
+            channel = channel,
+            isRetryableAuthExpired = { res ->
+                res is NativeCallResult.AuthExpired && !res.isMfa && !res.isWebVpnDenied
+            },
+            mapRenewNeedsAuth = { renewalNeedsAuthToNative(channel, it) }
+        ) {
+            withContext(Dispatchers.IO) {
+                val resp = executeHttp(
+                    urlStr = buildJwUrl(channel, GdouSyncEndpoints.PORTAL_MESSAGES),
+                    method = "POST",
+                    channel = channel,
+                    formBody = "queryModel.showCount=30&queryModel.currentPage=1&queryModel.sortName=cjsj&queryModel.sortOrder=desc",
+                    expectJson = true
+                )
+                if (resp.networkError) {
+                    return@withContext NativeCallResult.Failure("网络波动，暂未拉取到正方站内消息", isNetworkError = true)
+                }
+                val trimmed = resp.body.trim()
+                var pageAnalysis: GdouSyncHtmlParser.HtmlPageAnalysis? = null
+                fun analysis() = pageAnalysis ?: GdouSyncHtmlParser.analyzeHtmlPage(resp.body).also { pageAnalysis = it }
+                if (isAuthExpiredHttpOutcome(resp, ::analysis)) {
+                    invalidateSessionCache(channel)
+                    return@withContext NativeCallResult.AuthExpired(
+                        resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
+                        message = if (resp.isMfa) "需要完成二次安全验证" else "教务登录态已过期，请重新登录",
+                        isMfa = resp.isMfa,
+                        isWebVpnDenied = resp.isWebVpnDenied
+                    )
+                }
+                if (resp.statusCode !in 200..299 || !(trimmed.startsWith("{") || trimmed.startsWith("["))) {
+                    val page = analysis()
+                    if (page.evalIntercept) return@withContext NativeCallResult.EvalIntercept(page.hint)
+                    if (page.authExpired) {
+                        invalidateSessionCache(channel)
+                        return@withContext NativeCallResult.AuthExpired(
+                            resumeUrl = resolveInteractiveResumeUrl(channel, resp.finalUrl),
+                            message = "教务登录态已过期，请重新登录"
+                        )
+                    }
+                    return@withContext NativeCallResult.Failure(page.hint.ifBlank { "暂未获取到正方站内消息" })
+                }
+                val el = try { json.parseToJsonElement(trimmed) } catch (_: Exception) { null }
+                    ?: return@withContext NativeCallResult.Failure("站内消息数据格式异常")
+                NativeCallResult.Success(parsePortalMessagesJson(el))
+            }
+        }
+    }
+
     private suspend fun trySilentCasRenew(channel: SyncChannel): SessionCheckResult? {
         if (!casBridgeEnabled() || !hasDirectCasTgc()) return null
         engineLog(msg = "silentCasRenew start ch=${channel.name}")
@@ -1184,8 +1413,9 @@ class GdouNativeSyncEngine(
                     okModules++
                     val lvCount = gRes.data.levelExams.size
                     summary.add("成绩 ${gRes.data.grades.size} 门" + if (lvCount > 0) " · 等级考 $lvCount 项" else "")
-                    // O1：成绩成功但等级考未确认完成且结果为空 → 明确提示旧等级考保留，避免静默吞掉失败。
-                    if (lvCount == 0 && !gRes.data.levelExamsAuthoritative) {
+                    // O1：成绩成功但等级考未确认完成且结果为空 → 明确提示旧等级考保留，避免静默吞掉失败；
+                    // 若全部默认端点返回 404/910 且菜单无此入口（notDeployed=true），仅静默保留旧值，不再误报。
+                    if (lvCount == 0 && !gRes.data.levelExamsAuthoritative && !gRes.data.levelExamsNotDeployed) {
                         summary.add(LEVEL_EXAMS_NOT_FETCHED_HINT)
                     }
                 }
@@ -1278,7 +1508,7 @@ class GdouNativeSyncEngine(
                             summaryText = "同步完成：成绩 ${gRes.data.grades.size} 门" +
                                 if (lvCount > 0) {
                                     " · 等级考 $lvCount 项"
-                                } else if (!gRes.data.levelExamsAuthoritative) {
+                                } else if (!gRes.data.levelExamsAuthoritative && !gRes.data.levelExamsNotDeployed) {
                                     " · $LEVEL_EXAMS_NOT_FETCHED_HINT"
                                 } else {
                                     ""
@@ -1535,6 +1765,7 @@ class GdouNativeSyncEngine(
 
         onProgress("正在极速拉取最新课表与校历...")
         val cachedCourse = savedCourseResult
+        var refreshedFromEmptyNextTermFallback = false
         val cRes: NativeCallResult<SyncedCoursesNativeResult> = if (cachedCourse != null) {
             if (optionsSucceeded && cachedCourse is NativeCallResult.AuthExpired &&
                 !cachedCourse.isMfa && !cachedCourse.isWebVpnDenied
@@ -1552,7 +1783,30 @@ class GdouNativeSyncEngine(
             val t0 = System.currentTimeMillis()
             val fetched = syncCoursesAndCalendar(activeChannel, targetYear, targetSem)
             perfPhases["courses"] = System.currentTimeMillis() - t0
-            fetched
+            // 期末周防踩坑：学校教务常在当前学期期末周提前把下拉框翻到“下一学期”，而下学期课表尚未公布（0 门课）。
+            // 若新学期查到空课表且本地已有在读学期，则自动保底回退刷新本学期，避免快刷在整个期末周必挂。
+            val isEmptyNewTerm = fetched is NativeCallResult.Failure &&
+                !fetched.isNetworkError &&
+                fetched.message.contains("未查询到课程")
+            if (isEmptyNewTerm && canPrefetchSavedTerm && (targetYear != savedTermYear || targetSem != savedTermSem)) {
+                onProgress("下学期课表暂未公布，正在改为刷新本学期...")
+                val fallbackRes = syncCoursesAndCalendar(activeChannel, savedTermYear, savedTermSem)
+                if (fallbackRes is NativeCallResult.Success) {
+                    targetYear = savedTermYear
+                    targetSem = savedTermSem
+                    targetLabel = savedTermLabel.ifBlank {
+                        val yNum = savedTermYear.toIntOrNull()
+                        val yTxt = if (yNum != null) "$yNum-${yNum + 1}" else savedTermYear
+                        "$yTxt ${GdouSyncCourseParsing.formatSemesterText(savedTermSem, "")}"
+                    }
+                    refreshedFromEmptyNextTermFallback = true
+                    fallbackRes
+                } else {
+                    fetched
+                }
+            } else {
+                fetched
+            }
         }
         return when (cRes) {
             is NativeCallResult.Success -> {
@@ -1567,7 +1821,11 @@ class GdouNativeSyncEngine(
                     yearCode = targetYear,
                     semesterCode = targetSem,
                     detectedCampusId = cRes.data.detectedCampusId,
-                    summary = "课表已刷新：最新 ${cRes.data.courses.size} 条课程（已自动保留手动调课）"
+                    summary = if (refreshedFromEmptyNextTermFallback) {
+                        "下学期暂未排课，已为你刷新本学期：最新 ${cRes.data.courses.size} 条课程（已自动保留手动调课）"
+                    } else {
+                        "课表已刷新：最新 ${cRes.data.courses.size} 条课程（已自动保留手动调课）"
+                    }
                 )
             }
             is NativeCallResult.AuthExpired -> {
@@ -1855,7 +2113,7 @@ class GdouNativeSyncEngine(
                         if (mapped.isNotEmpty()) {
                             val lv = lvDef.await()
                             return@coroutineScope NativeCallResult.Success(
-                                SyncedGradesNativeResult(mapped, lv.items, lv.authoritative)
+                                SyncedGradesNativeResult(mapped, lv.items, lv.authoritative, lv.notDeployed)
                             )
                         }
                     } else if (fastRes.authExpired || fastRes.isMfa || fastRes.isWebVpnDenied) {
@@ -1875,39 +2133,44 @@ class GdouNativeSyncEngine(
                     }
                 }
 
-                // v4：默认成绩端点直连优先。命中非空成绩立即返回并写入 warm 端点缓存，不再先并发
-                // 成绩页 HTML 预热 + initMenu 菜单发现；空结果 / 无权限 / HTTP / 网络 / 评教 / 认证结果
-                // 一律回退到下面的旧探测流程（预取结果会在旧候选循环中复用，不重复请求同一端点）。
+                // v4/v4.1：默认成绩端点直连优先；若主端点返回 910（广海正方 V9 实测 cxDcListByXs 返回 910、
+                // cxXsgrcj 直通 200），在进入重型 HTML 预热前顺带直试一次 GRADE_SECONDARY。
                 val prefetchedGradeOutcomes = HashMap<String, PaginatedOutcome>()
-                val directGradeEp = GdouSyncEndpoints.GRADE_PRIMARY
-                // warm 端点恰好就是默认端点且刚刚查过（空结果/失败）：直接复用那次结果，别再打同一端点一次。
-                val directGradeOutcome = if (cachedEp == directGradeEp && warmProbeOutcome != null) {
-                    warmProbeOutcome
-                } else {
-                    queryGradesOnce(directGradeEp, "", "")
-                }
-                prefetchedGradeOutcomes[directGradeEp] = directGradeOutcome
-                if (directGradeOutcome.ok) {
-                    val directMapped = mapGradeItems(directGradeOutcome.items)
-                    if (directMapped.isNotEmpty()) {
-                        sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
-                            cacheRepo.workingGradeEpCache[channel] = directGradeEp
-                            warmEndpointStore?.saveGradeEndpoint(channel, directGradeEp)
+                var primaryStatus = 0
+                for (directGradeEp in listOf(GdouSyncEndpoints.GRADE_PRIMARY, GdouSyncEndpoints.GRADE_SECONDARY)) {
+                    if (directGradeEp == GdouSyncEndpoints.GRADE_SECONDARY && (primaryStatus != 910 || cachedEp == directGradeEp)) {
+                        break
+                    }
+                    // warm 端点恰好就是默认端点且刚刚查过（空结果/失败）：直接复用那次结果，别再打同一端点一次。
+                    val directGradeOutcome = if (cachedEp == directGradeEp && warmProbeOutcome != null) {
+                        warmProbeOutcome
+                    } else {
+                        queryGradesOnce(directGradeEp, "", "")
+                    }
+                    prefetchedGradeOutcomes[directGradeEp] = directGradeOutcome
+                    if (directGradeEp == GdouSyncEndpoints.GRADE_PRIMARY) primaryStatus = directGradeOutcome.status
+                    if (directGradeOutcome.ok) {
+                        val directMapped = mapGradeItems(directGradeOutcome.items)
+                        if (directMapped.isNotEmpty()) {
+                            sessionGuard.commitIfActive(sessionGuard.operationEpoch()) {
+                                cacheRepo.workingGradeEpCache[channel] = directGradeEp
+                                warmEndpointStore?.saveGradeEndpoint(channel, directGradeEp)
+                            }
+                            val lv = lvDef.await()
+                            return@coroutineScope NativeCallResult.Success(
+                                SyncedGradesNativeResult(directMapped, lv.items, lv.authoritative, lv.notDeployed)
+                            )
                         }
-                        val lv = lvDef.await()
-                        return@coroutineScope NativeCallResult.Success(
-                            SyncedGradesNativeResult(directMapped, lv.items, lv.authoritative)
+                    } else if (directGradeOutcome.authExpired || directGradeOutcome.isMfa || directGradeOutcome.isWebVpnDenied) {
+                        lvDef.cancel()
+                        invalidateSessionCache(channel)
+                        return@coroutineScope NativeCallResult.AuthExpired(
+                            resumeUrl = resolveInteractiveResumeUrl(channel, directGradeOutcome.resumeUrl),
+                            message = if (directGradeOutcome.isMfa) "需要完成二次验证" else "登录状态已过期，请重新登录",
+                            isMfa = directGradeOutcome.isMfa,
+                            isWebVpnDenied = directGradeOutcome.isWebVpnDenied
                         )
                     }
-                } else if (directGradeOutcome.authExpired || directGradeOutcome.isMfa || directGradeOutcome.isWebVpnDenied) {
-                    lvDef.cancel()
-                    invalidateSessionCache(channel)
-                    return@coroutineScope NativeCallResult.AuthExpired(
-                        resumeUrl = resolveInteractiveResumeUrl(channel, directGradeOutcome.resumeUrl),
-                        message = if (directGradeOutcome.isMfa) "需要完成二次验证" else "登录状态已过期，请重新登录",
-                        isMfa = directGradeOutcome.isMfa,
-                        isWebVpnDenied = directGradeOutcome.isWebVpnDenied
-                    )
                 }
 
                 val wDef = async {
@@ -1971,7 +2234,7 @@ class GdouNativeSyncEngine(
                         }
                         val lv = lvDef.await()
                         return@coroutineScope NativeCallResult.Success(
-                            SyncedGradesNativeResult(mapped, lv.items, lv.authoritative)
+                            SyncedGradesNativeResult(mapped, lv.items, lv.authoritative, lv.notDeployed)
                         )
                     }
                 }
@@ -2041,7 +2304,7 @@ class GdouNativeSyncEngine(
                     if (collected.isNotEmpty()) {
                         val lv = lvDef.await()
                         return@coroutineScope NativeCallResult.Success(
-                            SyncedGradesNativeResult(collected, lv.items, lv.authoritative)
+                            SyncedGradesNativeResult(collected, lv.items, lv.authoritative, lv.notDeployed)
                         )
                     }
                 }
@@ -2731,45 +2994,71 @@ class GdouNativeSyncEngine(
      */
     private suspend fun syncLevelExamsGentle(channel: SyncChannel): LevelExamsFetchResult {
         val prefetched = HashMap<String, PaginatedOutcome>()
+        var sawExplicitZero = false
+        var sawUnexpectedFailure = false
+        var allNotDeployed404Or910 = true
         for (ep in GdouSyncEndpoints.defaultLevelExamEndpoints) {
             currentCoroutineContext().ensureActive()
             val res = queryLevelExamPage(channel, ep)
             prefetched[ep] = res
             if (res.ok) {
+                allNotDeployed404Or910 = false
                 val mapped = mapLevelExamItems(res.items)
                 if (mapped.isNotEmpty()) return LevelExamsFetchResult(mapped, authoritative = true)
                 // 只有服务端明确给出 totalResult（如 {"items":[],"totalResult":0}）才算“确认无等级考”；
                 // 200 的 {} / [] 这类无法确认的空壳响应仍回退旧探测，避免把异常空壳当权威空结果。
-                if (!res.hasTotalResult) {
-                    val legacy = syncLevelExamsLegacy(channel, prefetched)
-                    return LevelExamsFetchResult(legacy, authoritative = legacy.isNotEmpty())
+                if (res.hasTotalResult) {
+                    sawExplicitZero = true
+                } else {
+                    sawUnexpectedFailure = true
                 }
                 continue
             }
-            val legacy = syncLevelExamsLegacy(channel, prefetched)
-            return LevelExamsFetchResult(legacy, authoritative = legacy.isNotEmpty())
+            if (res.status != 404 && res.status != 910) {
+                allNotDeployed404Or910 = false
+                sawUnexpectedFailure = true
+            }
         }
-        // 两个默认端点均成功、items 为空且都带显式 totalResult → 确认教务侧确实没有等级考（可清空旧值）。
-        return LevelExamsFetchResult(emptyList(), authoritative = true)
+        // 至少一个默认端点明确返回 totalResult=0，且其余默认端点要么同样显式 0 要么返回 404/910（未部署）：
+        // 直接确认无等级考（authoritative=true），不再因另一个无效 gnmkdm 404 丢弃前一个权威空结果。
+        if (sawExplicitZero && !sawUnexpectedFailure) {
+            return LevelExamsFetchResult(emptyList(), authoritative = true)
+        }
+        val (legacy, legacyAllNotDeployed) = syncLevelExamsLegacyWithStatus(channel, prefetched)
+        if (legacy.isNotEmpty()) {
+            return LevelExamsFetchResult(legacy, authoritative = true)
+        }
+        // 若全部默认端点及菜单探测结果均为 404/910（如广海正方未部署独立 djkscx 接口），
+        // 保持 authoritative=false 以保护本地旧记录，同时标记 notDeployed=true 避免每次同步误警。
+        return LevelExamsFetchResult(
+            items = emptyList(),
+            authoritative = false,
+            notDeployed = allNotDeployed404Or910 && legacyAllNotDeployed
+        )
     }
 
-    private suspend fun syncLevelExamsLegacy(
+    private suspend fun syncLevelExamsLegacyWithStatus(
         channel: SyncChannel,
         prefetched: Map<String, PaginatedOutcome>
-    ): List<LevelExamItem> {
+    ): Pair<List<LevelExamItem>, Boolean> {
         val discovered = ensureMenuEndpoints(channel)
         val eps = LinkedHashSet<String>().apply {
             addAll(discovered.levelExamEps)
             addAll(GdouSyncEndpoints.defaultLevelExamEndpoints)
         }
+        var allNotDeployed = true
         for (ep in eps) {
             currentCoroutineContext().ensureActive()
             val res = prefetched[ep] ?: queryLevelExamPage(channel, ep)
-            if (!res.ok) continue
+            if (!res.ok) {
+                if (res.status != 404 && res.status != 910) allNotDeployed = false
+                continue
+            }
+            allNotDeployed = false
             val mapped = mapLevelExamItems(res.items)
-            if (mapped.isNotEmpty()) return mapped
+            if (mapped.isNotEmpty()) return mapped to false
         }
-        return emptyList()
+        return emptyList<LevelExamItem>() to allNotDeployed
     }
 
     /**

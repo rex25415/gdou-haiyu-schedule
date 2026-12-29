@@ -1,6 +1,7 @@
 package io.github.rex25415.haiyu.schedule.data
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -41,6 +42,31 @@ data class CampusCalendarEntry(
 data class CampusOfficialFeed(
     val notices: List<CampusNoticeItem> = emptyList(),
     val latestCalendar: CampusCalendarEntry? = null,
+    val fetchedAtMillis: Long = 0L,
+    val fromCache: Boolean = false
+)
+
+@Serializable
+data class CampusContactEntry(
+    val department: String,
+    val person: String = "",
+    val phone: String,
+    val location: String = "",
+    val group: String = "学院"
+)
+
+@Serializable
+data class CampusGuideEntry(
+    val title: String,
+    val date: String = "",
+    val url: String,
+    val category: String = "办事指南"
+)
+
+@Serializable
+data class CampusDirectoryFeed(
+    val contacts: List<CampusContactEntry> = emptyList(),
+    val guides: List<CampusGuideEntry> = emptyList(),
     val fetchedAtMillis: Long = 0L,
     val fromCache: Boolean = false
 )
@@ -94,6 +120,11 @@ object CampusOfficialService {
     const val URL_JWC_HOME = "https://jwc.gdou.edu.cn/"
     const val URL_JWC_NOTICES = "https://jwc.gdou.edu.cn/jwdt/jwtz.htm"
     const val URL_JWC_CALENDAR = "https://jwc.gdou.edu.cn/jwdt/xl.htm"
+    const val URL_JWC_CONTACTS_JWB = "https://jwc.gdou.edu.cn/jgsz/jwblxfs.htm"
+    const val URL_JWC_CONTACTS_COLLEGES = "https://jwc.gdou.edu.cn/jgsz/gjxdwlxfs.htm"
+    const val URL_JWC_GUIDE_EXAMS = "https://jwc.gdou.edu.cn/bszn/ksglk.htm"
+    const val URL_JWC_GUIDE_ACADEMIC = "https://jwc.gdou.edu.cn/bszn/jwk.htm"
+    const val URL_JWC_CURRICULUM = "https://jwc.gdou.edu.cn/zysz/pyfa.htm"
     const val URL_ONE_STOP = "https://i.gdou.edu.cn/"
     const val URL_LOGISTICS = "https://zhhq.gdou.edu.cn/"
     const val URL_CHAOXING = "https://gdhydx.fanya.chaoxing.com/portal"
@@ -141,7 +172,9 @@ object CampusOfficialService {
 
     private const val PREF_NAME = "haiyu_campus_official_cache"
     private const val KEY_FEED_JSON = "cached_feed_v2"
+    private const val KEY_DIRECTORY_JSON = "cached_directory_v1"
     internal const val CACHE_TTL_MS = 15 * 60 * 1000L
+    internal const val DIRECTORY_CACHE_TTL_MS = 24 * 60 * 60 * 1000L
     internal const val MAX_FEED_BYTES = 2 * 1024 * 1024
     internal const val MAX_REDIRECT_HOPS = 4
 
@@ -152,6 +185,9 @@ object CampusOfficialService {
 
     @Volatile
     private var memoryFeed: CampusOfficialFeed? = null
+
+    @Volatile
+    private var memoryDirectory: CampusDirectoryFeed? = null
 
     /**
      * 抓取器专用作用域：并发单飞的在途抓取挂在这里，不随某个 Compose/调用方协程取消而取消，
@@ -176,6 +212,9 @@ object CampusOfficialService {
     private val HTML_TAG_RE = Regex("""<[^>]+>""")
     private val WHITESPACE_RE = Regex("""[\s\u200B\uFEFF]+""")
     private val IMG_SRC_RE = Regex("""<img[^>]+src=["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
+    private val TABLE_TR_RE = Regex("""<tr[^>]*>([\s\S]*?)</tr>""", RegexOption.IGNORE_CASE)
+    private val TABLE_CELL_RE = Regex("""<t[dh][^>]*>([\s\S]*?)</t[dh]>""", RegexOption.IGNORE_CASE)
+    private val PHONE_DIGIT_RE = Regex("""\d{6,}""")
     private val NOTICE_CAT_EXAM_RE = Regex("考核|考试|考场|巡查|重考|补考|四、?六级|等级考|监考")
     private val NOTICE_CAT_COURSE_RE = Regex("选课|预选|任选|公选|辅修|重修|退选|改选")
     private val NOTICE_CAT_GRADE_RE = Regex("成绩|绩点|学籍|转专业|毕业|学位|核对")
@@ -212,7 +251,7 @@ object CampusOfficialService {
         memoryFeed = feed
         try {
             val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putString(KEY_FEED_JSON, feedJson.encodeToString(feed)).apply()
+            prefs.edit { putString(KEY_FEED_JSON, feedJson.encodeToString(feed)) }
         } catch (_: Exception) {
         }
     }
@@ -220,6 +259,154 @@ object CampusOfficialService {
     /** 冷启动 IO 预取：把 SharedPreferences 里的缓存公告解码进内存，避免面板首次打开时在组合期读盘解码。 */
     suspend fun prewarmCache(context: Context) {
         loadCachedFeedOffMain(context)
+    }
+
+    fun peekMemoryDirectory(): CampusDirectoryFeed? = memoryDirectory
+
+    private fun loadCachedDirectory(context: Context): CampusDirectoryFeed? {
+        memoryDirectory?.let { return it }
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_DIRECTORY_JSON, null).orEmpty()
+            if (raw.isBlank()) null
+            else feedJson.decodeFromString(CampusDirectoryFeed.serializer(), raw).copy(fromCache = true).also {
+                memoryDirectory = it
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun saveCachedDirectory(context: Context, directory: CampusDirectoryFeed) {
+        memoryDirectory = directory
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            prefs.edit { putString(KEY_DIRECTORY_JSON, feedJson.encodeToString(directory)) }
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * 拉取教务部/各学院办公联系方式与办事指南/培养方案（完全公开只读 HTTPS，免登录，24 小时本地缓存）。
+     */
+    suspend fun fetchCampusDirectory(
+        context: Context,
+        forceRefresh: Boolean = false
+    ): Result<CampusDirectoryFeed> = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val existing = loadCachedDirectory(appContext)
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && existing != null &&
+            (existing.contacts.isNotEmpty() || existing.guides.isNotEmpty()) &&
+            existing.fetchedAtMillis in 1..now &&
+            now - existing.fetchedAtMillis < DIRECTORY_CACHE_TTL_MS
+        ) {
+            return@withContext Result.success(existing)
+        }
+        try {
+            val (jwbContacts, collegeContacts, examGuides, academicGuides, curriculumGuides) = coroutineScope {
+                val d1 = async { fetchHtml(URL_JWC_CONTACTS_JWB)?.let { parseJwcContactsTable(it, "教务部") }.orEmpty() }
+                val d2 = async { fetchHtml(URL_JWC_CONTACTS_COLLEGES)?.let { parseJwcContactsTable(it, "学院") }.orEmpty() }
+                val d3 = async { fetchHtml(URL_JWC_GUIDE_EXAMS)?.let { parseJwcGuideList(it, URL_JWC_GUIDE_EXAMS, "考试/成绩") }.orEmpty() }
+                val d4 = async { fetchHtml(URL_JWC_GUIDE_ACADEMIC)?.let { parseJwcGuideList(it, URL_JWC_GUIDE_ACADEMIC, "教务/学籍") }.orEmpty() }
+                val d5 = async { fetchHtml(URL_JWC_CURRICULUM)?.let { parseJwcGuideList(it, URL_JWC_CURRICULUM, "培养方案") }.orEmpty() }
+                DirectoryFetchBundle(d1.await(), d2.await(), d3.await(), d4.await(), d5.await())
+            }
+            val contacts = collegeContacts + jwbContacts
+            val guides = (curriculumGuides.take(8) + examGuides.take(10) + academicGuides.take(12))
+                .distinctBy { it.url }
+            if (contacts.isEmpty() && guides.isEmpty()) {
+                return@withContext if (existing != null) {
+                    Result.success(existing.copy(fromCache = true))
+                } else {
+                    Result.failure(IllegalStateException("暂未获取到教务部联系方式与办事指南，请检查网络后重试"))
+                }
+            }
+            val fresh = CampusDirectoryFeed(
+                contacts = contacts.ifEmpty { existing?.contacts.orEmpty() },
+                guides = guides.ifEmpty { existing?.guides.orEmpty() },
+                fetchedAtMillis = now,
+                fromCache = false
+            )
+            saveCachedDirectory(appContext, fresh)
+            Result.success(fresh)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (existing != null) Result.success(existing.copy(fromCache = true))
+            else Result.failure(e)
+        }
+    }
+
+    private data class DirectoryFetchBundle(
+        val jwb: List<CampusContactEntry>,
+        val colleges: List<CampusContactEntry>,
+        val examGuides: List<CampusGuideEntry>,
+        val academicGuides: List<CampusGuideEntry>,
+        val curriculumGuides: List<CampusGuideEntry>
+    )
+
+    internal fun parseJwcContactsTable(html: String, group: String): List<CampusContactEntry> {
+        if (html.isBlank()) return emptyList()
+        val out = ArrayList<CampusContactEntry>()
+        val seen = HashSet<String>()
+        for (tr in TABLE_TR_RE.findAll(html)) {
+            val cells = TABLE_CELL_RE.findAll(tr.groupValues[1])
+                .map { cleanHtmlText(it.groupValues[1]) }
+                .filter { it.isNotEmpty() }
+                .toList()
+            if (cells.size < 2) continue
+            val first = cells[0]
+            if (first.contains("科室及职务") || first.replace(" ", "") == "学院" || cells.any { it.contains("办公电话") }) {
+                continue
+            }
+            val entry = if (cells.size >= 4 && PHONE_DIGIT_RE.containsMatchIn(cells[2])) {
+                CampusContactEntry(
+                    department = first,
+                    person = cells[1],
+                    phone = cells[2],
+                    location = cells[3],
+                    group = group
+                )
+            } else if (cells.size >= 3 && PHONE_DIGIT_RE.containsMatchIn(cells[1])) {
+                CampusContactEntry(
+                    department = first,
+                    person = "",
+                    phone = cells[1],
+                    location = cells[2],
+                    group = group
+                )
+            } else if (PHONE_DIGIT_RE.containsMatchIn(cells[1])) {
+                CampusContactEntry(
+                    department = first,
+                    person = "",
+                    phone = cells[1],
+                    location = "",
+                    group = group
+                )
+            } else {
+                null
+            }
+            if (entry != null && seen.add("${entry.group}|${entry.department}|${entry.person}|${entry.phone}")) {
+                out.add(entry)
+            }
+        }
+        return out
+    }
+
+    internal fun parseJwcGuideList(
+        html: String,
+        baseUrl: String,
+        category: String
+    ): List<CampusGuideEntry> {
+        return parseJwcNoticeList(html, baseUrl).map { item ->
+            CampusGuideEntry(
+                title = item.title,
+                date = item.date,
+                url = item.url,
+                category = category
+            )
+        }
     }
 
     /**

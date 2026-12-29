@@ -63,18 +63,18 @@
 本应用所有出站 HTTPS 请求均限定于以下两类公开透明的目的地，**绝不携带任何学号、姓名、设备号（IMEI/OAID/Android ID）或统计标识**：
 
 1. **广东海洋大学官方域名**（**不是只有系统 WebView**：除认证页由系统 WebView 加载外，纯 Kotlin 原生同步引擎、统一认证换票与网络探针也会在应用内直接向下列 `*.gdou.edu.cn` 官方域名发起 HTTPS 请求，不依赖 WebView）：
-   - `https://jw.gdou.edu.cn/`（校园网直连教务入口；系统 WebView、原生同步引擎与网络探针均会访问）
+   - `https://jw.gdou.edu.cn/`（校园网直连教务入口与官方 CAS 登录跳转 `/sso/jziotlogin`；系统 WebView、原生同步引擎与网络探针均会访问；按需只读查询本人课表、成绩与单科平时/期末分项明细、官方培养方案学分进度、考试安排、空教室及站内消息提醒，绝不执行任何写入、选课或代评教操作）
    - `https://webvpn.gdou.edu.cn/`（校外 WebVPN 网关及经其代理的教务页面；统一认证登录、探针与原生引擎换票/同步均会访问；默认校外通道）
    - `https://authserver.gdou.edu.cn/`（学校统一身份认证与多因子认证页面；系统 WebView、探针与原生引擎换票均会访问）
    - `https://wfw.gdou.edu.cn/`（校外兼容通道遗留入口；仅遗留兼容路径使用，自动回退默认关闭；系统 WebView 与原生引擎在显式兼容路径下访问）
-   - `https://jwc.gdou.edu.cn/`（教务处公开公告 / 校历页；仅原生 `HttpURLConnection` 只读抓取，无需登录，不携带任何个人凭据）
+   - `https://jwc.gdou.edu.cn/`（教务处公开公告、校历页、教务部/各学院办公联系方式及办事指南/培养方案公开页；仅原生 `HttpURLConnection` 只读抓取，无需登录，不携带任何个人凭据）
    - 校内资讯速达中的其他学校站点链接（如 `www.gdou.edu.cn`、`i.gdou.edu.cn`、`zhhq.gdou.edu.cn`、`lib.gdou.edu.cn`、`gdhydx.fanya.chaoxing.com`）仅交给系统浏览器打开，不在 App 进程内发起请求。
 2. **可选的开源版本检查与安装包下载**（可在「设置 → 应用更新」中一键关闭自动检查）：
    - `https://api.github.com/repos/rex25415/gdou-haiyu-schedule/releases/latest`（GitHub Releases 官方公开接口）
    - `https://github.com/rex25415/gdou-haiyu-schedule/...`（GitHub 官方发布源与直链）
    - `https://raw.githubusercontent.com/rex25415/gdou-haiyu-schedule/main/docs/latest.json`（GitHub 托管的公开版本清单）
    - `https://rex25415.github.io/gdou-haiyu-schedule/latest.json`（GitHub Pages 托管的同源静态版本清单，用于国内 5G 免限流检查）
-   - `https://gh-proxy.com/`、`https://ghfast.top/`、`https://ghproxy.net/`（仅用于国内网络加速拉取上述公开静态清单与 Releases APK，**所有镜像下载的 APK 均强制执行 SHA-256 哈希核验**）
+   - `https://gh-proxy.com/`、`https://edgeone.gh-proxy.org/`、`https://gh.ddlc.top/`、`https://ghproxy.net/`（仅用于国内网络加速拉取上述公开静态清单与 Releases APK，**所有镜像下载的 APK 均强制执行 SHA-256 哈希核验**）
 
 ---
 

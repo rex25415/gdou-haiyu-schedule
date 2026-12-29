@@ -118,6 +118,7 @@ fun ScheduleToolboxBottomSheet(
     onOpenSyncChangeCenter: () -> Unit = {},
     archivedTimetableCount: Int = 0,
     onOpenTimetableArchive: () -> Unit = {},
+    onOpenTermWorkload: (() -> Unit)? = null,
     onOpenPracticeCourses: () -> Unit,
     onCopyWeekText: () -> Unit,
     onDismiss: () -> Unit,
@@ -231,8 +232,9 @@ fun ScheduleToolboxBottomSheet(
         null
     }
 
-    // 全局连续刊物卷号（消除 5 处重复「01」），同时自动兼容实践课/分享入口是否展示。
-    val queryStartIdx = 3
+    // 全局连续刊物卷号（消除 5 处重复「01」），同时自动兼容实践课/负荷盘点/分享入口是否展示。
+    val dynamicCount = if (onOpenTermWorkload != null) 3 else 2
+    val queryStartIdx = dynamicCount + 1
     val officialIdx = queryStartIdx + queryRow.size
     val organizeStartIdx = officialIdx + 1
     val exportStartIdx = organizeStartIdx + organizeRow.size
@@ -287,6 +289,15 @@ fun ScheduleToolboxBottomSheet(
                         badge = archivedTimetableCount.takeIf { it > 0 }?.let { "$it 个" },
                         onClick = { onDismiss(); onOpenTimetableArchive() }
                     )
+                    if (onOpenTermWorkload != null) {
+                        EditorialHairline(modifier = Modifier.padding(horizontal = 15.dp))
+                        ToolboxIndexRow(
+                            index = folio(3),
+                            title = "本学期学业负荷与考核盘点",
+                            subtitle = "总学分 · 考试课 vs 考查课清单 · 最忙周分布",
+                            onClick = { onDismiss(); onOpenTermWorkload() }
+                        )
+                    }
                 }
             }
 

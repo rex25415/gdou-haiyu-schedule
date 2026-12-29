@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +55,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,8 +103,10 @@ import kotlinx.coroutines.withContext
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.OfficialCreditAuditSnapshot
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import io.github.rex25415.haiyu.schedule.ui.screens.isLargeFontScale
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDialogShape
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialOverline
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
@@ -212,7 +216,10 @@ internal fun AcademicGradesPane(
     gradesRevealed: Boolean = true,
     onRevealGrades: () -> Unit = {},
     onHideGrades: () -> Unit = {},
-    onExportGradesCsv: (() -> Unit)? = null
+    onExportGradesCsv: (() -> Unit)? = null,
+    officialCreditAudit: OfficialCreditAuditSnapshot? = null,
+    onFetchGradeBreakdown: (suspend (GradeItem) -> Result<String>)? = null,
+    onSyncOfficialCreditAudit: (suspend () -> Result<String>)? = null
 ) {
     val exportContext = LocalContext.current
     val exportAppContext = remember(exportContext) { exportContext.applicationContext }
@@ -1342,6 +1349,8 @@ internal fun AcademicGradesPane(
             grades = grades,
             levelExams = levelExams,
             creditTargets = creditTargets,
+            officialCreditAudit = officialCreditAudit,
+            onSyncOfficialCreditAudit = onSyncOfficialCreditAudit,
             onOpenEditTargets = {
                 showAnalyticsSheet = false
                 showEditTargetsDialog = true
@@ -1359,12 +1368,21 @@ internal fun AcademicGradesPane(
     }
 
     selectedGradeDetail?.let { g ->
-        var memoDraft by remember(g) { mutableStateOf(g.userMemo) }
+        var memoDraft by remember(g.id) { mutableStateOf(g.userMemo) }
+        var liveBreakdown by remember(g.id, g.breakdown) { mutableStateOf(g.breakdown) }
+        var isFetchingBreakdown by remember(g.id) { mutableStateOf(false) }
+        var breakdownError by remember(g.id) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { selectedGradeDetail = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text(g.courseName) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1395,6 +1413,20 @@ internal fun AcademicGradesPane(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
+                        if (g.examMethod.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = g.examMethod,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                     Text(
                         text = "${g.academicYear} ${g.semester}",
@@ -1409,6 +1441,20 @@ internal fun AcademicGradesPane(
                     )
                     if (g.teacher.isNotBlank()) {
                         Text("任课教师：${g.teacher}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (g.college.isNotBlank()) {
+                        Text(
+                            "开课学院：${g.college}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (g.submitTime.isNotBlank()) {
+                        Text(
+                            "出分时间：${g.submitTime}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     // 原卡片上的去重长说明搬到详情弹窗，保证完整原文仍可达；与卡片口径一致（原始全计不显示去重提示）。
                     val detailSuperseded = filteredDedup.supersededByMap[g.id]
@@ -1428,12 +1474,81 @@ internal fun AcademicGradesPane(
                             )
                         }
                     }
-                    if (g.breakdown.isNotBlank()) {
-                        Text(
-                            "教务分项：${g.breakdown}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    if (liveBreakdown.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                HaiyuEditorial.Hairline,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "教务分项成绩与占比",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = liveBreakdown,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    if (!g.isSimulated && !g.isDemo && onFetchGradeBreakdown != null) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!isFetchingBreakdown) {
+                                    isFetchingBreakdown = true
+                                    breakdownError = null
+                                    exportScope.launch {
+                                        val res = onFetchGradeBreakdown(g)
+                                        isFetchingBreakdown = false
+                                        res.onSuccess { summary ->
+                                            liveBreakdown = summary
+                                            breakdownError = null
+                                        }.onFailure { err ->
+                                            breakdownError = err.message ?: "暂未查询到分项明细"
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isFetchingBreakdown,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                        ) {
+                            if (isFetchingBreakdown) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("正在查询平时 / 期末分项...", fontSize = 12.sp)
+                            } else {
+                                Text(
+                                    text = if (liveBreakdown.isBlank()) "查看平时 / 期末分项与占比" else "重新查平时 / 期末分项",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (!breakdownError.isNullOrBlank()) {
+                            Text(
+                                text = breakdownError!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                     OutlinedTextField(
                         value = memoDraft,
@@ -1448,7 +1563,7 @@ internal fun AcademicGradesPane(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateGrade(g.copy(userMemo = memoDraft.trim()))
+                        onUpdateGrade(g.copy(breakdown = liveBreakdown, userMemo = memoDraft.trim()))
                         selectedGradeDetail = null
                     }
                 ) { Text("保存我的备注") }
@@ -1462,6 +1577,9 @@ internal fun AcademicGradesPane(
     if (showDedupDetailDialog) {
         AlertDialog(
             onDismissRequest = { showDedupDetailDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text("口径与去重说明") },
             text = {
                 Column(
@@ -1497,6 +1615,9 @@ internal fun AcademicGradesPane(
         var pracStr by remember(creditTargets) { mutableStateOf(creditTargets.practiceRequired.toString()) }
         AlertDialog(
             onDismissRequest = { showEditTargetsDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shape = EditorialDialogShape,
+            tonalElevation = 0.dp,
             title = { Text("自定义专业毕业学分要求") },
             text = {
                 Column(

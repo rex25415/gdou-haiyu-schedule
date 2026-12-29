@@ -377,9 +377,15 @@ internal fun ScheduleCourseDetailSheet(
             }
             val officialTags = remember(currentDetail) {
                 buildList {
+                    if (currentDetail.isMajorCore) add("专业核心课")
                     if (currentDetail.courseType.isNotBlank()) add(currentDetail.courseType)
                     if (currentDetail.examMethod.isNotBlank()) add("考核：${currentDetail.examMethod}")
-                    if (currentDetail.totalHours.isNotBlank()) add("${currentDetail.totalHours}学时")
+                    if (currentDetail.hourBreakdown.isNotBlank()) {
+                        add(currentDetail.hourBreakdown)
+                    } else if (currentDetail.totalHours.isNotBlank()) {
+                        add("${currentDetail.totalHours}学时")
+                    }
+                    if (currentDetail.enrolledCount.isNotBlank()) add("${currentDetail.enrolledCount}人班")
                 }
             }
             val classGroupMeta = remember(currentDetail.classGroup) {

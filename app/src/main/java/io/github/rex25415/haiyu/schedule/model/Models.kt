@@ -69,7 +69,13 @@ data class CourseItem(
     val customEndTime: String? = null,
     val isManual: Boolean = false,
     // 由单周调课/调休覆盖生成的副本会带上归属的 CourseWeekMove.id；用户自己加的 manual 课保持为空
-    val rescheduleMoveId: String = ""
+    val rescheduleMoveId: String = "",
+    /** 教务课表原始学时组成（kcxszc，如「讲课:32,实验:16」）；旧快照缺省为空 */
+    val hourBreakdown: String = "",
+    /** 教学班选课人数（xkrs）；旧快照缺省为空 */
+    val enrolledCount: String = "",
+    /** 是否专业核心课（zyhxkcbj == "1" / "是"）；旧快照缺省为 false */
+    val isMajorCore: Boolean = false
 )
 
 @Serializable
@@ -104,7 +110,19 @@ data class GradeItem(
      * 迁移期暂存：v3.7.0 及更早版本把用户手写备忘直接存进 breakdown，升级时把旧值快照到这里。
      * 下次成功同步时若 fresh.breakdown 与它不同且它不像教务生成格式，就把旧值回填进 userMemo；随后清空。
      */
-    val legacyBreakdown: String = ""
+    val legacyBreakdown: String = "",
+    /** 教务教学班 ID（jxb_id），用于按需查询单科平时/期末分项明细与占比；旧快照缺省为空 */
+    val jxbId: String = "",
+    /** 教务学年代码（xnm，如 "2026"）；旧快照缺省为空 */
+    val xnmCode: String = "",
+    /** 教务学期代码（xqm，如 "3" / "12"）；旧快照缺省为空 */
+    val xqmCode: String = "",
+    /** 教务成绩提交/发布时间（tjsj）；旧快照缺省为空 */
+    val submitTime: String = "",
+    /** 开课学院（kkbmmc）；旧快照缺省为空 */
+    val college: String = "",
+    /** 考核方式（khfsmc，如「考试」/「考查」）；旧快照缺省为空 */
+    val examMethod: String = ""
 )
 
 @Serializable
@@ -123,6 +141,27 @@ data class GraduationCreditTargets(
     val electiveRequired: Double = 30.0,
     val generalRequired: Double = 10.0,
     val practiceRequired: Double = 15.0
+)
+
+/**
+ * 广海正方「学生学业情况查询」（xsxyqk_cxXsxyqkIndex）解析出的官方培养方案学分模块。
+ * 纯本地保存、只读展示；旧备份/快照不含此字段时按 null 安全反序列化。
+ */
+@Serializable
+data class OfficialCreditModule(
+    val id: String = "",
+    val parentId: String = "",
+    val name: String = "",
+    val requiredCredits: Double = 0.0,
+    val earnedCredits: Double = 0.0,
+    val remainingCredits: Double = 0.0,
+    val passed: Boolean = false
+)
+
+@Serializable
+data class OfficialCreditAuditSnapshot(
+    val fetchedAtMs: Long = 0L,
+    val modules: List<OfficialCreditModule> = emptyList()
 )
 
 @Serializable
@@ -359,6 +398,8 @@ data class AppDataSnapshot(
     val syncEvents: List<SyncHistoryEvent> = emptyList(),
     /** 历史学期课表档案（切学期同步前自动留存），只读展示；旧 JSON/备份缺省为空 */
     val archivedTimetables: List<ArchivedTimetable> = emptyList(),
+    /** 官方培养方案毕业学分审计快照（用户按需从正方只读同步），旧 JSON/备份缺省为 null */
+    val officialCreditAudit: OfficialCreditAuditSnapshot? = null,
     /**
      * 顶层数据结构版本（与 settings.settingsVersion 分开）：
      * 0/缺省 = 旧快照；1 = 引入 appLock/防截屏/锁屏隐私/简报时间/已读公告键等字段后的结构。

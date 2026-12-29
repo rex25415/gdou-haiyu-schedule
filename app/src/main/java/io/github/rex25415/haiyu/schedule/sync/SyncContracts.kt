@@ -26,7 +26,9 @@ enum class SyncChannel(val id: String, val label: String) {
 
     fun authStartUrl(): String = when (this) {
         WEBVPN -> GdouSyncScript.URL_DIRECT_CAS_WEBVPN
-        ON_CAMPUS -> GdouSyncScript.URL_ON_CAMPUS
+        // 校园网直连直接走正方标准 CAS 入口（/sso/jziotlogin），一步直达统一身份认证（支持短信验证码并签发 CASTGC），
+        // 避免落到旧版正方本地表单（无短信登录且不签发 CASTGC）。
+        ON_CAMPUS -> GdouSyncScript.URL_JW_SSO_SERVICE
         WFW_LEGACY -> GdouSyncScript.URL_DIRECT_CAS_WFW
     }
 
@@ -94,7 +96,12 @@ data class SyncedGradesNativeResult(
      * 上层可清空本地旧等级考；false 时空列表只表示“未取到/失败/无法确认”，必须保留旧值。
      * 默认 false 保持既有构造与网页 DOM 抓取路径的保守语义。
      */
-    val levelExamsAuthoritative: Boolean = false
+    val levelExamsAuthoritative: Boolean = false,
+    /**
+     * true 表示教务侧未部署或未向当前角色开放独立等级考查询接口（全部默认端点返回 404/910 且菜单无此入口）：
+     * 仍保持 [levelExamsAuthoritative]=false 以保留本地旧记录，但同步完成弹窗不再重复报“等级考未获取”误警。
+     */
+    val levelExamsNotDeployed: Boolean = false
 )
 
 /**
@@ -105,7 +112,8 @@ data class SyncedGradesNativeResult(
  */
 data class LevelExamsFetchResult(
     val items: List<LevelExamItem>,
-    val authoritative: Boolean
+    val authoritative: Boolean,
+    val notDeployed: Boolean = false
 )
 
 data class EmptyClassroomQueryNativeResult(

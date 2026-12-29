@@ -5,6 +5,7 @@ import io.github.rex25415.haiyu.schedule.model.EmptyClassroomItem
 import io.github.rex25415.haiyu.schedule.model.ExamItem
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.OfficialCreditModule
 import io.github.rex25415.haiyu.schedule.model.PracticeCourseItem
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -91,7 +92,10 @@ internal fun mapCourseItems(kbList: List<JsonObject>, sjkList: List<JsonObject>)
                 classGroup = item.str("jxbmc"),
                 totalHours = item.str("zxs"),
                 note = GdouSyncCourseParsing.normalizeCourseRemark(item.str("xkbz")),
-                isManual = false
+                isManual = false,
+                hourBreakdown = GdouSyncCourseParsing.normalizeCourseRemark(item.str("kcxszc")),
+                enrolledCount = item.str("xkrs").takeIf { v -> v.toIntOrNull()?.let { it > 0 } == true }.orEmpty(),
+                isMajorCore = item.str("zyhxkcbj").let { v -> v == "1" || v == "是" }
             )
         )
     }
@@ -159,7 +163,13 @@ internal fun mapGradeItems(items: List<JsonObject>): List<GradeItem> {
                 examNature = examNature,
                 teacher = it.str("jsxm").ifEmpty { it.str("rkjs") },
                 breakdown = subParts.joinToString(" · "),
-                isSimulated = false
+                isSimulated = false,
+                jxbId = it.str("jxb_id"),
+                xnmCode = xnmRaw,
+                xqmCode = it.str("xqm"),
+                submitTime = it.str("tjsj").ifEmpty { it.str("cjbdsj") },
+                college = it.str("kkbmmc").ifEmpty { it.str("jgmc") },
+                examMethod = it.str("khfsmc")
             )
         )
     }
@@ -289,4 +299,197 @@ internal fun extractJsonPageMeta(element: JsonElement): PageMeta {
         }
         else -> PageMeta(emptyList(), 1, 0, false)
     }
+}
+
+// ==================== 新增只读官方结构解析（纯函数，JVM 可测） ====================
+
+data class GradeBreakdownComponent(
+    val name: String,
+    val ratio: String,
+    val score: String
+)
+
+data class GradeBreakdownResult(
+    val components: List<GradeBreakdownComponent>,
+    val formattedSummary: String
+)
+
+private val HTML_TR_RE = Regex("""<tr[^>]*>([\s\S]*?)</tr>""", RegexOption.IGNORE_CASE)
+private val HTML_TD_RE = Regex("""<t[hd][^>]*>([\s\S]*?)</t[hd]>""", RegexOption.IGNORE_CASE)
+private val HTML_TAG_STRIP_RE = Regex("""<[^>]+>""")
+private val MULTI_SPACE_RE = Regex("""[\s\u00a0]+""")
+private val BRACKET_WRAP_RE = Regex("""^[【\[\(（\s]+|[】\]\)）\s]+$""")
+
+/**
+ * 解析广海正方单科成绩分项明细页（`/cjcx/cjcx_cxCjxqGjh.html`）的 HTML 表格。
+ * 实测表结构：
+ * - 表头：`成绩分项 | 成绩分项比例 | 成绩`
+ * - 明细行：`【 平时 】 | 40% | 92`、`【 期末 】 | 60% | 86`、`【 总评 】 |  | 88`
+ */
+internal fun parseGradeBreakdownHtml(html: String): GradeBreakdownResult {
+    if (html.isBlank()) return GradeBreakdownResult(emptyList(), "")
+    val components = mutableListOf<GradeBreakdownComponent>()
+    for (trMatch in HTML_TR_RE.findAll(html)) {
+        val cells = HTML_TD_RE.findAll(trMatch.groupValues[1]).map { td ->
+            HTML_TAG_STRIP_RE.replace(td.groupValues[1], "")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace(MULTI_SPACE_RE, " ")
+                .trim()
+        }.toList()
+        if (cells.size < 3) continue
+        val rawName = cells[0].replace(BRACKET_WRAP_RE, "").replace(MULTI_SPACE_RE, "").trim()
+        val ratio = cells[1].trim()
+        val score = cells[2].trim()
+        if (rawName.isEmpty() || rawName.contains("成绩分项") || rawName == "分项" || score.isEmpty()) continue
+        if (score.equals("成绩", ignoreCase = true)) continue
+        components.add(GradeBreakdownComponent(name = rawName, ratio = ratio, score = score))
+    }
+    if (components.isEmpty()) return GradeBreakdownResult(emptyList(), "")
+    val detailParts = components.filterNot { it.name == "总评" && components.size > 1 }.map { c ->
+        if (c.ratio.isNotEmpty()) "${c.name}(${c.ratio}):${c.score}" else "${c.name}:${c.score}"
+    }
+    val summary = if (detailParts.isNotEmpty()) {
+        detailParts.joinToString(" · ")
+    } else {
+        components.joinToString(" · ") { c ->
+            if (c.ratio.isNotEmpty()) "${c.name}(${c.ratio}):${c.score}" else "${c.name}:${c.score}"
+        }
+    }
+    return GradeBreakdownResult(components = components, formattedSummary = summary)
+}
+
+private val XSXY_LI_TAG_RE = Regex(
+    """<li\b([^>]*\bid=['"]li([A-Za-z0-9]+)['"][^>]*)>""",
+    RegexOption.IGNORE_CASE
+)
+private val XSXY_P_TITLE_RE = Regex(
+    """<p\b([^>]*\bclass=['"][^'"]*title1[^'"]*['"][^>]*)>([\s\S]{0,520})""",
+    RegexOption.IGNORE_CASE
+)
+private fun extractHtmlAttr(attrs: String, name: String): String {
+    val re = Regex("""\b$name\s*=\s*['"]([^'"]*)['"]""", RegexOption.IGNORE_CASE)
+    return re.find(attrs)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+}
+private val XSXY_NAME_RE = Regex("""["']([^"'<>]{2,40}?)(?:&nbsp;|\s)*["']\s*\+\s*\$\.i18n\.get\(['"]yqxf['"]\)""")
+private val XSXY_NAME_PLAIN_RE = Regex("""([\u4e00-\u9fa5A-Za-z0-9()（）/\-·]{2,36})(?:&nbsp;|\s)*(?:要求学分|最低学分)""")
+private val XSXY_REQ_INLINE_RE = Regex("""/\*\s*要求学分\s*\*/\s*\+\s*["']:([\d.]+)""")
+private val XSXY_EARNED_INLINE_RE = Regex("""/\*\s*获得学分\s*\*/\s*\+\s*["']:([\d.]+)""")
+private val XSXY_REMAIN_INLINE_RE = Regex("""/\*\s*未获得学分\s*\*/\s*\+\s*["']:([\d.]+)""")
+
+/**
+ * 解析广海正方「学生学业情况查询」（`/xsxy/xsxyqk_cxXsxyqkIndex.html`）内嵌的官方培养方案学分树。
+ * 实测 HTML 中每个模块节点均以 `<li id='li<ID>' fxfyqjd_id='<PARENT>'> ... <p class='title1' yxxf='...' yqzdxf='...' sftg='...'>`
+ * 拼接模块名与要求/获得/未获得学分呈现。纯函数去重并按父子层级输出（属性顺序无关）。
+ */
+internal fun parseOfficialAcademicAuditHtml(html: String): List<OfficialCreditModule> {
+    if (html.isBlank()) return emptyList()
+    val seenIds = HashSet<String>()
+    val result = mutableListOf<OfficialCreditModule>()
+    for (liMatch in XSXY_LI_TAG_RE.findAll(html)) {
+        val liAttrs = liMatch.groupValues[1]
+        val id = liMatch.groupValues[2].trim()
+        if (id.isEmpty() || !seenIds.add(id)) continue
+        val parentId = extractHtmlAttr(liAttrs, "fxfyqjd_id")
+        val windowStart = liMatch.range.last + 1
+        val windowEnd = (windowStart + 1100).coerceAtMost(html.length)
+        val snippet = html.substring(windowStart, windowEnd)
+        val pMatch = XSXY_P_TITLE_RE.find(snippet) ?: continue
+        val pAttrs = pMatch.groupValues[1]
+        val tail = pMatch.groupValues[2]
+
+        val yxxfAttr = extractHtmlAttr(pAttrs, "yxxf").toDoubleOrNull()
+        val yqzdxfAttr = extractHtmlAttr(pAttrs, "yqzdxf").toDoubleOrNull()
+        val sftgAttr = extractHtmlAttr(pAttrs, "sftg")
+
+        val rawName = XSXY_NAME_RE.find(tail)?.groupValues?.getOrNull(1)
+            ?: XSXY_NAME_PLAIN_RE.find(tail)?.groupValues?.getOrNull(1)
+            ?: ""
+        val cleanName = HTML_TAG_STRIP_RE.replace(rawName, "")
+            .replace("&nbsp;", " ")
+            .replace(MULTI_SPACE_RE, " ")
+            .trim()
+        if (cleanName.isEmpty()) continue
+
+        val req = yqzdxfAttr ?: XSXY_REQ_INLINE_RE.find(tail)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+        val earned = yxxfAttr ?: XSXY_EARNED_INLINE_RE.find(tail)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+        val remain = XSXY_REMAIN_INLINE_RE.find(tail)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            ?: (req - earned).coerceAtLeast(0.0)
+        if (req <= 0.0 && earned <= 0.0) continue
+
+        val passed = sftgAttr == "1" || sftgAttr.equals("true", ignoreCase = true) || (req > 0.0 && earned + 0.01 >= req)
+        result.add(
+            OfficialCreditModule(
+                id = id,
+                parentId = parentId,
+                name = cleanName,
+                requiredCredits = req,
+                earnedCredits = earned,
+                remainingCredits = remain.coerceAtLeast(0.0),
+                passed = passed
+            )
+        )
+    }
+    // 广海正方培养方案树中常见「父节点与唯一同名子节点学分完全一致」的包装节点（如 专业基础课—必修 -> 专业基础课—必修），
+    // 合并完全等价的父子同名包装项，同时将其后代挂回父节点，让前端学分树简洁无重复。
+    val byId = result.associateBy { it.id }
+    val collapsedToParent = HashMap<String, String>()
+    for (mod in result) {
+        val parent = byId[mod.parentId] ?: continue
+        if (parent.name == mod.name &&
+            kotlin.math.abs(parent.requiredCredits - mod.requiredCredits) < 0.01 &&
+            kotlin.math.abs(parent.earnedCredits - mod.earnedCredits) < 0.01
+        ) {
+            collapsedToParent[mod.id] = parent.id
+        }
+    }
+    if (collapsedToParent.isEmpty()) return result
+    return result.filterNot { it.id in collapsedToParent }.map { mod ->
+        val remappedParent = collapsedToParent[mod.parentId] ?: mod.parentId
+        if (remappedParent != mod.parentId) mod.copy(parentId = remappedParent) else mod
+    }
+}
+
+data class PortalMessageItem(
+    val id: String,
+    val title: String,
+    val content: String,
+    val time: String,
+    val isUnread: Boolean = false
+)
+
+/** 解析正方站内消息提醒 JSON（`/xtgl/index_cxDbsy.html?doType=query`）。 */
+internal fun parsePortalMessagesJson(element: JsonElement): List<PortalMessageItem> {
+    val meta = extractJsonPageMeta(element)
+    val seen = HashSet<String>()
+    val out = mutableListOf<PortalMessageItem>()
+    for (it in meta.first) {
+        val rawTitle = it.str("xxbt").ifEmpty { it.str("xxbtjc") }
+        val rawContent = HTML_TAG_STRIP_RE.replace(it.str("xxnr"), " ")
+            .replace("&nbsp;", " ")
+            .replace(MULTI_SPACE_RE, " ")
+            .trim()
+        val title = HTML_TAG_STRIP_RE.replace(rawTitle, " ")
+            .replace("&nbsp;", " ")
+            .replace(MULTI_SPACE_RE, " ")
+            .trim()
+            .ifEmpty { rawContent.take(36) }
+        if (title.isEmpty() && rawContent.isEmpty()) continue
+        val time = it.str("cjsj")
+        val id = it.str("id").ifEmpty { "$time|$title" }
+        val status = it.str("clzt")
+        val isUnread = status == "0" || status.contains("未读") || status.contains("未处理")
+        if (seen.add(id)) {
+            out.add(
+                PortalMessageItem(
+                    id = id,
+                    title = title,
+                    content = if (rawContent == title) "" else rawContent,
+                    time = time,
+                    isUnread = isUnread
+                )
+            )
+        }
+    }
+    return out
 }

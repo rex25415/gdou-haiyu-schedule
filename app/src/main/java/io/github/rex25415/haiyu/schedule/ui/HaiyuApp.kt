@@ -64,12 +64,19 @@ import io.github.rex25415.haiyu.schedule.model.backupContentSummary
 import io.github.rex25415.haiyu.schedule.reminder.ClassReminderScheduler
 import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
 import io.github.rex25415.haiyu.schedule.sync.GdouNativeSyncEngine
+import io.github.rex25415.haiyu.schedule.sync.GdouSyncEndpoints
+import io.github.rex25415.haiyu.schedule.sync.NativeCallResult
+import io.github.rex25415.haiyu.schedule.sync.NetworkChannelProbe
+import io.github.rex25415.haiyu.schedule.sync.PortalChannelSelection
 import io.github.rex25415.haiyu.schedule.sync.SharedPreferencesSyncWarmEndpointStore
+import io.github.rex25415.haiyu.schedule.sync.SyncChannel
 import io.github.rex25415.haiyu.schedule.ui.components.AppUpdateDialog
 import io.github.rex25415.haiyu.schedule.ui.components.AutoBackupSheet
 import io.github.rex25415.haiyu.schedule.ui.components.EmptyRoomLaunchRequest
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ShareAppDialog
+import io.github.rex25415.haiyu.schedule.ui.components.WebSheetMode
+import io.github.rex25415.haiyu.schedule.ui.components.WebSheetRequest
 import io.github.rex25415.haiyu.schedule.ui.components.courseDetailToEmptyRoomRequest
 import io.github.rex25415.haiyu.schedule.ui.components.jointFreeSlotToEmptyRoomRequest
 import io.github.rex25415.haiyu.schedule.ui.screens.AcademicScreen
@@ -1027,6 +1034,52 @@ fun HaiyuApp(
                                     onToggleExamPin = { id -> ui.toggleExamPin(id) },
                                     onCopyExamsText = { ui.copyExamsText() },
                                     onExportGradesCsv = { ui.exportGradesCsvAsync() },
+                                    onFetchGradeBreakdown = { grade ->
+                                        val snap = currentSnapshot
+                                        val freshProbe = NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+                                        val channel = PortalChannelSelection.resolveInitialChannel(
+                                            lastReadyChannel = nativeEngine.lastReadyChannel,
+                                            preferOffCampusChannel = snap.settings.preferOffCampusChannel,
+                                            freshProbeState = freshProbe?.state,
+                                            cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                                            manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected
+                                        )
+                                        when (val res = nativeEngine.fetchGradeScoreBreakdown(channel, grade)) {
+                                            is NativeCallResult.Success -> {
+                                                repo.updateGradeBreakdown(grade.id, res.data.formattedSummary)
+                                                Result.success(res.data.formattedSummary)
+                                            }
+                                            is NativeCallResult.AuthExpired ->
+                                                Result.failure(IllegalStateException("教务登录态已过期，请先前往「教务」页登录后再查分项明细"))
+                                            is NativeCallResult.EvalIntercept ->
+                                                Result.failure(IllegalStateException(res.message))
+                                            is NativeCallResult.Failure ->
+                                                Result.failure(IllegalStateException(res.message))
+                                        }
+                                    },
+                                    onSyncOfficialCreditAudit = {
+                                        val snap = currentSnapshot
+                                        val freshProbe = NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+                                        val channel = PortalChannelSelection.resolveInitialChannel(
+                                            lastReadyChannel = nativeEngine.lastReadyChannel,
+                                            preferOffCampusChannel = snap.settings.preferOffCampusChannel,
+                                            freshProbeState = freshProbe?.state,
+                                            cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                                            manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected
+                                        )
+                                        when (val res = nativeEngine.fetchOfficialAcademicAudit(channel)) {
+                                            is NativeCallResult.Success -> {
+                                                repo.updateOfficialCreditAudit(res.data)
+                                                Result.success("已同步官方培养方案（共 ${res.data.modules.size} 个学分模块）")
+                                            }
+                                            is NativeCallResult.AuthExpired ->
+                                                Result.failure(IllegalStateException("教务登录态已过期，请先前往「教务」页登录后再同步"))
+                                            is NativeCallResult.EvalIntercept ->
+                                                Result.failure(IllegalStateException(res.message))
+                                            is NativeCallResult.Failure ->
+                                                Result.failure(IllegalStateException(res.message))
+                                        }
+                                    },
                                     onJumpToExamWeek = { targetWeek ->
                                         scheduleRequestedWeek = targetWeek
                                         scheduleWeekNonce++
@@ -1159,7 +1212,52 @@ fun HaiyuApp(
                 },
                 onAddNoticeAsTask = { pendingNoticeForTask = it },
                 onShowMessage = { showToast(it) },
-                onDismiss = { showCampusServicesSheet = false }
+                onDismiss = { showCampusServicesSheet = false },
+                onOpenClassTimetableWeb = {
+                    showCampusServicesSheet = false
+                    val snap = currentSnapshot
+                    val freshProbe = NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+                    val channel = PortalChannelSelection.resolveInitialChannel(
+                        lastReadyChannel = nativeEngine.lastReadyChannel,
+                        preferOffCampusChannel = snap.settings.preferOffCampusChannel,
+                        freshProbeState = freshProbe?.state,
+                        cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                        manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected
+                    )
+                    val targetUrl = channel.baseJwUrl() + GdouSyncEndpoints.CLASS_TIMETABLE_WEB
+                    activeWebSheetDenied = false
+                    activeWebSheetSession = ActiveWebSheetSession(
+                        request = WebSheetRequest(
+                            mode = WebSheetMode.FULL_BROWSER,
+                            channel = channel,
+                            startUrl = targetUrl,
+                            titleHint = "全校班级课表查询",
+                            preferDesktopUa = channel != SyncChannel.WFW_LEGACY
+                        ),
+                        onAuthCompleted = {},
+                        onDismissed = { _, _ -> }
+                    )
+                },
+                onFetchPortalMessages = {
+                    val snap = currentSnapshot
+                    val freshProbe = NetworkChannelProbe.getFreshCachedProbe(context, maxAgeMs = 45_000L)
+                    val channel = PortalChannelSelection.resolveInitialChannel(
+                        lastReadyChannel = nativeEngine.lastReadyChannel,
+                        preferOffCampusChannel = snap.settings.preferOffCampusChannel,
+                        freshProbeState = freshProbe?.state,
+                        cellularOnly = NetworkChannelProbe.isCellularOnly(context),
+                        manualOffCampusSelected = PortalChannelSelection.manualOffCampusSelected
+                    )
+                    when (val res = nativeEngine.fetchPortalMessages(channel)) {
+                        is NativeCallResult.Success -> Result.success(res.data)
+                        is NativeCallResult.AuthExpired ->
+                            Result.failure(IllegalStateException("教务登录态已过期，请先前往「教务」页登录后查看站内消息"))
+                        is NativeCallResult.EvalIntercept ->
+                            Result.failure(IllegalStateException(res.message))
+                        is NativeCallResult.Failure ->
+                            Result.failure(IllegalStateException(res.message))
+                    }
+                }
             )
         }
 

@@ -78,6 +78,7 @@ import io.github.rex25415.haiyu.schedule.ui.components.HolidayShiftDialog
 import io.github.rex25415.haiyu.schedule.ui.components.QuickAddTaskDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleShareCodeDialog
 import io.github.rex25415.haiyu.schedule.ui.components.ScheduleToolboxBottomSheet
+import io.github.rex25415.haiyu.schedule.ui.components.ScheduleWorkloadBottomSheet
 import io.github.rex25415.haiyu.schedule.ui.components.SingleWeekRescheduleDialog
 import io.github.rex25415.haiyu.schedule.ui.components.StaleSyncWarningBanner
 import io.github.rex25415.haiyu.schedule.ui.components.SyncChangeCenterDialog
@@ -438,6 +439,7 @@ fun ScheduleScreen(
     var showExitDemoConfirm by remember { mutableStateOf(false) }
     var showSyncChangeCenter by remember { mutableStateOf(false) }
     var showTimetableArchive by remember { mutableStateOf(false) }
+    var showWorkloadSheet by remember { mutableStateOf(false) }
     var showAgenda by remember { mutableStateOf(false) }
 
     LaunchedEffect(openAgendaNonce) {
@@ -968,6 +970,9 @@ fun ScheduleScreen(
             onOpenSyncChangeCenter = { showSyncChangeCenter = true },
             archivedTimetableCount = snapshot.archivedTimetables.size,
             onOpenTimetableArchive = { showTimetableArchive = true },
+            onOpenTermWorkload = if (snapshot.courses.isNotEmpty() || snapshot.practiceCourses.isNotEmpty()) {
+                { showWorkloadSheet = true }
+            } else null,
             onOpenPracticeCourses = { showPracticeCoursesDialog = true },
             onCopyWeekText = { onCopyWeekScheduleText(selectedWeek) },
             onExportTimetableCsv = onExportTimetableCsv,
@@ -987,6 +992,18 @@ fun ScheduleScreen(
         TimetableArchiveSheet(
             archives = snapshot.archivedTimetables,
             onDismiss = { showTimetableArchive = false }
+        )
+    }
+
+    if (showWorkloadSheet) {
+        ScheduleWorkloadBottomSheet(
+            courses = snapshot.courses,
+            practiceCourses = snapshot.practiceCourses,
+            currentWeek = selectedWeek,
+            totalWeeks = totalWeeks,
+            academicYearLabel = settings.academicYearLabel,
+            onJumpToWeek = { targetWeek -> jumpToWeek(targetWeek) },
+            onDismiss = { showWorkloadSheet = false }
         )
     }
 

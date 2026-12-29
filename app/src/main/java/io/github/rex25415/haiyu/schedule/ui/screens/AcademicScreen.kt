@@ -131,6 +131,8 @@ fun AcademicScreen(
     onCopyExamsText: () -> Unit = {},
     onJumpToExamWeek: (Int) -> Unit = {},
     onExportGradesCsv: (() -> Unit)? = null,
+    onFetchGradeBreakdown: (suspend (GradeItem) -> Result<String>)? = null,
+    onSyncOfficialCreditAudit: (suspend () -> Result<String>)? = null,
     openAddTaskRequestNonce: Int = 0,
     onOpenAddTaskRequestConsumed: () -> Unit = {}
 ) {
@@ -356,7 +358,10 @@ fun AcademicScreen(
                         gradesRevealed = gradesRevealedForVisit && isTabActive,
                         onRevealGrades = { gradesRevealedForVisit = true },
                         onHideGrades = { gradesRevealedForVisit = false },
-                        onExportGradesCsv = onExportGradesCsv
+                        onExportGradesCsv = onExportGradesCsv,
+                        officialCreditAudit = snapshot.officialCreditAudit,
+                        onFetchGradeBreakdown = onFetchGradeBreakdown,
+                        onSyncOfficialCreditAudit = onSyncOfficialCreditAudit
                     )
 
                     else -> io.github.rex25415.haiyu.schedule.ui.components.AcademicExamsPane(

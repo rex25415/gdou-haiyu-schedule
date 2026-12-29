@@ -32,12 +32,15 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -47,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,15 +77,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rex25415.haiyu.schedule.data.AppRepository
+import io.github.rex25415.haiyu.schedule.data.CampusContactEntry
+import io.github.rex25415.haiyu.schedule.data.CampusDirectoryFeed
+import io.github.rex25415.haiyu.schedule.data.CampusGuideEntry
 import io.github.rex25415.haiyu.schedule.data.CampusNoticeMatcher
 import io.github.rex25415.haiyu.schedule.data.CampusNoticeItem
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialFeed
 import io.github.rex25415.haiyu.schedule.data.CampusOfficialService
 import io.github.rex25415.haiyu.schedule.data.NoticeSeen
 import io.github.rex25415.haiyu.schedule.data.OfficialPortalLink
+import io.github.rex25415.haiyu.schedule.sync.PortalMessageItem
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetHeader
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSheetShape
+import io.github.rex25415.haiyu.schedule.ui.theme.EditorialSlidingTabRow
 import io.github.rex25415.haiyu.schedule.ui.theme.HaiyuEditorial
 
 private val NOTICE_CATEGORIES = listOf("全部", "考试/考核", "选课/重修", "成绩/学籍", "教学通知")
@@ -104,11 +113,15 @@ fun CampusServicesBottomSheet(
     onOpenUrl: (title: String, url: String) -> Unit,
     onOpenWebSyncPortal: () -> Unit,
     onAddNoticeAsTask: (CampusNoticeItem) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCopyPhone: ((label: String, phone: String) -> Unit)? = null,
+    onOpenClassTimetableWeb: (() -> Unit)? = null,
+    onFetchPortalMessages: (suspend () -> Result<List<PortalMessageItem>>)? = null
 ) {
     val context = LocalContext.current
     val repo = remember(context) { AppRepository.getInstance(context) }
     val snapshot by repo.state.collectAsStateWithLifecycle()
+    var activeSectionTab by remember { mutableIntStateOf(0) } // 0=教务公告, 1=电话与指南, 2=站内消息
     // 组合期只读内存预热结果，绝不同步读盘/解码；磁盘缓存由冷启动 IO 预热或 fetchOfficialFeed 的 IO 路径加载。
     val initialFeed = remember(context) { CampusOfficialService.peekMemoryFeed() }
     var feed by remember { mutableStateOf<CampusOfficialFeed?>(initialFeed) }
@@ -117,6 +130,20 @@ fun CampusServicesBottomSheet(
     var refreshNonce by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf("全部") }
     var showOnlyRelated by remember { mutableStateOf(false) }
+
+    // 通讯录与办事指南状态（jwc.gdou.edu.cn 公开页，免登录，按需切到 Tab 1 时加载）
+    var directoryFeed by remember { mutableStateOf<CampusDirectoryFeed?>(CampusOfficialService.peekMemoryDirectory()) }
+    var isLoadingDirectory by remember { mutableStateOf(false) }
+    var directoryError by remember { mutableStateOf<String?>(null) }
+    var directoryRefreshNonce by remember { mutableIntStateOf(0) }
+    var directoryQuery by remember { mutableStateOf("") }
+    var directoryFilter by remember { mutableIntStateOf(0) } // 0=全部, 1=各学院, 2=教务部, 3=指南/培养方案
+
+    // 正方站内消息状态（按需切到 Tab 2 时只读拉取）
+    var portalMessages by remember { mutableStateOf<List<PortalMessageItem>?>(null) }
+    var isLoadingMessages by remember { mutableStateOf(false) }
+    var portalMessagesError by remember { mutableStateOf<String?>(null) }
+    var portalMessagesNonce by remember { mutableIntStateOf(0) }
     // Snapshot the "new" keys for this sheet session. They stay visible until the user marks
     // everything read or closes the sheet, even after the repository's seen keys are updated.
     var sessionNewNoticeKeys by remember {
@@ -186,6 +213,34 @@ fun CampusServicesBottomSheet(
         isLoading = false
     }
 
+    LaunchedEffect(activeSectionTab, directoryRefreshNonce) {
+        if (activeSectionTab != 1) return@LaunchedEffect
+        val force = directoryRefreshNonce > 0
+        if (!force && directoryFeed != null && (directoryFeed!!.contacts.isNotEmpty() || directoryFeed!!.guides.isNotEmpty())) {
+            return@LaunchedEffect
+        }
+        isLoadingDirectory = true
+        directoryError = null
+        CampusOfficialService.fetchCampusDirectory(context, forceRefresh = force)
+            .onSuccess { directoryFeed = it }
+            .onFailure { err ->
+                if (directoryFeed == null) directoryError = err.message ?: "无法连接教务部公开页"
+            }
+        isLoadingDirectory = false
+    }
+
+    LaunchedEffect(activeSectionTab, portalMessagesNonce) {
+        if (activeSectionTab != 2 || onFetchPortalMessages == null) return@LaunchedEffect
+        val force = portalMessagesNonce > 0
+        if (!force && portalMessages != null) return@LaunchedEffect
+        isLoadingMessages = true
+        portalMessagesError = null
+        onFetchPortalMessages()
+            .onSuccess { portalMessages = it }
+            .onFailure { err -> portalMessagesError = err.message ?: "暂未拉取到正方站内消息" }
+        isLoadingMessages = false
+    }
+
     val notices = feed?.notices.orEmpty()
     // 相关性索引只在本人课表/考试/实践数据变化时重建；公告标题匹配也只在公告列表变化时重算。
     val matchProfile = remember(snapshot.courses, snapshot.exams, snapshot.practiceCourses) {
@@ -249,22 +304,33 @@ fun CampusServicesBottomSheet(
                         overline = "直连官网 · 第 $currentWeek/$totalWeeks 周",
                         title = "广海官方服务与公告",
                         trailing = {
+                            val tabBusy = when (activeSectionTab) {
+                                1 -> isLoadingDirectory
+                                2 -> isLoadingMessages
+                                else -> isLoading
+                            }
                             IconButton(
-                                onClick = { if (!isLoading) refreshNonce++ },
-                                enabled = !isLoading,
+                                onClick = {
+                                    when (activeSectionTab) {
+                                        1 -> if (!isLoadingDirectory) directoryRefreshNonce++
+                                        2 -> if (!isLoadingMessages) portalMessagesNonce++
+                                        else -> if (!isLoading) refreshNonce++
+                                    }
+                                },
+                                enabled = !tabBusy,
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                if (isLoading) {
+                                if (tabBusy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier
                                             .size(18.dp)
-                                            .semantics { contentDescription = "正在刷新教务公告" },
+                                            .semantics { contentDescription = "正在刷新" },
                                         strokeWidth = 2.dp
                                     )
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "刷新教务公告"
+                                        contentDescription = "刷新当前页"
                                     )
                                 }
                             }
@@ -277,9 +343,21 @@ fun CampusServicesBottomSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val sectionTabs = if (onFetchPortalMessages != null) {
+                        listOf("教务公告", "电话与指南", "站内消息")
+                    } else {
+                        listOf("教务公告", "电话与指南")
+                    }
+                    EditorialSlidingTabRow(
+                        tabs = sectionTabs,
+                        selectedIndex = activeSectionTab.coerceIn(0, sectionTabs.lastIndex),
+                        onSelect = { activeSectionTab = it }
+                    )
                 }
             }
 
+            if (activeSectionTab == 0) {
             // Official Calendar Cross-Check & Quick Link Card
             item {
                 val cal = feed?.latestCalendar
@@ -382,6 +460,34 @@ fun CampusServicesBottomSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                            }
+                            if (onOpenClassTimetableWeb != null) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(role = Role.Button, onClickLabel = "查询全校班级课表") {
+                                            dismissAfterMarkingSeen()
+                                            onOpenClassTimetableWeb()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "全校班级课表",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -715,6 +821,520 @@ fun CampusServicesBottomSheet(
                         }
                     )
                 }
+            }
+            } else if (activeSectionTab == 1) {
+                // ===== TAB 1: Public jwc.gdou.edu.cn Office Contacts & Guides (Zero-Auth!) =====
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = directoryQuery,
+                            onValueChange = { directoryQuery = it },
+                            placeholder = { Text("搜学院、科室、缓考、成绩复核、培养方案...", fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            listOf("全部", "各学院教务办", "教务部科室", "办事指南/培养方案").forEachIndexed { idx, lbl ->
+                                val sel = directoryFilter == idx
+                                Box(modifier = Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                    FilterChip(
+                                        selected = sel,
+                                        onClick = { directoryFilter = idx },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = lbl,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "直连广海教务部公开页（免登录）· 手机拨打校内座机请加湛江区号 0759（点击电话仅复制，不自动拨号）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                val q = directoryQuery.trim()
+                val allContacts = directoryFeed?.contacts.orEmpty()
+                val allGuides = directoryFeed?.guides.orEmpty()
+                val filteredContacts = allContacts.filter { c ->
+                    val groupMatch = when (directoryFilter) {
+                        1 -> c.group == "学院"
+                        2 -> c.group == "教务部"
+                        3 -> false
+                        else -> true
+                    }
+                    val qMatch = q.isEmpty() ||
+                        c.department.contains(q, ignoreCase = true) ||
+                        c.person.contains(q, ignoreCase = true) ||
+                        c.location.contains(q, ignoreCase = true) ||
+                        c.phone.contains(q, ignoreCase = true)
+                    groupMatch && qMatch
+                }
+                val filteredGuides = allGuides.filter { g ->
+                    val groupMatch = directoryFilter == 0 || directoryFilter == 3
+                    val qMatch = q.isEmpty() ||
+                        g.title.contains(q, ignoreCase = true) ||
+                        g.category.contains(q, ignoreCase = true)
+                    groupMatch && qMatch
+                }
+                if (isLoadingDirectory && allContacts.isEmpty() && allGuides.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "正在读取广海教务部通讯录与办事指南...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (directoryError != null && allContacts.isEmpty() && allGuides.isEmpty()) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(directoryError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                OutlinedButton(onClick = { directoryRefreshNonce++ }) {
+                                    Text("重新拉取", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                } else if (filteredContacts.isEmpty() && filteredGuides.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "未找到匹配条目，换个关键词试试（如「缓考」「水产」「考试管理科」）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    if (filteredContacts.isNotEmpty()) {
+                        items(filteredContacts, key = { "${it.group}|${it.department}|${it.person}|${it.phone}" }) { contact ->
+                            CampusContactCard(
+                                contact = contact,
+                                onCopyPhone = {
+                                    val copyNum = if (contact.phone.startsWith("0759")) contact.phone else "0759-${contact.phone}"
+                                    onCopyPhone?.invoke(contact.department, copyNum)
+                                }
+                            )
+                        }
+                    }
+                    if (filteredGuides.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "高频办事指南与培养方案（${filteredGuides.size} 项）",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        items(filteredGuides, key = { it.url }) { guide ->
+                            CampusGuideCard(
+                                guide = guide,
+                                onOpen = { onOpenUrl(guide.title, guide.url) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                // ===== TAB 2: Zhengfang Internal Portal Messages (Read-Only, User-Triggered) =====
+                val msgs = portalMessages
+                if (isLoadingMessages && msgs == null) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "正在读取正方站内消息提醒...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (portalMessagesError != null && msgs.isNullOrEmpty()) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = portalMessagesError!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { portalMessagesNonce++ }) {
+                                        Text("重新拉取", fontSize = 12.sp)
+                                    }
+                                    OutlinedButton(onClick = {
+                                        dismissAfterMarkingSeen()
+                                        onOpenWebSyncPortal()
+                                    }) {
+                                        Text("前往教务页登录", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (msgs.isNullOrEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "当前正方站内暂无新消息提醒",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    item {
+                        Text(
+                            text = "正方教务站内消息提醒（最近 ${msgs.size} 条 · 只读）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    items(msgs, key = { it.id }) { msg ->
+                        PortalMessageCard(
+                            msg = msg,
+                            onAddAsTask = {
+                                dismissAfterMarkingSeen()
+                                onAddNoticeAsTask(
+                                    CampusNoticeItem(
+                                        title = msg.title.ifBlank { msg.content.take(36) },
+                                        date = msg.time.take(10),
+                                        url = CampusOfficialService.URL_JWC_NOTICES,
+                                        categoryLabel = "站内消息"
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampusContactCard(
+    contact: CampusContactEntry,
+    onCopyPhone: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = contact.department,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        color = if (contact.group == "教务部") MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(5.dp)
+                    ) {
+                        Text(
+                            text = contact.group,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (contact.group == "教务部") MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                val meta = listOfNotNull(
+                    contact.person.takeIf { it.isNotBlank() },
+                    contact.location.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button, onClickLabel = "复制${contact.department}电话", onClick = onCopyPhone)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = contact.phone,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampusGuideCard(
+    guide: CampusGuideEntry,
+    onOpen: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClickLabel = "在浏览器查看${guide.title}", onClick = onOpen)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(5.dp)
+                    ) {
+                        Text(
+                            text = guide.category,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    if (guide.date.isNotBlank()) {
+                        Text(
+                            text = guide.date,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = guide.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.OpenInBrowser,
+                contentDescription = "打开原文",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PortalMessageCard(
+    msg: PortalMessageItem,
+    onAddAsTask: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(HaiyuEditorial.Hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = if (msg.isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = msg.time.ifBlank { "正方消息" },
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (msg.isUnread) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(5.dp)
+                        ) {
+                            Text(
+                                text = "未读",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClickLabel = "记为 DDL", onClick = onAddAsTask)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddTask,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "记 DDL",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+            Text(
+                text = msg.title,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (msg.content.isNotBlank()) {
+                Text(
+                    text = msg.content,
+                    style = MaterialTheme.typography.labelSmall,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

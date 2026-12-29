@@ -38,11 +38,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +81,8 @@ import io.github.rex25415.haiyu.schedule.data.GdouTimeRules
 import io.github.rex25415.haiyu.schedule.model.GradeItem
 import io.github.rex25415.haiyu.schedule.model.GraduationCreditTargets
 import io.github.rex25415.haiyu.schedule.model.LevelExamItem
+import io.github.rex25415.haiyu.schedule.model.OfficialCreditAuditSnapshot
+import kotlinx.coroutines.launch
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialCard
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialDragHandle
 import io.github.rex25415.haiyu.schedule.ui.theme.EditorialHairline
@@ -268,7 +274,9 @@ fun AcademicAnalyticsBottomSheet(
     levelExams: List<LevelExamItem>,
     creditTargets: GraduationCreditTargets,
     onOpenEditTargets: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    officialCreditAudit: OfficialCreditAuditSnapshot? = null,
+    onSyncOfficialCreditAudit: (suspend () -> Result<String>)? = null
 ) {
     val dedup = remember(grades) { deduplicateEffectiveGrades(grades) }
     val effectiveGrades = dedup.effectiveGrades
@@ -346,6 +354,11 @@ fun AcademicAnalyticsBottomSheet(
     var targetGpaInput by remember { mutableStateOf("2.5") }
     var futureCreditsInput by remember { mutableStateOf("20") }
     var showLowScoreList by remember { mutableStateOf(false) }
+    var isSyncingAudit by remember { mutableStateOf(false) }
+    var auditSyncMsg by remember { mutableStateOf<String?>(null) }
+    var auditSyncIsError by remember { mutableStateOf(false) }
+    var showLocalEstimateFallback by remember { mutableStateOf(false) }
+    val auditScope = rememberCoroutineScope()
 
     val cs = MaterialTheme.colorScheme
     val isDark = cs.isDarkSurfaceScheme()
@@ -586,7 +599,7 @@ fun AcademicAnalyticsBottomSheet(
                 }
             }
 
-            // 2. Graduation Credit Progress Audit + Category Badges
+            // 2. Graduation Credit Progress Audit + Official Curriculum Sync
             EditorialCard(
                 shape = RoundedCornerShape(HaiyuEditorial.CardRadius),
                 modifier = Modifier.fillMaxWidth()
@@ -595,76 +608,221 @@ fun AcademicAnalyticsBottomSheet(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val officialModules = officialCreditAudit?.modules.orEmpty()
+                    val hasOfficialAudit = officialModules.isNotEmpty()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         EditorialOverline(
-                            text = "毕业学分修读进度审计",
+                            text = if (hasOfficialAudit && !showLocalEstimateFallback) {
+                                "官方培养方案毕业学分进度"
+                            } else {
+                                "毕业学分修读进度审计"
+                            },
                             modifier = Modifier.weight(1f)
                         )
-                        Box(
+                        if (hasOfficialAudit) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) {
+                                        showLocalEstimateFallback = !showLocalEstimateFallback
+                                    }
+                                    .padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (showLocalEstimateFallback) "看官方方案 →" else "看本地估算 →",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.primary
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button, onClick = onOpenEditTargets)
+                                    .padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "设置目标 →",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.primary
+                                )
+                            }
+                        }
+                    }
+
+                    if (onSyncOfficialCreditAudit != null) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!isSyncingAudit) {
+                                    isSyncingAudit = true
+                                    auditSyncMsg = null
+                                    auditSyncIsError = false
+                                    auditScope.launch {
+                                        val res = onSyncOfficialCreditAudit()
+                                        isSyncingAudit = false
+                                        res.onSuccess { msg ->
+                                            auditSyncMsg = msg
+                                            auditSyncIsError = false
+                                            showLocalEstimateFallback = false
+                                        }.onFailure { err ->
+                                            auditSyncMsg = err.message ?: "同步官方培养方案失败"
+                                            auditSyncIsError = true
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isSyncingAudit,
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(role = Role.Button, onClick = onOpenEditTargets)
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
                         ) {
+                            if (isSyncingAudit) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("正在从教务同步官方培养方案...", fontSize = 12.sp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (hasOfficialAudit) "刷新官方培养方案学分" else "从教务同步官方培养方案（精准核对毕业学分）",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (!auditSyncMsg.isNullOrBlank()) {
                             Text(
-                                text = "设置目标 →",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.primary
+                                text = auditSyncMsg!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (auditSyncIsError) cs.error else semantic.successAccent
                             )
                         }
                     }
 
-                    earnedMap.filter { it.third > 0.0 }.forEach { (label, earned, req) ->
-                        val frac = (earned / req).toFloat().coerceIn(0f, 1f)
-                        val remain = (req - earned).coerceAtLeast(0.0)
-                        val isMet = remain <= 0.05
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = cs.onSurface
-                                )
-                                Text(
-                                    text = if (isMet) {
-                                        "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分 · 已达标 ✓"
-                                    } else {
-                                        "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分（差${String.format(Locale.US, "%.1f", remain)}分）"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.5.sp,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    fontWeight = if (isMet) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isMet) semantic.successAccent else cs.onSurfaceVariant
-                                )
-                            }
-                            Box(
+                    if (hasOfficialAudit && !showLocalEstimateFallback) {
+                        officialModules.forEach { mod ->
+                            val req = mod.requiredCredits
+                            val earned = mod.earnedCredits
+                            val remain = mod.remainingCredits
+                            val frac = if (req > 0.0) (earned / req).toFloat().coerceIn(0f, 1f) else 1f
+                            val isMet = mod.passed || (req > 0.0 && remain <= 0.05)
+                            val isRoot = mod.parentId.isBlank()
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.5.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(cs.surfaceContainerHigh)
+                                    .padding(start = if (isRoot) 0.dp else 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (isRoot) "${mod.name}（总要求）" else mod.name,
+                                        fontSize = if (isRoot) 12.5.sp else 12.sp,
+                                        fontWeight = if (isRoot) FontWeight.Bold else FontWeight.Medium,
+                                        color = cs.onSurface
+                                    )
+                                    Text(
+                                        text = if (req <= 0.0) {
+                                            "已修 ${String.format(Locale.US, "%.1f", earned)}分"
+                                        } else if (isMet) {
+                                            "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分 · 已达标 ✓"
+                                        } else {
+                                            "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分（差${String.format(Locale.US, "%.1f", remain)}分）"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.5.sp,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = if (isMet) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isMet) semantic.successAccent else cs.onSurfaceVariant
+                                    )
+                                }
+                                if (req > 0.0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(if (isRoot) 5.5.dp else 4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(cs.surfaceContainerHigh)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(frac)
+                                                .height(if (isRoot) 5.5.dp else 4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(if (isMet) semantic.successAccent else cs.primary)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        earnedMap.filter { it.third > 0.0 }.forEach { (label, earned, req) ->
+                            val frac = (earned / req).toFloat().coerceIn(0f, 1f)
+                            val remain = (req - earned).coerceAtLeast(0.0)
+                            val isMet = remain <= 0.05
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = cs.onSurface
+                                    )
+                                    Text(
+                                        text = if (isMet) {
+                                            "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分 · 已达标 ✓"
+                                        } else {
+                                            "${String.format(Locale.US, "%.1f", earned)} / ${String.format(Locale.US, "%.1f", req)}分（差${String.format(Locale.US, "%.1f", remain)}分）"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.5.sp,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = if (isMet) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isMet) semantic.successAccent else cs.onSurfaceVariant
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(frac)
+                                        .fillMaxWidth()
                                         .height(4.5.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(if (isMet) semantic.successAccent else cs.primary)
-                                )
+                                        .background(cs.surfaceContainerHigh)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(frac)
+                                            .height(4.5.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (isMet) semantic.successAccent else cs.primary)
+                                    )
+                                }
                             }
                         }
                     }

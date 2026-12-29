@@ -17,8 +17,8 @@ private fun GradeItem.gradeSyncNameKey(): String =
  * 教务生成格式固定为 `平时:90 · 期中:88 · 实验:85 · 期末:92`（标签按 平时→期中→实验→期末 递增，
  * 值为数字/常见等级词）。只有完全符合该格式才认为“大概率是教务原文”，不往 userMemo 复制。
  */
-private val SERVER_BREAKDOWN_LABELS = listOf("平时", "期中", "实验", "期末")
-private val SERVER_BREAKDOWN_PART = Regex("""^(平时|期中|实验|期末):(.+)$""")
+private val SERVER_BREAKDOWN_LABELS = listOf("平时", "期中", "实验", "上机", "实践", "作业", "考勤", "口试", "期末", "补考", "重修", "总评")
+private val SERVER_BREAKDOWN_PART = Regex("""^(平时|期中|实验|上机|实践|作业|考勤|口试|期末|补考|重修|总评)(?:\(\d+(?:\.\d+)?%\))?:(.+)$""")
 private val SERVER_BREAKDOWN_VALUE = Regex(
     """^(?:\d+(?:\.\d+)?%?|优秀|良好|中等|及格|不及格|合格|不合格|免修|缓考|缺考|通过|未通过)$"""
 )
@@ -33,8 +33,8 @@ internal fun looksLikeServerBreakdown(value: String): Boolean {
         val match = SERVER_BREAKDOWN_PART.matchEntire(part.trim()) ?: return false
         val index = SERVER_BREAKDOWN_LABELS.indexOf(match.groupValues[1])
         if (index <= lastIndex) return false
-        lastIndex = index
         if (!SERVER_BREAKDOWN_VALUE.matches(match.groupValues[2].trim())) return false
+        lastIndex = index
     }
     return true
 }
@@ -94,9 +94,15 @@ internal fun mergeSyncedGrades(
         fresh.copy(
             userMemo = prevMemo.ifBlank { recoveredLegacyMemo.orEmpty() },
             // 旧值若是用户手写文本，已经进了 userMemo，就不再回填进“教务分项”造成重复展示；
-            // 教务标准格式或非迁移期记录仍按原逻辑：新值为空时回填旧值。
+            // 教务标准格式或非迁移期记录仍按原逻辑：新值为空时回填旧值（包含此前按需拉取缓存的平时/期末明细）。
             breakdown = if (fresh.breakdown.isBlank() && prev != null && !legacyIsUserText) prev.breakdown else fresh.breakdown,
-            legacyBreakdown = ""
+            legacyBreakdown = "",
+            jxbId = fresh.jxbId.ifBlank { prev?.jxbId.orEmpty() },
+            xnmCode = fresh.xnmCode.ifBlank { prev?.xnmCode.orEmpty() },
+            xqmCode = fresh.xqmCode.ifBlank { prev?.xqmCode.orEmpty() },
+            submitTime = fresh.submitTime.ifBlank { prev?.submitTime.orEmpty() },
+            college = fresh.college.ifBlank { prev?.college.orEmpty() },
+            examMethod = fresh.examMethod.ifBlank { prev?.examMethod.orEmpty() }
         )
     }
 }

@@ -384,4 +384,70 @@ internal object GdouSyncCourseParsing {
             message = "发现调课变动：${parts.joinToString("、")}$sampleText，已更新并保留手动调课"
         )
     }
+
+    /**
+     * 期末周智能默认学期裁决（纯函数，JVM 可测）：
+     * 广海正方常在期末周（如 12 月底）提前将下拉框默认翻到“下一学期”，但下学期课表尚未排课（0 门）。
+     * - 若用户本机已有在读学期且今天仍在 [semesterStartDate, semesterStartDate + totalWeeks) 内，
+     *   而教务默认已提前切到其他学期，则优先默认定位当前在读学期；
+     * - 若新装用户无本地学期记录，且正值 12 月（秋季第一学期期末）而教务已提前切到第二学期（xqm=12），
+     *   优先默认定位同年的第一学期（xqm=3），避免首次一键全同步直接撞上空课表。
+     */
+    internal data class SmartTermSelection(
+        val yearIndex: Int,
+        val semesterIndex: Int,
+        val adjustedFromServerPreFlip: Boolean,
+        val serverDefaultLabel: String = ""
+    )
+
+    internal fun resolveSmartDefaultTerm(
+        termOpts: TermOptionsPayload,
+        savedYearCode: String,
+        savedSemesterCode: String,
+        semesterStartDate: String,
+        totalWeeks: Int,
+        today: LocalDate = LocalDate.now()
+    ): SmartTermSelection {
+        val defYIdx = termOpts.defaultYearIndex.coerceIn(0, (termOpts.yearOptions.size - 1).coerceAtLeast(0))
+        val defSIdx = termOpts.defaultSemesterIndex.coerceIn(0, (termOpts.semesterOptions.size - 1).coerceAtLeast(0))
+        val defY = termOpts.yearOptions.getOrNull(defYIdx)
+        val defS = termOpts.semesterOptions.getOrNull(defSIdx)
+        val serverLabel = listOfNotNull(defY?.text, defS?.text).joinToString(" ").trim()
+
+        val cleanSavedY = savedYearCode.trim()
+        val cleanSavedS = savedSemesterCode.trim()
+        if (cleanSavedY.isNotEmpty() && cleanSavedS.isNotEmpty()) {
+            val start = try { LocalDate.parse(semesterStartDate.trim()) } catch (_: Exception) { null }
+            val inActiveTerm = start != null && !today.isBefore(start) &&
+                today.isBefore(start.plusWeeks(totalWeeks.coerceIn(1, 30).toLong()))
+            if (inActiveTerm && (defY?.value != cleanSavedY || defS?.value != cleanSavedS)) {
+                val matchedY = termOpts.yearOptions.indexOfFirst { it.value == cleanSavedY }
+                val matchedS = termOpts.semesterOptions.indexOfFirst { it.value == cleanSavedS }
+                if (matchedY >= 0 && matchedS >= 0) {
+                    return SmartTermSelection(
+                        yearIndex = matchedY,
+                        semesterIndex = matchedS,
+                        adjustedFromServerPreFlip = true,
+                        serverDefaultLabel = serverLabel
+                    )
+                }
+            }
+        } else if (today.monthValue == 12 && defS?.value == "12") {
+            val firstSemIdx = termOpts.semesterOptions.indexOfFirst { it.value == "3" }
+            if (firstSemIdx >= 0) {
+                return SmartTermSelection(
+                    yearIndex = defYIdx,
+                    semesterIndex = firstSemIdx,
+                    adjustedFromServerPreFlip = true,
+                    serverDefaultLabel = serverLabel
+                )
+            }
+        }
+        return SmartTermSelection(
+            yearIndex = defYIdx,
+            semesterIndex = defSIdx,
+            adjustedFromServerPreFlip = false,
+            serverDefaultLabel = serverLabel
+        )
+    }
 }
